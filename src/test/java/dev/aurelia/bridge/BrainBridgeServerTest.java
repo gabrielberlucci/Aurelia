@@ -184,6 +184,92 @@ class BrainBridgeServerTest {
                 broadcastedChat.add("<" + sender + "> " + message);
                 return sender;
             }
+
+            @Override
+            public Map<String, Object> scanWorld(BridgeState.WorldScanRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "dimension", "minecraft:overworld",
+                        "radius", request.radius(),
+                        "blocks", List.of(),
+                        "entities", List.of()
+                );
+            }
+
+            @Override
+            public Map<String, Object> requestConfirmation(BridgeState.ConfirmationRequestInput request) {
+                return Map.of(
+                        "ok", true,
+                        "confirmation_id", "c1",
+                        "action", request.action(),
+                        "summary", request.summary(),
+                        "status", "pending"
+                );
+            }
+
+            @Override
+            public Map<String, Object> startMoveAction(BridgeState.MoveActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "action_id", "act-1",
+                        "type", "move",
+                        "status", "moving",
+                        "target_x", request.target().x()
+                );
+            }
+
+            @Override
+            public Map<String, Object> startFollowAction(BridgeState.FollowActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "action_id", "act-2",
+                        "type", "follow",
+                        "status", "following",
+                        "player", request.player() != null ? request.player() : ""
+                );
+            }
+
+            @Override
+            public Map<String, Object> startBoardVehicleAction(BridgeState.BoardVehicleRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "action_id", "act-3",
+                        "type", "board_vehicle",
+                        "status", request.dismount() ? "dismounting" : "boarding"
+                );
+            }
+
+            @Override
+            public Map<String, Object> startMineAction(BridgeState.MineActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "action_id", "act-4",
+                        "type", "mine",
+                        "status", "mining",
+                        "target_count", request.targets().size()
+                );
+            }
+
+            @Override
+            public Map<String, Object> startInteractAction(BridgeState.InteractActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "action_id", "act-5",
+                        "type", "interact",
+                        "status", "interacting",
+                        "face", request.face()
+                );
+            }
+
+            @Override
+            public Map<String, Object> stopAction() {
+                return Map.of(
+                        "ok", true,
+                        "stopped", true,
+                        "action_id", "act-5",
+                        "type", "interact"
+                );
+            }
         };
 
         server = new BrainBridgeServer("127.0.0.1", 0, API_KEY, state, fakeExecutor, fakeWorld);
@@ -241,12 +327,156 @@ class BrainBridgeServerTest {
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(200, response.statusCode());
-        assertTrue(response.body().contains("openapi: 3.0.3"));
+        assertTrue(response.body().contains("openapi: 3.1.0"));
         assertTrue(response.body().contains("/session/join:"));
         assertTrue(response.body().contains("/session/leave:"));
         assertTrue(response.body().contains("/events/wait:"));
         assertTrue(response.body().contains("/identity:"));
         assertTrue(response.body().contains("/adapters/list:"));
+        assertTrue(response.body().contains("/world/scan:"));
+        assertTrue(response.body().contains("/safety/request_confirmation:"));
+        assertTrue(response.body().contains("/action/move:"));
+        assertTrue(response.body().contains("/action/follow:"));
+        assertTrue(response.body().contains("/action/board_vehicle:"));
+        assertTrue(response.body().contains("/action/mine:"));
+        assertTrue(response.body().contains("/action/interact:"));
+        assertTrue(response.body().contains("/action/stop:"));
+    }
+
+    @Test
+    void validatesAndRoutesM04ScanSafetyAndActionEndpoints() throws Exception {
+        // /world/scan valid & invalid
+        HttpResponse<String> badScan = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/scan"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"radius\":0}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badScan.statusCode());
+
+        HttpResponse<String> okScan = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/scan"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"radius\":20,\"block_filters\":[\"ores\"]}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okScan.statusCode());
+        assertEquals(20, JsonParser.parseString(okScan.body()).getAsJsonObject().get("radius").getAsInt());
+
+        // /safety/request_confirmation valid & invalid
+        HttpResponse<String> badConfirm = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/safety/request_confirmation"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"action\":\"mine\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badConfirm.statusCode());
+
+        HttpResponse<String> okConfirm = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/safety/request_confirmation"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"action\":\"mine\",\"summary\":\"Break planks?\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okConfirm.statusCode());
+        assertEquals("c1", JsonParser.parseString(okConfirm.body()).getAsJsonObject().get("confirmation_id").getAsString());
+
+        // /action/move
+        HttpResponse<String> okMove = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/move"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"target\":{\"x\":12.5,\"y\":64,\"z\":-3.0},\"destructive\":true}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okMove.statusCode());
+        assertEquals("move", JsonParser.parseString(okMove.body()).getAsJsonObject().get("type").getAsString());
+
+        // /action/follow validation
+        HttpResponse<String> badFollow = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/follow"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"min_distance\":2.5}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badFollow.statusCode());
+
+        HttpResponse<String> okFollow = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/follow"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"player\":\"Alice\",\"min_distance\":2.0,\"max_distance\":5.0}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okFollow.statusCode());
+        assertEquals("follow", JsonParser.parseString(okFollow.body()).getAsJsonObject().get("type").getAsString());
+
+        // /action/board_vehicle
+        HttpResponse<String> badBoard = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/board_vehicle"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"type\":\"spaceship\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badBoard.statusCode());
+
+        HttpResponse<String> okBoard = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/board_vehicle"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"type\":\"boat\",\"radius\":12}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okBoard.statusCode());
+        assertEquals("board_vehicle", JsonParser.parseString(okBoard.body()).getAsJsonObject().get("type").getAsString());
+
+        // /action/mine (single target & >16 validation)
+        HttpResponse<String> okMine = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/mine"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"targets\":[{\"x\":1,\"y\":64,\"z\":2},{\"x\":1,\"y\":65,\"z\":2}]}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okMine.statusCode());
+        assertEquals(2, JsonParser.parseString(okMine.body()).getAsJsonObject().get("target_count").getAsInt());
+
+        // /action/interact
+        HttpResponse<String> badInteract = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/interact"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"face\":\"up\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badInteract.statusCode());
+
+        HttpResponse<String> okInteract = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/interact"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"target\":{\"x\":4,\"y\":64,\"z\":4},\"face\":\"north\",\"sneak\":true}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okInteract.statusCode());
+        assertEquals("north", JsonParser.parseString(okInteract.body()).getAsJsonObject().get("face").getAsString());
+
+        // /action/stop
+        HttpResponse<String> okStop = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/stop"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.noBody())
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okStop.statusCode());
+        assertTrue(JsonParser.parseString(okStop.body()).getAsJsonObject().get("stopped").getAsBoolean());
     }
 
     @Test

@@ -1,7 +1,10 @@
 package dev.aurelia.adapter;
 
 import dev.aurelia.player.SyntheticPlayer;
+import dev.aurelia.safety.SafetyGuard;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.fml.ModList;
 
@@ -22,6 +25,7 @@ import java.util.function.Supplier;
 public final class AdapterRegistry {
 
     public static final String FTB_TEAMS_ADAPTER_CLASS = "dev.aurelia.adapter.ftb.FtbTeamsAdapter";
+    public static final String FTB_CHUNKS_ADAPTER_CLASS = "dev.aurelia.adapter.ftb.FtbChunksAdapter";
     private static final System.Logger LOGGER = System.getLogger("aurelia-adapters");
 
     private final Predicate<String> modLoadedPredicate;
@@ -40,7 +44,7 @@ public final class AdapterRegistry {
     }
 
     /**
-     * Registers all built-in Phase 1 optional mod adapters using reflective class loading so
+     * Registers all built-in optional mod adapters using reflective class loading so
      * optional mod API classes are never resolved by the JVM when the target mod is absent.
      */
     public void registerBuiltins() {
@@ -49,6 +53,12 @@ public final class AdapterRegistry {
                 "ftbteams",
                 List.of("party_auto_create", "party_auto_invite", "party_auto_join"),
                 () -> instantiateReflectively(FTB_TEAMS_ADAPTER_CLASS)
+        );
+        register(
+                "ftbchunks",
+                "ftbchunks",
+                List.of("chunk_claim_check", "ally_permission_check", "interaction_protection"),
+                () -> instantiateReflectively(FTB_CHUNKS_ADAPTER_CLASS)
         );
     }
 
@@ -76,7 +86,7 @@ public final class AdapterRegistry {
         } catch (Throwable t) {
             LOGGER.log(System.Logger.Level.WARNING, "Failed checking mod presence for " + modId, t);
             RegisteredAdapter failed = new RegisteredAdapter(
-                    id, modId, false, false, safeCapabilities, null, "mod_check_failed: " + t.getMessage()
+                    id, modId, false, false, safeCapabilities, null, null, "mod_check_failed: " + t.getMessage()
             );
             adapters.put(id, failed);
             return failed.toStatus();
@@ -84,7 +94,7 @@ public final class AdapterRegistry {
 
         if (!modLoaded) {
             RegisteredAdapter unloaded = new RegisteredAdapter(
-                    id, modId, false, false, safeCapabilities, null, null
+                    id, modId, false, false, safeCapabilities, null, null, null
             );
             adapters.put(id, unloaded);
             LOGGER.log(System.Logger.Level.INFO,
@@ -106,7 +116,7 @@ public final class AdapterRegistry {
                     (p, c, s) -> instance.onRealPlayerJoin((ServerPlayer) p, (SyntheticPlayer) c, (MinecraftServer) s)
             );
             RegisteredAdapter active = new RegisteredAdapter(
-                    instance.id(), instance.modId(), true, true, caps, hooks, null
+                    instance.id(), instance.modId(), true, true, caps, hooks, instance, null
             );
             adapters.put(active.id, active);
             LOGGER.log(System.Logger.Level.INFO,
@@ -116,7 +126,7 @@ public final class AdapterRegistry {
             LOGGER.log(System.Logger.Level.ERROR,
                     "Failed to initialize adapter " + id + " for mod " + modId + "; isolating failure", t);
             RegisteredAdapter broken = new RegisteredAdapter(
-                    id, modId, true, false, safeCapabilities, null,
+                    id, modId, true, false, safeCapabilities, null, null,
                     t.getClass().getSimpleName() + ": " + (t.getMessage() == null ? "initialization failed" : t.getMessage())
             );
             adapters.put(id, broken);
@@ -147,7 +157,7 @@ public final class AdapterRegistry {
             modLoaded = modLoadedPredicate.test(modId);
         } catch (Throwable t) {
             RegisteredAdapter failed = new RegisteredAdapter(
-                    id, modId, false, false, safeCapabilities, null, "mod_check_failed: " + t.getMessage()
+                    id, modId, false, false, safeCapabilities, null, null, "mod_check_failed: " + t.getMessage()
             );
             adapters.put(id, failed);
             return failed.toStatus();
@@ -155,7 +165,7 @@ public final class AdapterRegistry {
 
         if (!modLoaded) {
             RegisteredAdapter unloaded = new RegisteredAdapter(
-                    id, modId, false, false, safeCapabilities, null, null
+                    id, modId, false, false, safeCapabilities, null, null, null
             );
             adapters.put(id, unloaded);
             return unloaded.toStatus();
@@ -172,13 +182,13 @@ public final class AdapterRegistry {
                     (p, c, s) -> offline.onRealPlayerJoin().run()
             );
             RegisteredAdapter active = new RegisteredAdapter(
-                    id, modId, true, true, safeCapabilities, hooks, null
+                    id, modId, true, true, safeCapabilities, hooks, null, null
             );
             adapters.put(id, active);
             return active.toStatus();
         } catch (Throwable t) {
             RegisteredAdapter broken = new RegisteredAdapter(
-                    id, modId, true, false, safeCapabilities, null,
+                    id, modId, true, false, safeCapabilities, null, null,
                     t.getClass().getSimpleName() + ": " + (t.getMessage() == null ? "initialization failed" : t.getMessage())
             );
             adapters.put(id, broken);
@@ -226,6 +236,39 @@ public final class AdapterRegistry {
                         "Adapter " + entry.id + " threw in onRealPlayerJoin; continuing safely", t);
             }
         }
+    }
+
+    /**
+     * Queries all active {@link MuseModAdapter.ChunkClaimProvider} adapters (such as FTB Chunks)
+     * with per-adapter error isolation. Returns unclaimed/allowed when no claim adapter is active.
+     */
+    public SafetyGuard.ClaimDecision checkChunkClaim(
+            ServerPlayer actor,
+            ServerLevel level,
+            BlockPos pos,
+            boolean interactOnly
+    ) {
+        SafetyGuard.ClaimDecision latest = SafetyGuard.ClaimDecision.unclaimed();
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (!(entry.instance instanceof MuseModAdapter.ChunkClaimProvider provider)) {
+                continue;
+            }
+            try {
+                SafetyGuard.ClaimDecision decision = provider.checkBlockPermission(actor, level, pos, interactOnly);
+                if (decision != null) {
+                    if (!decision.allowed()) {
+                        return decision;
+                    }
+                    if (decision.claimed()) {
+                        latest = decision;
+                    }
+                }
+            } catch (Throwable t) {
+                LOGGER.log(System.Logger.Level.ERROR,
+                        "ChunkClaimProvider adapter " + entry.id + " threw during claim check; isolating failure", t);
+            }
+        }
+        return latest;
     }
 
     void dispatchOfflineJoinForTest() {
@@ -333,6 +376,7 @@ public final class AdapterRegistry {
             boolean active,
             List<String> capabilities,
             LifecycleHooks hooks,
+            Object instance,
             String error
     ) {
         AdapterStatus toStatus() {

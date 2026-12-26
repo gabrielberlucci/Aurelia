@@ -5,6 +5,9 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 
 import java.security.SecureRandom;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * NeoForge common configuration for the Aurelia companion mod and BrainBridge server.
@@ -13,6 +16,19 @@ public final class AureliaConfig {
 
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final HexFormat HEX = HexFormat.of();
+
+    public static final List<String> DEFAULT_RARE_ITEMS = List.of(
+            "minecraft:nether_star",
+            "minecraft:beacon",
+            "minecraft:elytra",
+            "minecraft:dragon_egg",
+            "minecraft:totem_of_undying",
+            "minecraft:netherite_ingot",
+            "minecraft:netherite_scrap",
+            "minecraft:heavy_core",
+            "minecraft:enchanted_golden_apple",
+            "minecraft:heart_of_the_sea"
+    );
 
     public static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
 
@@ -25,6 +41,13 @@ public final class AureliaConfig {
     public static final ModConfigSpec.IntValue PLAYER_MAX_CHUNK_RADIUS;
     public static final ModConfigSpec.IntValue PLAYER_NEARBY_SCAN_RADIUS;
     public static final ModConfigSpec.IntValue COOP_BED_SEARCH_RADIUS;
+
+    public static final ModConfigSpec.BooleanValue SAFETY_DESTRUCTIVE_PATHFINDING;
+    public static final ModConfigSpec.IntValue SAFETY_CONFIRMATION_TIMEOUT_SECONDS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> SAFETY_RARE_ITEMS;
+
+    public static final ModConfigSpec.IntValue LOCOMOTION_MAX_PATH_NODES;
+    public static final ModConfigSpec.IntValue LOCOMOTION_MAX_SCAN_RADIUS;
 
     public static final ModConfigSpec SPEC;
 
@@ -81,6 +104,34 @@ public final class AureliaConfig {
 
         BUILDER.pop();
 
+        BUILDER.push("safety");
+
+        SAFETY_DESTRUCTIVE_PATHFINDING = BUILDER
+                .comment("Default setting for destructive pathfinding (breaking/bridging non-protected blocks) when omitted from move/follow requests.")
+                .define("destructivePathfinding", false);
+
+        SAFETY_CONFIRMATION_TIMEOUT_SECONDS = BUILDER
+                .comment("Default expiration time in seconds for POST /safety/request_confirmation prompts.")
+                .defineInRange("confirmationTimeoutSeconds", 60, 10, 600);
+
+        SAFETY_RARE_ITEMS = BUILDER
+                .comment("Item registry IDs protected by the rare-item lock unless /muse trust is enabled or confirmed.")
+                .defineListAllowEmpty("rareItems", DEFAULT_RARE_ITEMS, () -> "minecraft:nether_star", obj -> obj instanceof String s && !s.isBlank());
+
+        BUILDER.pop();
+
+        BUILDER.push("locomotion");
+
+        LOCOMOTION_MAX_PATH_NODES = BUILDER
+                .comment("Maximum A* nodes expanded per pathfinding call to bound CPU and TPS cost.")
+                .defineInRange("maxPathNodes", 2048, 128, 16384);
+
+        LOCOMOTION_MAX_SCAN_RADIUS = BUILDER
+                .comment("Maximum allowed block scan radius for POST /world/scan (clamped 1..maxScanRadius).")
+                .defineInRange("maxScanRadius", 48, 4, 48);
+
+        BUILDER.pop();
+
         SPEC = BUILDER.build();
     }
 
@@ -119,5 +170,34 @@ public final class AureliaConfig {
 
     public static int resolvedBedSearchRadius() {
         return Math.clamp(COOP_BED_SEARCH_RADIUS.get(), 2, 64);
+    }
+
+    public static boolean resolvedDestructivePathfinding() {
+        return Boolean.TRUE.equals(SAFETY_DESTRUCTIVE_PATHFINDING.get());
+    }
+
+    public static int resolvedConfirmationTimeoutSeconds() {
+        return Math.clamp(SAFETY_CONFIRMATION_TIMEOUT_SECONDS.get(), 10, 600);
+    }
+
+    public static Set<String> resolvedRareItems() {
+        List<? extends String> raw = SAFETY_RARE_ITEMS.get();
+        Set<String> result = new LinkedHashSet<>();
+        if (raw != null) {
+            for (String item : raw) {
+                if (item != null && !item.isBlank()) {
+                    result.add(item.trim().toLowerCase(java.util.Locale.ROOT));
+                }
+            }
+        }
+        return result;
+    }
+
+    public static int resolvedMaxPathNodes() {
+        return Math.clamp(LOCOMOTION_MAX_PATH_NODES.get(), 128, 16384);
+    }
+
+    public static int resolvedMaxScanRadius() {
+        return Math.clamp(LOCOMOTION_MAX_SCAN_RADIUS.get(), 4, 48);
     }
 }

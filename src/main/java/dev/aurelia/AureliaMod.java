@@ -13,7 +13,9 @@ import dev.aurelia.player.IdentityStore;
 import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.player.WorldStateSerializer;
+import dev.aurelia.safety.PlayerBlockTracker;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
@@ -27,6 +29,7 @@ import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -75,6 +78,8 @@ public final class AureliaMod {
         NeoForge.EVENT_BUS.addListener(this::onEntityInteract);
         NeoForge.EVENT_BUS.addListener(this::onLivingDamagePost);
         NeoForge.EVENT_BUS.addListener(this::onLivingDeath);
+        NeoForge.EVENT_BUS.addListener(this::onBlockPlaced);
+        NeoForge.EVENT_BUS.addListener(this::onBlockBroken);
 
         LOGGER.info("Aurelia {} initialized (server-safe core)", MOD_VERSION);
     }
@@ -111,7 +116,12 @@ public final class AureliaMod {
                 adapterRegistry,
                 AureliaConfig::resolvedMaxChunkRadius,
                 AureliaConfig::resolvedNearbyScanRadius,
-                AureliaConfig::resolvedBedSearchRadius
+                AureliaConfig::resolvedBedSearchRadius,
+                AureliaConfig::resolvedDestructivePathfinding,
+                AureliaConfig::resolvedConfirmationTimeoutSeconds,
+                AureliaConfig::resolvedRareItems,
+                AureliaConfig::resolvedMaxPathNodes,
+                AureliaConfig::resolvedMaxScanRadius
         );
 
         if (!AureliaConfig.BRIDGE_ENABLED.get()) {
@@ -165,13 +175,27 @@ public final class AureliaMod {
             return;
         }
         if (sessionManager != null) {
-            sessionManager.onRealPlayerChat(event.getPlayer());
+            sessionManager.onRealPlayerChat(event.getPlayer(), event.getRawText());
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("player", event.getUsername());
         payload.put("uuid", event.getPlayer().getUUID().toString());
         payload.put("message", event.getRawText());
         bridgeState.eventQueue().publish("player_chat", payload);
+    }
+
+    private void onBlockPlaced(BlockEvent.EntityPlaceEvent event) {
+        if (event.getLevel() instanceof ServerLevel level
+                && event.getEntity() instanceof ServerPlayer player
+                && !(player instanceof SyntheticPlayer)) {
+            PlayerBlockTracker.get(level).markPlaced(event.getPos());
+        }
+    }
+
+    private void onBlockBroken(BlockEvent.BreakEvent event) {
+        if (event.getLevel() instanceof ServerLevel level) {
+            PlayerBlockTracker.get(level).markBroken(event.getPos());
+        }
     }
 
     private void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
@@ -236,6 +260,46 @@ public final class AureliaMod {
         @Override
         public String broadcastChat(String requestedSender, String message, String optionalStatus) {
             return sessionManager.broadcastChat(requestedSender, message, optionalStatus);
+        }
+
+        @Override
+        public Map<String, Object> scanWorld(BridgeState.WorldScanRequest request) {
+            return sessionManager.scanWorld(request);
+        }
+
+        @Override
+        public Map<String, Object> requestConfirmation(BridgeState.ConfirmationRequestInput request) {
+            return sessionManager.requestConfirmation(request);
+        }
+
+        @Override
+        public Map<String, Object> startMoveAction(BridgeState.MoveActionRequest request) {
+            return sessionManager.startMoveAction(request);
+        }
+
+        @Override
+        public Map<String, Object> startFollowAction(BridgeState.FollowActionRequest request) {
+            return sessionManager.startFollowAction(request);
+        }
+
+        @Override
+        public Map<String, Object> startBoardVehicleAction(BridgeState.BoardVehicleRequest request) {
+            return sessionManager.startBoardVehicleAction(request);
+        }
+
+        @Override
+        public Map<String, Object> startMineAction(BridgeState.MineActionRequest request) {
+            return sessionManager.startMineAction(request);
+        }
+
+        @Override
+        public Map<String, Object> startInteractAction(BridgeState.InteractActionRequest request) {
+            return sessionManager.startInteractAction(request);
+        }
+
+        @Override
+        public Map<String, Object> stopAction() {
+            return sessionManager.stopAction();
         }
     }
 }

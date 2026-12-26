@@ -4,6 +4,7 @@ import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.WorldStateSerializer;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -22,7 +23,9 @@ public final class BridgeState {
     private final AtomicBoolean serverRunning = new AtomicBoolean(false);
     private final AtomicBoolean companionOnline = new AtomicBoolean(false);
     private final AtomicBoolean worldPaused = new AtomicBoolean(false);
+    private final AtomicBoolean trustedMode = new AtomicBoolean(false);
     private final AtomicReference<String> bindAddress = new AtomicReference<>("stopped");
+    private final AtomicReference<Map<String, Object>> activeActionSummary = new AtomicReference<>(null);
 
     public BridgeState(String modVersion, AutonomyMode initialAutonomy, EventQueue eventQueue) {
         this.modVersion = modVersion;
@@ -105,6 +108,34 @@ public final class BridgeState {
         bindAddress.set(address == null ? "stopped" : address);
     }
 
+    /**
+     * Returns whether {@code /muse trust} mode is currently enabled.
+     */
+    public boolean isTrustedMode() {
+        return trustedMode.get();
+    }
+
+    /**
+     * Enables or disables {@code /muse trust} mode and publishes a {@code trust_mode_changed} event.
+     */
+    public TrustChange setTrustedMode(boolean enabled, String source) {
+        boolean previous = trustedMode.getAndSet(enabled);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("previous", previous);
+        payload.put("trusted", enabled);
+        payload.put("source", source == null ? "unknown" : source);
+        EventQueue.BridgeEvent event = eventQueue.publish("trust_mode_changed", payload);
+        return new TrustChange(previous, enabled, event.id());
+    }
+
+    public Map<String, Object> activeActionSummary() {
+        return activeActionSummary.get();
+    }
+
+    public void setActiveActionSummary(Map<String, Object> summary) {
+        activeActionSummary.set(summary == null ? null : Map.copyOf(summary));
+    }
+
     public enum AutonomyMode {
         OFF("off"),
         ASSIST("assist"),
@@ -135,6 +166,77 @@ public final class BridgeState {
     }
 
     public record AutonomyChange(AutonomyMode previousMode, AutonomyMode newMode, long eventId) {
+    }
+
+    public record TrustChange(boolean previousTrusted, boolean trusted, long eventId) {
+    }
+
+    public record Vec3Input(double x, double y, double z) {
+    }
+
+    public record BlockPosInput(int x, int y, int z) {
+    }
+
+    public record WorldScanRequest(
+            Vec3Input center,
+            int radius,
+            List<String> blockFilters,
+            boolean includeEntities
+    ) {
+    }
+
+    public record ConfirmationRequestInput(
+            String action,
+            String summary,
+            String scopeKey,
+            Map<String, Object> details,
+            Integer timeoutSeconds
+    ) {
+    }
+
+    public record MoveActionRequest(
+            Vec3Input target,
+            double tolerance,
+            Boolean destructive,
+            boolean allowFlight,
+            boolean sprint,
+            String confirmationId
+    ) {
+    }
+
+    public record FollowActionRequest(
+            String player,
+            Integer entityId,
+            double minDistance,
+            double maxDistance,
+            Boolean destructive,
+            boolean allowFlight
+    ) {
+    }
+
+    public record BoardVehicleRequest(
+            boolean dismount,
+            Integer entityId,
+            String type,
+            double radius
+    ) {
+    }
+
+    public record MineActionRequest(
+            List<BlockPosInput> targets,
+            boolean requireTool,
+            String confirmationId
+    ) {
+    }
+
+    public record InteractActionRequest(
+            BlockPosInput block,
+            String face,
+            Integer entityId,
+            String hand,
+            boolean sneak,
+            String confirmationId
+    ) {
     }
 
     public record SessionJoinResult(
@@ -186,5 +288,21 @@ public final class BridgeState {
         WorldStateSerializer.WorldStateData readWorldState();
 
         String broadcastChat(String requestedSender, String message, String optionalStatus);
+
+        Map<String, Object> scanWorld(WorldScanRequest request);
+
+        Map<String, Object> requestConfirmation(ConfirmationRequestInput request);
+
+        Map<String, Object> startMoveAction(MoveActionRequest request);
+
+        Map<String, Object> startFollowAction(FollowActionRequest request);
+
+        Map<String, Object> startBoardVehicleAction(BoardVehicleRequest request);
+
+        Map<String, Object> startMineAction(MineActionRequest request);
+
+        Map<String, Object> startInteractAction(InteractActionRequest request);
+
+        Map<String, Object> stopAction();
     }
 }

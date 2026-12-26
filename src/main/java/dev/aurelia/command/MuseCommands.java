@@ -5,6 +5,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.player.CompanionSessionManager;
+import dev.aurelia.safety.ConfirmationManager;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
@@ -13,6 +14,8 @@ import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 
@@ -24,6 +27,12 @@ public final class MuseCommands {
     private static final SuggestionProvider<CommandSourceStack> AUTONOMY_SUGGESTIONS =
             (context, builder) -> SharedSuggestionProvider.suggest(
                     List.of("off", "assist", "partner"),
+                    builder
+            );
+
+    private static final SuggestionProvider<CommandSourceStack> TRUST_SUGGESTIONS =
+            (context, builder) -> SharedSuggestionProvider.suggest(
+                    List.of("on", "off", "status"),
                     builder
             );
 
@@ -47,6 +56,33 @@ public final class MuseCommands {
                                                 stateSupplier.get(),
                                                 StringArgumentType.getString(context, "mode")
                                         ))))
+                        .then(Commands.literal("trust")
+                                .executes(context -> executeTrust(context.getSource(), stateSupplier.get(), "status"))
+                                .then(Commands.argument("state", StringArgumentType.word())
+                                        .suggests(TRUST_SUGGESTIONS)
+                                        .executes(context -> executeTrust(
+                                                context.getSource(),
+                                                stateSupplier.get(),
+                                                StringArgumentType.getString(context, "state")
+                                        ))))
+                        .then(Commands.literal("confirm")
+                                .executes(context -> executeResolveConfirmation(context.getSource(), sessionSupplier.get(), null, true))
+                                .then(Commands.argument("id", StringArgumentType.word())
+                                        .executes(context -> executeResolveConfirmation(
+                                                context.getSource(),
+                                                sessionSupplier.get(),
+                                                StringArgumentType.getString(context, "id"),
+                                                true
+                                        ))))
+                        .then(Commands.literal("deny")
+                                .executes(context -> executeResolveConfirmation(context.getSource(), sessionSupplier.get(), null, false))
+                                .then(Commands.argument("id", StringArgumentType.word())
+                                        .executes(context -> executeResolveConfirmation(
+                                                context.getSource(),
+                                                sessionSupplier.get(),
+                                                StringArgumentType.getString(context, "id"),
+                                                false
+                                        ))))
                         .then(Commands.literal("join")
                                 .executes(context -> executeJoin(context.getSource(), sessionSupplier.get())))
                         .then(Commands.literal("leave")
@@ -61,15 +97,93 @@ public final class MuseCommands {
     private static int executeStatus(CommandSourceStack source, BridgeState state) {
         String bridgeStatus = state.isServerRunning() ? "online" : "offline";
         String companionStatus = state.isCompanionOnline() ? "online" : "offline";
+        String trustStatus = state.isTrustedMode() ? "on" : "off";
+        Map<String, Object> activeAction = state.activeActionSummary();
+        String actionText = activeAction == null
+                ? "idle"
+                : activeAction.get("type") + "(" + activeAction.get("id") + ":" + activeAction.get("status") + ")";
+
         String message = String.format(
-                "[Aurelia] bridge=%s (%s) | autonomy=%s | companion=%s | events=%d",
+                "[Aurelia] bridge=%s (%s) | autonomy=%s | trust=%s | companion=%s | action=%s | events=%d",
                 bridgeStatus,
                 state.bindAddress(),
                 state.autonomyMode().wireName(),
+                trustStatus,
                 companionStatus,
+                actionText,
                 state.eventQueue().latestEventId()
         );
         source.sendSuccess(() -> Component.literal(message), false);
+        return 1;
+    }
+
+    private static int executeTrust(CommandSourceStack source, BridgeState state, String rawState) {
+        String normalized = rawState == null ? "status" : rawState.trim().toLowerCase(Locale.ROOT);
+        switch (normalized) {
+            case "status" -> {
+                String current = state.isTrustedMode() ? "on" : "off";
+                source.sendSuccess(() -> Component.literal("[Aurelia] Trust mode is currently: " + current + "."), false);
+                return 1;
+            }
+            case "on", "true", "enable" -> {
+                BridgeState.TrustChange change = state.setTrustedMode(true, "command");
+                source.sendSuccess(
+                        () -> Component.literal("[Aurelia] Trust mode enabled (event #" + change.eventId() + "). Foreign FTB Chunks claims remain protected."),
+                        true
+                );
+                return 1;
+            }
+            case "off", "false", "disable" -> {
+                BridgeState.TrustChange change = state.setTrustedMode(false, "command");
+                source.sendSuccess(
+                        () -> Component.literal("[Aurelia] Trust mode disabled (event #" + change.eventId() + "). Player blocks and rare items require confirmation."),
+                        true
+                );
+                return 1;
+            }
+            default -> {
+                source.sendFailure(Component.literal("[Aurelia] Invalid trust option. Use: on, off, or status."));
+                return 0;
+            }
+        }
+    }
+
+    private static int executeResolveConfirmation(
+            CommandSourceStack source,
+            CompanionSessionManager session,
+            String id,
+            boolean approved
+    ) {
+        if (session == null) {
+            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            return 0;
+        }
+        String actor = source.getTextName();
+        ConfirmationManager.ResolutionResult result = session.resolveConfirmation(id, approved, actor, "command");
+        if (!result.ok()) {
+            if ("no_pending_confirmation".equals(result.errorCode())) {
+                source.sendFailure(Component.literal("[Aurelia] There are no pending safety confirmations."));
+            } else if ("ambiguous_confirmation".equals(result.errorCode())) {
+                source.sendFailure(Component.literal(
+                        "[Aurelia] Multiple confirmations are pending (" + String.join(", ", result.pendingIds())
+                                + "). Specify an ID: /muse " + (approved ? "confirm" : "deny") + " <id>"
+                ));
+            } else {
+                source.sendFailure(Component.literal("[Aurelia] Unknown or expired confirmation ID: " + id));
+            }
+            return 0;
+        }
+        String verb = approved ? "Approved" : "Denied";
+        source.sendSuccess(
+                () -> Component.literal(String.format(
+                        "[Aurelia] %s confirmation %s (%s) [event #%d].",
+                        verb,
+                        result.request().id(),
+                        result.request().summary(),
+                        result.eventId()
+                )),
+                true
+        );
         return 1;
     }
 

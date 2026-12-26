@@ -30,5 +30,12 @@ versionRange="[2101.1.0,)"
 ordering="AFTER"
 side="BOTH"
 
+[[dependencies.${mod_id}]]
+modId="ftbchunks"
+type="optional"
+versionRange="[2101.1.0,)"
+ordering="AFTER"
+side="BOTH"
+
 [[mixins]]
 config="${mod_id}.mixins.json"

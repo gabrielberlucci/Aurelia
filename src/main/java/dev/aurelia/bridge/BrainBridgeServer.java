@@ -2,6 +2,8 @@ package dev.aurelia.bridge;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
@@ -17,10 +19,14 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -39,7 +45,10 @@ public final class BrainBridgeServer implements AutoCloseable {
     public static final int MIN_WAIT_TIMEOUT_SECONDS = 1;
     public static final int MAX_WAIT_TIMEOUT_SECONDS = 25;
     public static final int MAX_BODY_BYTES = 1024 * 1024;
-    private static final String OPENAPI_RESOURCE = "/openapi/aurelia-phase1.yaml";
+    private static final String OPENAPI_RESOURCE = "/openapi/aurelia-openapi.yaml";
+    private static final Set<String> VALID_VEHICLE_TYPES = Set.of("boat", "minecart", "mount", "any");
+    private static final Set<String> VALID_FACES = Set.of("up", "down", "north", "south", "east", "west");
+    private static final Set<String> VALID_HANDS = Set.of("main", "off");
 
     private static final Gson GSON = new GsonBuilder().serializeNulls().create();
 
@@ -196,10 +205,68 @@ public final class BrainBridgeServer implements AutoCloseable {
                     }
                     handleWorldState(exchange);
                 }
+                case "/world/scan" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleWorldScan(exchange);
+                }
+                case "/safety/request_confirmation" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleSafetyConfirmation(exchange);
+                }
+                case "/action/move" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionMove(exchange);
+                }
+                case "/action/follow" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionFollow(exchange);
+                }
+                case "/action/board_vehicle" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionBoardVehicle(exchange);
+                }
+                case "/action/mine" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionMine(exchange);
+                }
+                case "/action/interact" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionInteract(exchange);
+                }
+                case "/action/stop" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionStop(exchange);
+                }
                 default -> sendError(exchange, 404, "Endpoint not found: " + path, "not_found");
             }
         } catch (BadRequestException e) {
             sendError(exchange, 400, e.getMessage(), "bad_request");
+        } catch (ConflictException e) {
+            sendError(exchange, 409, e.getMessage(), "companion_offline");
         } catch (ServiceUnavailableException e) {
             sendError(exchange, 503, e.getMessage(), "service_unavailable");
         } catch (InterruptedException e) {
@@ -402,6 +469,206 @@ public final class BrainBridgeServer implements AutoCloseable {
         sendJson(exchange, 200, WorldStateSerializer.toResponseMap(snapshot));
     }
 
+    private void handleWorldScan(HttpExchange exchange) throws IOException {
+        JsonObject json = readOptionalJsonObject(exchange);
+        BridgeState.Vec3Input center = json.has("center") && !json.get("center").isJsonNull()
+                ? parseVec3Object(json, "center")
+                : null;
+        int radius = getOptionalInt(json, "radius").orElse(16);
+        if (radius < 1) {
+            throw new BadRequestException("radius must be >= 1");
+        }
+        List<String> blockFilters = getOptionalStringList(json, "block_filters");
+        boolean includeEntities = getOptionalBoolean(json, "include_entities").orElse(true);
+
+        BridgeState.WorldScanRequest req = new BridgeState.WorldScanRequest(center, radius, blockFilters, includeEntities);
+        Map<String, Object> result = executeOnServer(() -> worldOperations.scanWorld(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleSafetyConfirmation(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String action = getOptionalString(json, "action").map(String::trim).orElse("");
+        if (action.isEmpty()) {
+            throw new BadRequestException("action must be a non-empty string");
+        }
+        String summary = getOptionalString(json, "summary")
+                .or(() -> getOptionalString(json, "prompt"))
+                .map(String::trim)
+                .orElse("");
+        if (summary.isEmpty()) {
+            throw new BadRequestException("summary must be a non-empty string");
+        }
+        String scope = getOptionalString(json, "scope").map(String::trim).orElse("");
+        Integer timeoutSeconds = getOptionalInt(json, "timeout_seconds").orElse(null);
+        if (timeoutSeconds != null && (timeoutSeconds < 10 || timeoutSeconds > 600)) {
+            throw new BadRequestException("timeout_seconds must be between 10 and 600");
+        }
+        Map<String, Object> details = new LinkedHashMap<>();
+        if (json.has("details") && !json.get("details").isJsonNull()) {
+            if (!json.get("details").isJsonObject()) {
+                throw new BadRequestException("details must be a JSON object");
+            }
+            for (var entry : json.getAsJsonObject("details").entrySet()) {
+                details.put(entry.getKey(), entry.getValue().isJsonPrimitive()
+                        ? entry.getValue().getAsString()
+                        : entry.getValue().toString());
+            }
+        }
+
+        BridgeState.ConfirmationRequestInput req = new BridgeState.ConfirmationRequestInput(
+                action, summary, scope, details, timeoutSeconds
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.requestConfirmation(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionMove(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        BridgeState.Vec3Input target = json.has("target") && !json.get("target").isJsonNull()
+                ? parseVec3Object(json, "target")
+                : parseInlineVec3(json);
+        double tolerance = getOptionalDouble(json, "tolerance").orElse(1.5);
+        if (tolerance < 0.25 || tolerance > 16.0) {
+            throw new BadRequestException("tolerance must be between 0.25 and 16.0");
+        }
+        Boolean destructive = getOptionalBoolean(json, "destructive").orElse(null);
+        boolean allowFlight = getOptionalBoolean(json, "allow_flight").orElse(true);
+        boolean sprint = getOptionalBoolean(json, "sprint").orElse(true);
+        String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
+
+        BridgeState.MoveActionRequest req = new BridgeState.MoveActionRequest(
+                target, tolerance, destructive, allowFlight, sprint, confirmationId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.startMoveAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionFollow(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String player = getOptionalString(json, "player").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        Integer entityId = getOptionalInt(json, "entity_id").orElse(null);
+        if (player == null && entityId == null) {
+            throw new BadRequestException("Either player or entity_id must be provided");
+        }
+        double minDistance = getOptionalDouble(json, "min_distance").orElse(2.5);
+        double maxDistance = getOptionalDouble(json, "max_distance").orElse(6.0);
+        if (minDistance < 1.0 || maxDistance < minDistance) {
+            throw new BadRequestException("min_distance must be >= 1.0 and max_distance must be >= min_distance");
+        }
+        Boolean destructive = getOptionalBoolean(json, "destructive").orElse(null);
+        boolean allowFlight = getOptionalBoolean(json, "allow_flight").orElse(true);
+
+        BridgeState.FollowActionRequest req = new BridgeState.FollowActionRequest(
+                player, entityId, minDistance, maxDistance, destructive, allowFlight
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.startFollowAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionBoardVehicle(HttpExchange exchange) throws IOException {
+        JsonObject json = readOptionalJsonObject(exchange);
+        boolean dismount = getOptionalBoolean(json, "dismount").orElse(false);
+        Integer entityId = getOptionalInt(json, "entity_id").orElse(null);
+        String type = getOptionalString(json, "type")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .orElse("any");
+        if (!VALID_VEHICLE_TYPES.contains(type)) {
+            throw new BadRequestException("type must be one of: boat, minecart, mount, any");
+        }
+        double radius = getOptionalDouble(json, "radius").orElse(16.0);
+        if (radius < 1.0 || radius > 48.0) {
+            throw new BadRequestException("radius must be between 1.0 and 48.0");
+        }
+
+        BridgeState.BoardVehicleRequest req = new BridgeState.BoardVehicleRequest(dismount, entityId, type, radius);
+        Map<String, Object> result = executeOnServer(() -> worldOperations.startBoardVehicleAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionMine(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        List<BridgeState.BlockPosInput> targets = new ArrayList<>();
+        if (json.has("targets") && !json.get("targets").isJsonNull()) {
+            if (!json.get("targets").isJsonArray()) {
+                throw new BadRequestException("targets must be a JSON array");
+            }
+            JsonArray arr = json.getAsJsonArray("targets");
+            if (arr.isEmpty() || arr.size() > 16) {
+                throw new BadRequestException("targets must contain between 1 and 16 positions");
+            }
+            for (JsonElement elem : arr) {
+                if (!elem.isJsonObject()) {
+                    throw new BadRequestException("Each entry in targets must be an object with x, y, z");
+                }
+                targets.add(parseBlockPos(elem.getAsJsonObject()));
+            }
+        } else if (json.has("target") && !json.get("target").isJsonNull()) {
+            if (!json.get("target").isJsonObject()) {
+                throw new BadRequestException("target must be a JSON object with x, y, z");
+            }
+            targets.add(parseBlockPos(json.getAsJsonObject("target")));
+        } else {
+            targets.add(parseBlockPos(json));
+        }
+
+        boolean requireTool = getOptionalBoolean(json, "require_tool").orElse(false);
+        String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
+
+        BridgeState.MineActionRequest req = new BridgeState.MineActionRequest(List.copyOf(targets), requireTool, confirmationId);
+        Map<String, Object> result = executeOnServer(() -> worldOperations.startMineAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionInteract(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        Integer entityId = getOptionalInt(json, "entity_id").orElse(null);
+        BridgeState.BlockPosInput block = null;
+        if (json.has("target") && !json.get("target").isJsonNull()) {
+            if (!json.get("target").isJsonObject()) {
+                throw new BadRequestException("target must be a JSON object with x, y, z");
+            }
+            block = parseBlockPos(json.getAsJsonObject("target"));
+        } else if (json.has("block") && !json.get("block").isJsonNull()) {
+            if (!json.get("block").isJsonObject()) {
+                throw new BadRequestException("block must be a JSON object with x, y, z");
+            }
+            block = parseBlockPos(json.getAsJsonObject("block"));
+        } else if (entityId == null && json.has("x") && json.has("y") && json.has("z")) {
+            block = parseBlockPos(json);
+        }
+
+        if (block == null && entityId == null) {
+            throw new BadRequestException("Either target block {x, y, z} or entity_id must be provided");
+        }
+
+        String face = getOptionalString(json, "face")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .orElse("up");
+        if (!VALID_FACES.contains(face)) {
+            throw new BadRequestException("face must be one of: up, down, north, south, east, west");
+        }
+        String hand = getOptionalString(json, "hand")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .orElse("main");
+        if (!VALID_HANDS.contains(hand)) {
+            throw new BadRequestException("hand must be one of: main, off");
+        }
+        boolean sneak = getOptionalBoolean(json, "sneak").orElse(false);
+        String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
+
+        BridgeState.InteractActionRequest req = new BridgeState.InteractActionRequest(
+                block, face, entityId, hand, sneak, confirmationId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.startInteractAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionStop(HttpExchange exchange) throws IOException {
+        Map<String, Object> result = executeOnServer(worldOperations::stopAction);
+        sendJson(exchange, 200, result);
+    }
+
     private <T> T executeOnServer(Supplier<T> task) {
         if (!state.isServerRunning() || worldOperations == null) {
             throw new ServiceUnavailableException("Minecraft server is not running");
@@ -416,6 +683,14 @@ public final class BrainBridgeServer implements AutoCloseable {
             throw new ServiceUnavailableException("Interrupted waiting for Minecraft server thread");
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
+            if (cause instanceof IllegalStateException ise
+                    && ise.getMessage() != null
+                    && ise.getMessage().startsWith("companion_offline:")) {
+                throw new ConflictException(ise.getMessage().substring("companion_offline:".length()).trim());
+            }
+            if (cause instanceof IllegalArgumentException iae) {
+                throw new BadRequestException(iae.getMessage());
+            }
             if (cause instanceof RuntimeException re) {
                 throw re;
             }
@@ -465,6 +740,103 @@ public final class BrainBridgeServer implements AutoCloseable {
             throw new BadRequestException(key + " must be a string");
         }
         return Optional.of(json.get(key).getAsString());
+    }
+
+    private static JsonObject readOptionalJsonObject(HttpExchange exchange) throws IOException {
+        byte[] raw = readBodyBounded(exchange.getRequestBody());
+        if (raw.length == 0) {
+            return new JsonObject();
+        }
+        String text = new String(raw, StandardCharsets.UTF_8).trim();
+        if (text.isEmpty()) {
+            return new JsonObject();
+        }
+        try {
+            var element = JsonParser.parseString(text);
+            if (!element.isJsonObject()) {
+                throw new BadRequestException("Request body must be a JSON object");
+            }
+            return element.getAsJsonObject();
+        } catch (JsonParseException e) {
+            throw new BadRequestException("Invalid JSON body");
+        }
+    }
+
+    private static BridgeState.Vec3Input parseVec3Object(JsonObject parent, String key) {
+        if (!parent.get(key).isJsonObject()) {
+            throw new BadRequestException(key + " must be a JSON object with x, y, z");
+        }
+        return parseInlineVec3(parent.getAsJsonObject(key));
+    }
+
+    private static BridgeState.Vec3Input parseInlineVec3(JsonObject obj) {
+        double x = requireDouble(obj, "x");
+        double y = requireDouble(obj, "y");
+        double z = requireDouble(obj, "z");
+        return new BridgeState.Vec3Input(x, y, z);
+    }
+
+    private static BridgeState.BlockPosInput parseBlockPos(JsonObject obj) {
+        int x = requireInt(obj, "x");
+        int y = requireInt(obj, "y");
+        int z = requireInt(obj, "z");
+        return new BridgeState.BlockPosInput(x, y, z);
+    }
+
+    private static double requireDouble(JsonObject json, String key) {
+        return getOptionalDouble(json, key)
+                .orElseThrow(() -> new BadRequestException(key + " must be a finite number"));
+    }
+
+    private static int requireInt(JsonObject json, String key) {
+        return getOptionalInt(json, key)
+                .orElseThrow(() -> new BadRequestException(key + " must be an integer"));
+    }
+
+    private static Optional<Double> getOptionalDouble(JsonObject json, String key) {
+        if (!json.has(key) || json.get(key).isJsonNull()) {
+            return Optional.empty();
+        }
+        if (!json.get(key).isJsonPrimitive() || !json.get(key).getAsJsonPrimitive().isNumber()) {
+            throw new BadRequestException(key + " must be a number");
+        }
+        double value = json.get(key).getAsDouble();
+        if (!Double.isFinite(value)) {
+            throw new BadRequestException(key + " must be a finite number");
+        }
+        return Optional.of(value);
+    }
+
+    private static Optional<Integer> getOptionalInt(JsonObject json, String key) {
+        if (!json.has(key) || json.get(key).isJsonNull()) {
+            return Optional.empty();
+        }
+        if (!json.get(key).isJsonPrimitive() || !json.get(key).getAsJsonPrimitive().isNumber()) {
+            throw new BadRequestException(key + " must be an integer");
+        }
+        double raw = json.get(key).getAsDouble();
+        if (!Double.isFinite(raw) || Math.floor(raw) != raw || raw < Integer.MIN_VALUE || raw > Integer.MAX_VALUE) {
+            throw new BadRequestException(key + " must be an integer");
+        }
+        return Optional.of((int) raw);
+    }
+
+    private static List<String> getOptionalStringList(JsonObject json, String key) {
+        if (!json.has(key) || json.get(key).isJsonNull()) {
+            return List.of();
+        }
+        if (!json.get(key).isJsonArray()) {
+            throw new BadRequestException(key + " must be an array of strings");
+        }
+        JsonArray arr = json.getAsJsonArray(key);
+        List<String> out = new ArrayList<>(arr.size());
+        for (JsonElement elem : arr) {
+            if (!elem.isJsonPrimitive() || !elem.getAsJsonPrimitive().isString()) {
+                throw new BadRequestException(key + " must contain only strings");
+            }
+            out.add(elem.getAsString());
+        }
+        return List.copyOf(out);
     }
 
     private static Optional<Boolean> getOptionalBoolean(JsonObject json, String key) {
@@ -554,6 +926,12 @@ public final class BrainBridgeServer implements AutoCloseable {
 
     private static final class BadRequestException extends RuntimeException {
         BadRequestException(String message) {
+            super(message);
+        }
+    }
+
+    private static final class ConflictException extends RuntimeException {
+        ConflictException(String message) {
             super(message);
         }
     }

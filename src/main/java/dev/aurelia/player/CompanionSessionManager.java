@@ -1,12 +1,25 @@
 package dev.aurelia.player;
 
 import com.mojang.authlib.GameProfile;
+import dev.aurelia.action.ActionRunner;
+import dev.aurelia.action.BoardVehicleAction;
+import dev.aurelia.action.FollowAction;
+import dev.aurelia.action.InteractAction;
+import dev.aurelia.action.MineAction;
+import dev.aurelia.action.MoveAction;
 import dev.aurelia.adapter.AdapterRegistry;
 import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.bridge.EventQueue;
+import dev.aurelia.locomotion.LocomotionController;
+import dev.aurelia.locomotion.WorldScanner;
 import dev.aurelia.network.AureliaPayloads;
 import dev.aurelia.network.IdentitySyncPayload;
+import dev.aurelia.provider.FlightHierarchy;
+import dev.aurelia.safety.ConfirmationManager;
+import dev.aurelia.safety.PlayerBlockTracker;
+import dev.aurelia.safety.SafetyGuard;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -17,6 +30,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.ChatVisiblity;
@@ -50,8 +64,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 
 /**
  * Manages the single Muse synthetic companion lifecycle on a running {@link MinecraftServer}:
@@ -73,8 +90,15 @@ public final class CompanionSessionManager {
     private final BridgeState bridgeState;
     private final AdapterRegistry adapterRegistry;
     private final CompanionCoopHandler coopHandler;
+    private final ConfirmationManager confirmationManager;
+    private final SafetyGuard safetyGuard;
+    private final FlightHierarchy flightHierarchy;
+    private final LocomotionController locomotionController;
+    private final ActionRunner actionRunner;
     private final IntSupplier maxChunkRadiusSupplier;
     private final IntSupplier nearbyScanRadiusSupplier;
+    private final BooleanSupplier destructiveDefaultSupplier;
+    private final IntSupplier maxScanRadiusSupplier;
 
     @Nullable
     private SyntheticPlayer activePlayer;
@@ -88,7 +112,12 @@ public final class CompanionSessionManager {
             AdapterRegistry adapterRegistry,
             IntSupplier maxChunkRadiusSupplier,
             IntSupplier nearbyScanRadiusSupplier,
-            IntSupplier bedSearchRadiusSupplier
+            IntSupplier bedSearchRadiusSupplier,
+            BooleanSupplier destructiveDefaultSupplier,
+            IntSupplier confirmationTimeoutSupplier,
+            Supplier<Set<String>> rareItemsSupplier,
+            IntSupplier maxPathNodesSupplier,
+            IntSupplier maxScanRadiusSupplier
     ) {
         this.server = Objects.requireNonNull(server, "server");
         this.identityStore = Objects.requireNonNull(identityStore, "identityStore");
@@ -96,7 +125,34 @@ public final class CompanionSessionManager {
         this.adapterRegistry = Objects.requireNonNull(adapterRegistry, "adapterRegistry");
         this.maxChunkRadiusSupplier = Objects.requireNonNull(maxChunkRadiusSupplier, "maxChunkRadiusSupplier");
         this.nearbyScanRadiusSupplier = Objects.requireNonNull(nearbyScanRadiusSupplier, "nearbyScanRadiusSupplier");
+        this.destructiveDefaultSupplier = Objects.requireNonNull(destructiveDefaultSupplier, "destructiveDefaultSupplier");
+        this.maxScanRadiusSupplier = Objects.requireNonNull(maxScanRadiusSupplier, "maxScanRadiusSupplier");
         this.coopHandler = new CompanionCoopHandler(server, Objects.requireNonNull(bedSearchRadiusSupplier, "bedSearchRadiusSupplier"));
+        this.confirmationManager = new ConfirmationManager(
+                bridgeState.eventQueue(),
+                Objects.requireNonNull(confirmationTimeoutSupplier, "confirmationTimeoutSupplier")
+        );
+        this.safetyGuard = new SafetyGuard(
+                bridgeState::isTrustedMode,
+                Objects.requireNonNull(rareItemsSupplier, "rareItemsSupplier"),
+                this.confirmationManager,
+                this::checkChunkClaim,
+                this::isPlayerPlacedBlock
+        );
+        this.flightHierarchy = FlightHierarchy.createDefault(this.safetyGuard);
+        this.locomotionController = new LocomotionController(
+                this.safetyGuard,
+                this.flightHierarchy,
+                Objects.requireNonNull(maxPathNodesSupplier, "maxPathNodesSupplier")
+        );
+        this.actionRunner = new ActionRunner(
+                server,
+                bridgeState,
+                this.safetyGuard,
+                this.locomotionController,
+                this.flightHierarchy,
+                this.coopHandler
+        );
     }
 
     public boolean isOnline() {
@@ -222,6 +278,7 @@ public final class CompanionSessionManager {
         activeConnection = null;
         bridgeState.setCompanionOnline(false);
 
+        actionRunner.stop(player, "companion_left");
         adapterRegistry.dispatchCompanionLeave(player, server);
         coopHandler.onCompanionLeft(profile.uuid());
 
@@ -266,9 +323,11 @@ public final class CompanionSessionManager {
     }
 
     /**
-     * Drives synthetic server ticking and safe death respawn on each server tick.
+     * Drives safety confirmation expiry, 20 TPS action execution, synthetic server ticking,
+     * co-op handlers, and safe death respawn on each server tick.
      */
     public void onServerTick() {
+        confirmationManager.tickExpiry();
         SyntheticPlayer player = activePlayer;
         if (player == null) {
             return;
@@ -280,6 +339,7 @@ public final class CompanionSessionManager {
         if (player.isRemoved() || player.hasDisconnected()) {
             return;
         }
+        actionRunner.tick(player);
         player.tickSyntheticServer();
         coopHandler.tick(player);
     }
@@ -302,13 +362,269 @@ public final class CompanionSessionManager {
     }
 
     /**
-     * Reacts to a real player's chat message (turns Muse's head toward them and pulses {@code thinking...}).
+     * Reacts to a real player's chat message: resolves single-prompt {@code yes}/{@code no}
+     * confirmations, triggers social interruption for non-critical actions, turns Muse's head
+     * toward the speaker, and pulses {@code thinking...}.
      */
-    public void onRealPlayerChat(ServerPlayer speaker) {
+    public void onRealPlayerChat(ServerPlayer speaker, String rawMessage) {
+        if (speaker == null || speaker instanceof SyntheticPlayer) {
+            return;
+        }
+        confirmationManager.tryHandleChatReply(speaker.getGameProfile().getName(), rawMessage)
+                .filter(ConfirmationManager.ResolutionResult::ok)
+                .ifPresent(res -> {
+                    String verb = res.request().status() == ConfirmationManager.Status.APPROVED ? "Approved" : "Denied";
+                    server.getPlayerList().broadcastSystemMessage(
+                            Component.literal("[Aurelia] " + verb + " confirmation " + res.request().id()
+                                    + " (" + res.request().summary() + ")."),
+                            false
+                    );
+                });
+
         SyntheticPlayer companion = activePlayer();
-        if (companion != null && speaker != null && !(speaker instanceof SyntheticPlayer)) {
+        if (companion != null) {
+            actionRunner.onRealPlayerChat(companion, speaker);
             coopHandler.onRealPlayerChat(companion, speaker);
         }
+    }
+
+    public ConfirmationManager.ResolutionResult resolveConfirmation(
+            @Nullable String id,
+            boolean approved,
+            String resolvedBy,
+            String source
+    ) {
+        return confirmationManager.resolve(id, approved, resolvedBy, source);
+    }
+
+    public SafetyGuard safetyGuard() {
+        return safetyGuard;
+    }
+
+    public FlightHierarchy flightHierarchy() {
+        return flightHierarchy;
+    }
+
+    public ActionRunner actionRunner() {
+        return actionRunner;
+    }
+
+    /**
+     * Executes {@code POST /world/scan} around Muse (or a requested center).
+     */
+    public Map<String, Object> scanWorld(BridgeState.WorldScanRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        Vec3 center = request.center() != null
+                ? new Vec3(request.center().x(), request.center().y(), request.center().z())
+                : null;
+        return WorldScanner.scan(
+                companion,
+                center,
+                request.radius(),
+                maxScanRadiusSupplier.getAsInt(),
+                request.blockFilters(),
+                request.includeEntities()
+        );
+    }
+
+    /**
+     * Executes {@code POST /safety/request_confirmation}, broadcasting a clear prompt in chat.
+     */
+    public Map<String, Object> requestConfirmation(BridgeState.ConfirmationRequestInput request) {
+        ConfirmationManager.ConfirmationRequest created = confirmationManager.createRequest(
+                request.action(),
+                request.summary(),
+                request.scopeKey(),
+                request.details(),
+                request.timeoutSeconds()
+        );
+        String prompt = String.format(
+                "[Aurelia Confirm %s] %s — Reply 'yes'/'no' or run /muse confirm %s | /muse deny %s",
+                created.id(),
+                created.summary(),
+                created.id(),
+                created.id()
+        );
+        server.getPlayerList().broadcastSystemMessage(Component.literal(prompt), false);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("confirmation_id", created.id());
+        body.put("action", created.action());
+        body.put("summary", created.summary());
+        body.put("scope", created.scopeKey());
+        body.put("status", created.status().wireName());
+        body.put("expires_at", created.expiresAt().toString());
+        body.put("event_id", bridgeState.eventQueue().latestEventId());
+        return body;
+    }
+
+    /**
+     * Executes {@code POST /action/move}.
+     */
+    public Map<String, Object> startMoveAction(BridgeState.MoveActionRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        boolean destructive = request.destructive() != null
+                ? request.destructive()
+                : destructiveDefaultSupplier.getAsBoolean();
+        MoveAction action = new MoveAction(
+                actionRunner.allocateActionId(),
+                new Vec3(request.target().x(), request.target().y(), request.target().z()),
+                request.tolerance(),
+                destructive,
+                request.allowFlight(),
+                request.sprint(),
+                request.confirmationId()
+        );
+        return formatActionStart(actionRunner.start(action, companion));
+    }
+
+    /**
+     * Executes {@code POST /action/follow}.
+     */
+    public Map<String, Object> startFollowAction(BridgeState.FollowActionRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        boolean destructive = request.destructive() != null
+                ? request.destructive()
+                : destructiveDefaultSupplier.getAsBoolean();
+        FollowAction action = new FollowAction(
+                actionRunner.allocateActionId(),
+                request.player(),
+                request.entityId(),
+                request.minDistance(),
+                request.maxDistance(),
+                destructive,
+                request.allowFlight()
+        );
+        return formatActionStart(actionRunner.start(action, companion));
+    }
+
+    /**
+     * Executes {@code POST /action/board_vehicle}.
+     */
+    public Map<String, Object> startBoardVehicleAction(BridgeState.BoardVehicleRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        BoardVehicleAction action = new BoardVehicleAction(
+                actionRunner.allocateActionId(),
+                request.dismount(),
+                request.entityId(),
+                request.type(),
+                request.radius()
+        );
+        return formatActionStart(actionRunner.start(action, companion));
+    }
+
+    /**
+     * Executes {@code POST /action/mine}.
+     */
+    public Map<String, Object> startMineAction(BridgeState.MineActionRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        List<BlockPos> positions = new ArrayList<>(request.targets().size());
+        for (BridgeState.BlockPosInput pos : request.targets()) {
+            positions.add(new BlockPos(pos.x(), pos.y(), pos.z()));
+        }
+        MineAction action = new MineAction(
+                actionRunner.allocateActionId(),
+                positions,
+                request.requireTool(),
+                request.confirmationId()
+        );
+        return formatActionStart(actionRunner.start(action, companion));
+    }
+
+    /**
+     * Executes {@code POST /action/interact}.
+     */
+    public Map<String, Object> startInteractAction(BridgeState.InteractActionRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        BlockPos blockPos = request.block() != null
+                ? new BlockPos(request.block().x(), request.block().y(), request.block().z())
+                : null;
+        Direction face = parseDirection(request.face());
+        InteractionHand hand = "off".equalsIgnoreCase(request.hand())
+                ? InteractionHand.OFF_HAND
+                : InteractionHand.MAIN_HAND;
+        InteractAction action = new InteractAction(
+                actionRunner.allocateActionId(),
+                blockPos,
+                face,
+                request.entityId(),
+                hand,
+                request.sneak(),
+                request.confirmationId()
+        );
+        return formatActionStart(actionRunner.start(action, companion));
+    }
+
+    /**
+     * Executes {@code POST /action/stop}.
+     */
+    public Map<String, Object> stopAction() {
+        ActionRunner.StopResult result = actionRunner.stop(activePlayer(), "api_stop");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("stopped", result.stopped());
+        body.put("action_id", result.actionId());
+        body.put("type", result.type());
+        body.put("event_id", result.eventId());
+        return body;
+    }
+
+    private SyntheticPlayer requireOnlineCompanion() {
+        SyntheticPlayer companion = activePlayer();
+        if (companion == null) {
+            throw new IllegalStateException("companion_offline: Companion is offline. Call POST /session/join first.");
+        }
+        return companion;
+    }
+
+    private static Map<String, Object> formatActionStart(ActionRunner.StartResult start) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("action_id", start.actionId());
+        body.put("type", start.type());
+        body.put("status", start.statusLabel());
+        body.put("replaced_action_id", start.replacedActionId());
+        body.put("event_id", start.eventId());
+        return body;
+    }
+
+    private static Direction parseDirection(@Nullable String rawFace) {
+        if (rawFace == null || rawFace.isBlank()) {
+            return Direction.UP;
+        }
+        Direction parsed = Direction.byName(rawFace.trim().toLowerCase(Locale.ROOT));
+        return parsed != null ? parsed : Direction.UP;
+    }
+
+    private SafetyGuard.ClaimDecision checkChunkClaim(String dimension, int x, int y, int z, boolean interactOnly) {
+        SyntheticPlayer companion = activePlayer();
+        ServerLevel level = resolveLevelByName(dimension);
+        if (companion == null || level == null) {
+            return SafetyGuard.ClaimDecision.unclaimed();
+        }
+        return adapterRegistry.checkChunkClaim(companion, level, new BlockPos(x, y, z), interactOnly);
+    }
+
+    private boolean isPlayerPlacedBlock(String dimension, int x, int y, int z) {
+        ServerLevel level = resolveLevelByName(dimension);
+        if (level == null) {
+            return false;
+        }
+        return PlayerBlockTracker.get(level).isPlayerPlaced(x, y, z);
+    }
+
+    @Nullable
+    private ServerLevel resolveLevelByName(@Nullable String dimension) {
+        if (dimension == null || dimension.isBlank()) {
+            return server.overworld();
+        }
+        for (ServerLevel level : server.getAllLevels()) {
+            if (level.dimension().location().toString().equals(dimension)) {
+                return level;
+            }
+        }
+        return null;
     }
 
     /**
@@ -533,6 +849,7 @@ public final class CompanionSessionManager {
                 : (isOnline() ? activeUsername() : "Aurelia");
         Component component = Component.literal("<" + sender + "> " + message);
         server.getPlayerList().broadcastSystemMessage(component, false);
+        actionRunner.onCompanionChatSent();
         coopHandler.onCompanionChatSent(activePlayer(), optionalStatus);
         return sender;
     }

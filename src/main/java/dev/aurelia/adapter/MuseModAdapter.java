@@ -1,7 +1,10 @@
 package dev.aurelia.adapter;
 
 import dev.aurelia.player.SyntheticPlayer;
+import dev.aurelia.safety.SafetyGuard;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.util.List;
@@ -44,5 +47,17 @@ public interface MuseModAdapter {
      * Called on the server thread when a real player logs in while Muse is already online.
      */
     default void onRealPlayerJoin(ServerPlayer realPlayer, SyntheticPlayer companion, MinecraftServer server) {
+    }
+
+    /**
+     * Optional capability implemented by chunk-claim protection adapters (such as FTB Chunks).
+     */
+    interface ChunkClaimProvider {
+        SafetyGuard.ClaimDecision checkBlockPermission(
+                ServerPlayer actor,
+                ServerLevel level,
+                BlockPos pos,
+                boolean interactOnly
+        );
     }
 }
