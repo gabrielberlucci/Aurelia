@@ -5,7 +5,7 @@ description: NeoForge common/client TOML configs and the /muse Brigadier command
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-26 (m08-modpack-knowledge-indexer)
 entity: src/main/java/dev/aurelia/config/AureliaConfig.java
 ---
 
@@ -19,9 +19,9 @@ All engine thresholds are read via clamped resolver suppliers (`AureliaConfig::r
 
 ## Shape
 
-- `AureliaConfig` defines 6 TOML sections (`bridge`, `autonomy`, `player`, `coop`, `safety`, `locomotion`, `survival` — 7 blocks total) in `aurelia-common.toml` (`AureliaConfig.java:56-180`).
+- `AureliaConfig` defines 8 TOML sections (`bridge`, `autonomy`, `player`, `coop`, `safety`, `locomotion`, `survival`, `knowledge`) in `aurelia-common.toml`.
 - `AureliaClientConfig` defines client-only toggles (`antiPause`, HUD/overhead status display) registered by `AureliaClientMod`.
-- `MuseCommands` registers `/muse status | autonomy <mode> | trust [on|off|status] | confirm [id] | deny [id] | join | leave | tp | unstuck` (`MuseCommands.java:40-96`).
+- `MuseCommands` registers `/muse status | knowledge [status|rebuild] | autonomy <mode> | trust [on|off|status] | confirm [id] | deny [id] | join | leave | tp | unstuck`.
 
 Citations: `src/main/java/dev/aurelia/config/AureliaConfig.java:18-262`, `src/main/java/dev/aurelia/config/AureliaClientConfig.java:1-41`, `src/main/java/dev/aurelia/command/MuseCommands.java:25-160`
 

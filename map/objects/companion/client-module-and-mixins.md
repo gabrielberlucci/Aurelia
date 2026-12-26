@@ -1,11 +1,11 @@
 ---
 type: object
 title: Client Module, Payloads, and Mixins
-description: Dist-isolated client entrypoint, optional S2C payloads, skin cache, HUD overlay, anti-pause, and 4 mixins
+description: Dist-isolated client entrypoint, optional S2C/C2S payloads, skin cache, HUD overlay, anti-pause, knowledge bridge, and 4 mixins
 cluster: companion
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-26 (m08-modpack-knowledge-indexer)
 entity: src/main/java/dev/aurelia/client/AureliaClientMod.java
 ---
 
@@ -19,15 +19,15 @@ Registering optional S2C channels (`event.registrar("1").optional()`) and decoup
 
 ## Shape
 
-- `AureliaClientMod` registers `AureliaClientConfig.SPEC`, installs `CompanionSkinCache`, `AntiPauseHandler`, and `CompanionHudOverlay` listeners, and clears client caches on logout (`AureliaClientMod.java:20-50`).
-- `AureliaPayloads` registers optional `playToClient` channels for `IdentitySyncPayload` and `StatusSyncPayload`, skipping `SyntheticPlayer` and clients lacking the channel (`AureliaPayloads.java:20-100`).
+- `AureliaClientMod` registers `AureliaClientConfig.SPEC`, installs `CompanionSkinCache`, `AntiPauseHandler`, `CompanionHudOverlay`, and `ClientKnowledgeBridge` listeners, and clears client caches on logout.
+- `AureliaPayloads` registers optional `playToClient` channels for `IdentitySyncPayload` and `StatusSyncPayload`, plus optional `playToServer` channel `KnowledgeClientSyncPayload` (capped gzipped chunks for reflection-guarded EMI/JEI recipes and `BlockColors`/resource-pack tints), skipping `SyntheticPlayer` and clients lacking the channel.
 - `aurelia.mixins.json` wires 1 common mixin (`SleepStatusMixin`: excludes awake `SyntheticPlayer` from blocking night skip, `SleepStatusMixin.java:17-41`) and 3 client mixins (`MinecraftAntiPauseMixin`, `AbstractClientPlayerSkinMixin`, `PlayerInfoSkinMixin`).
 
 Citations: `src/main/java/dev/aurelia/client/AureliaClientMod.java:20-50`, `src/main/java/dev/aurelia/network/AureliaPayloads.java:20-100`, `src/main/java/dev/aurelia/mixin/SleepStatusMixin.java:17-41`, `src/main/resources/aurelia.mixins.json:1-17`
 
 ## Connected to
 
-- **owns:** `CompanionSkinCache`, `CompanionHudOverlay`, `AntiPauseHandler`, `IdentitySyncPayload`, `StatusSyncPayload`, 4 mixins
+- **owns:** `CompanionSkinCache`, `CompanionHudOverlay`, `AntiPauseHandler`, `ClientKnowledgeBridge`, `IdentitySyncPayload`, `StatusSyncPayload`, `KnowledgeClientSyncPayload`, 4 mixins
 - **owned-by:** NeoForge client mod loader (`@Mod(value = "aurelia", dist = Dist.CLIENT)`) and Mixin subsystem
 - **joins:** [AureliaMod](../core/aurelia-mod.md) (`onRegisterPayloadHandlers`, `onClientPauseStateChanged`), [IdentityStore](identity-store.md), [Co-op Presence and Inventory UI](coop-and-inventory-ui.md)
 - **looks-like-but-is-not:** Dedicated-server core (`AureliaMod` must never import any `dev.aurelia.client.*` class)

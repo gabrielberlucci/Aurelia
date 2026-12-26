@@ -5,7 +5,7 @@ description: Pure-Java shared runtime state, WorldOperations contract, and long-
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-26 (m08-modpack-knowledge-indexer)
 entity: src/main/java/dev/aurelia/bridge/BridgeState.java
 ---
 
@@ -20,7 +20,7 @@ Keeping `BridgeState` and `EventQueue` free of Minecraft classes allows `BrainBr
 ## Shape
 
 - `BridgeState` holds atomic flags/refs: `autonomyMode` (`off`/`assist`/`partner`), `serverRunning`, `companionOnline`, `worldPaused`, `trustedMode`, `bindAddress`, and `activeActionSummary` (`BridgeState.java:19-135`).
-- Declares all request/result DTO records and the `WorldOperations` interface (`BridgeState.java:165-462`).
+- Declares all request/result DTO records (including `/knowledge/*` search, tree, books, and palette requests) and the `WorldOperations` interface.
 - `EventQueue` maintains a bounded FIFO ring buffer (`DEFAULT_CAPACITY = 500`) with monotonic `nextEventId` and `ReentrantLock`/`Condition` wake-up for `waitForEvents(sinceId, timeout)` (`EventQueue.java:20-90`).
 
 Citations: `src/main/java/dev/aurelia/bridge/BridgeState.java:18-175`, `src/main/java/dev/aurelia/bridge/EventQueue.java:18-126`

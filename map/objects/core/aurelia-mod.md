@@ -5,7 +5,7 @@ description: Server-safe NeoForge entrypoint wiring events, config, session mana
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-26 (m08-modpack-knowledge-indexer)
 entity: src/main/java/dev/aurelia/AureliaMod.java
 ---
 
@@ -19,7 +19,7 @@ Separating `AureliaMod` from `AureliaClientMod` guarantees dedicated servers nev
 
 ## Shape
 
-- Owns `BridgeState` and `AdapterRegistry` for the mod lifetime; creates `CompanionSessionManager` and `BrainBridgeServer` on `ServerStartedEvent` and tears them down on `ServerStoppingEvent`.
+- Owns `BridgeState` and `AdapterRegistry` for the mod lifetime; creates `CompanionSessionManager`, `ModpackKnowledgeService` (registering `AureliaPayloads.registerKnowledgeServerHandler` and starting async indexing), and `BrainBridgeServer` on `ServerStartedEvent` and tears them down on `ServerStoppingEvent`.
 - Registers NeoForge bus listeners for commands, tick (`ServerTickEvent.Post`), chat, player login, entity interact, damage/death, and block place/break (`PlayerBlockTracker`).
 - Contains private `MinecraftWorldOperations`, the single concrete implementation of `BridgeState.WorldOperations` translating HTTP bridge calls to `CompanionSessionManager` and `AdapterRegistry`.
 
@@ -27,7 +27,7 @@ Citations: `src/main/java/dev/aurelia/AureliaMod.java:46-214`, `src/main/java/de
 
 ## Connected to
 
-- **owns:** [BridgeState and EventQueue](bridge-state-and-events.md), [BrainBridgeServer](brain-bridge-server.md), [CompanionSessionManager](../companion/session-manager.md), [AdapterRegistry](../providers-adapters/adapter-registry.md)
+- **owns:** [BridgeState and EventQueue](bridge-state-and-events.md), [BrainBridgeServer](brain-bridge-server.md), [ModpackKnowledgeService](modpack-knowledge.md), [CompanionSessionManager](../companion/session-manager.md), [AdapterRegistry](../providers-adapters/adapter-registry.md)
 - **owned-by:** NeoForge mod loader (`src/main/templates/META-INF/neoforge.mods.toml`)
 - **joins:** [Config and Commands](config-and-commands.md), [Client Module and Mixins](../companion/client-module-and-mixins.md) (via `AureliaPayloads` and `onClientPauseStateChanged`)
 - **looks-like-but-is-not:** [AureliaClientMod](../companion/client-module-and-mixins.md) (dist-isolated client-only entrypoint)
