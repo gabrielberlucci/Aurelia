@@ -4,6 +4,8 @@ import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.locomotion.LocomotionController;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.safety.SafetyGuard;
+import dev.aurelia.storage.ContainerInspector;
+import dev.aurelia.storage.UnifiedStorageService;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.NonNullList;
@@ -43,10 +45,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Predicate;
 
 /**
@@ -65,9 +69,12 @@ public final class CraftAction implements CompanionAction {
     private static final double SURVIVAL_REACH = 4.5;
     private static final int STATION_SEARCH_RADIUS = 16;
     private static final int MAX_SMELT_WAIT_TICKS = 1200;
+    private static final int MAX_PULL_ATTEMPTS = 24;
 
     private final String id;
     private final BridgeState.CraftActionRequest request;
+    @Nullable
+    private final UnifiedStorageService unifiedStorage;
 
     private boolean navigating = false;
     @Nullable
@@ -76,10 +83,22 @@ public final class CraftAction implements CompanionAction {
     private int smeltWaitTicks = 0;
     private int smeltTargetCount = 0;
     private int smeltCollectedCount = 0;
+    @Nullable
+    private BlockPos pendingPullChestPos = null;
+    @Nullable
+    private String pendingPullItemId = null;
+    private int pendingPullCount = 0;
+    private int pullAttempts = 0;
+    private final List<Map<String, Object>> pulledRecords = new ArrayList<>();
 
     public CraftAction(String id, BridgeState.CraftActionRequest request) {
+        this(id, request, null);
+    }
+
+    public CraftAction(String id, BridgeState.CraftActionRequest request, @Nullable UnifiedStorageService unifiedStorage) {
         this.id = id;
         this.request = request;
+        this.unifiedStorage = unifiedStorage;
     }
 
     @Override
@@ -129,6 +148,28 @@ public final class CraftAction implements CompanionAction {
         }
 
         CraftingRecipe recipe = holder.value();
+        Inventory inv = companion.getInventory();
+        ItemStack previewResult = recipe.getResultItem(level.registryAccess());
+        int yieldPerCraft = Math.max(1, previewResult.getCount());
+        int desiredOutput = Math.clamp(request.count(), 1, 64);
+        int craftsNeeded = (desiredOutput + yieldPerCraft - 1) / yieldPerCraft;
+
+        // If pull_from_storage is enabled and ingredients are missing, pull from backpack/network/base_chest_map first
+        if (request.pullFromStorage() && unifiedStorage != null) {
+            if (pendingPullChestPos != null && pendingPullItemId != null) {
+                return continueBaseChestPull(ctx, companion, level);
+            }
+            if (findRecipeAssignments(inv, recipe) == null && pullAttempts < MAX_PULL_ATTEMPTS) {
+                MissingIngredient missing = findFirstMissingIngredient(inv, recipe);
+                if (missing != null) {
+                    ActionTickResult pullStep = attemptStoragePull(ctx, companion, level, missing.candidateItemIds(), Math.max(1, missing.neededPerCraft() * craftsNeeded));
+                    if (pullStep != null) {
+                        return pullStep;
+                    }
+                }
+            }
+        }
+
         boolean needsTable = !recipe.canCraftInDimensions(2, 2);
         BlockPos tablePos = null;
 
@@ -145,12 +186,6 @@ public final class CraftAction implements CompanionAction {
             }
         }
 
-        ItemStack previewResult = recipe.getResultItem(level.registryAccess());
-        int yieldPerCraft = Math.max(1, previewResult.getCount());
-        int desiredOutput = Math.clamp(request.count(), 1, 64);
-        int craftsNeeded = (desiredOutput + yieldPerCraft - 1) / yieldPerCraft;
-
-        Inventory inv = companion.getInventory();
         int craftsExecuted = 0;
         int totalProduced = 0;
         String outputItemId = BuiltInRegistries.ITEM.getKey(previewResult.getItem()).toString();
@@ -252,6 +287,9 @@ public final class CraftAction implements CompanionAction {
         if (tablePos != null) {
             details.put("station_pos", posMap(tablePos));
         }
+        if (!pulledRecords.isEmpty()) {
+            details.put("pulled_from_storage", List.copyOf(pulledRecords));
+        }
         return ActionTickResult.completed(details);
     }
 
@@ -277,6 +315,7 @@ public final class CraftAction implements CompanionAction {
         Inventory inv = companion.getInventory();
         RecipeHolder<CraftingRecipe> fallback = null;
         RecipeHolder<CraftingRecipe> craftableFallback = null;
+        RecipeHolder<CraftingRecipe> storageCraftableFallback = null;
 
         for (RecipeHolder<CraftingRecipe> holder : manager.getAllRecipesFor(RecipeType.CRAFTING)) {
             ItemStack out = holder.value().getResultItem(level.registryAccess());
@@ -298,9 +337,101 @@ public final class CraftAction implements CompanionAction {
                 if (craftableFallback == null) {
                     craftableFallback = holder;
                 }
+                continue;
+            }
+            if (request.pullFromStorage() && unifiedStorage != null
+                    && canCraftWithStorage(companion, inv, holder.value(), ctx.safetyGuard())) {
+                if (holder.value().canCraftInDimensions(2, 2)) {
+                    if (storageCraftableFallback == null || !storageCraftableFallback.value().canCraftInDimensions(2, 2)) {
+                        storageCraftableFallback = holder;
+                    }
+                } else if (storageCraftableFallback == null) {
+                    storageCraftableFallback = holder;
+                }
             }
         }
-        return craftableFallback != null ? craftableFallback : fallback;
+        if (craftableFallback != null) {
+            return craftableFallback;
+        }
+        if (storageCraftableFallback != null) {
+            return storageCraftableFallback;
+        }
+        return fallback;
+    }
+
+    private boolean canCraftWithStorage(
+            SyntheticPlayer companion,
+            Inventory inv,
+            CraftingRecipe recipe,
+            SafetyGuard safetyGuard
+    ) {
+        if (unifiedStorage == null) {
+            return false;
+        }
+        int[] counts = new int[inv.items.size()];
+        for (int i = 0; i < inv.items.size(); i++) {
+            ItemStack s = inv.items.get(i);
+            counts[i] = s.isEmpty() ? 0 : s.getCount();
+        }
+        Map<String, Integer> virtualStorage = new LinkedHashMap<>();
+        for (Ingredient ing : recipe.getIngredients()) {
+            if (ing.isEmpty()) {
+                continue;
+            }
+            boolean matchedInv = false;
+            for (int slot = 0; slot < inv.items.size(); slot++) {
+                if (counts[slot] > 0 && ing.test(inv.items.get(slot))) {
+                    counts[slot]--;
+                    matchedInv = true;
+                    break;
+                }
+            }
+            if (matchedInv) {
+                continue;
+            }
+            boolean foundInStorage = false;
+            for (ItemStack candidate : ing.getItems()) {
+                if (candidate.isEmpty()) {
+                    continue;
+                }
+                String id = BuiltInRegistries.ITEM.getKey(candidate.getItem()).toString();
+                if (!safetyGuard.evaluateRareItem(id, candidate.getRarity().name(), request.confirmationId()).allowed()) {
+                    continue;
+                }
+                int available = virtualStorage.computeIfAbsent(id, key -> {
+                    UnifiedStorageService.SearchResponse sr = unifiedStorage.search(
+                            companion,
+                            new UnifiedStorageService.SearchRequest(
+                                    key,
+                                    companion.serverLevel().dimension().location().toString(),
+                                    UnifiedStorageService.DEFAULT_PULL_MAX_DISTANCE,
+                                    List.of(
+                                            UnifiedStorageService.TIER_BACKPACK,
+                                            UnifiedStorageService.TIER_NETWORK,
+                                            UnifiedStorageService.TIER_BASE_CHEST_MAP
+                                    ),
+                                    20
+                            )
+                    );
+                    int exact = 0;
+                    for (UnifiedStorageService.SearchMatchEntry m : sr.matches()) {
+                        if (key.equals(m.itemId())) {
+                            exact += m.count();
+                        }
+                    }
+                    return exact;
+                });
+                if (available > 0) {
+                    virtualStorage.put(id, available - 1);
+                    foundInStorage = true;
+                    break;
+                }
+            }
+            if (!foundInStorage) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Nullable
@@ -444,6 +575,18 @@ public final class CraftAction implements CompanionAction {
         }
 
         if (!furnaceLoaded) {
+            if (request.pullFromStorage() && unifiedStorage != null) {
+                if (pendingPullChestPos != null && pendingPullItemId != null) {
+                    return continueBaseChestPull(ctx, companion, level);
+                }
+                String inputItemId = request.itemId() != null ? request.itemId().trim().toLowerCase(Locale.ROOT) : "";
+                if (!inputItemId.isEmpty() && findItemSlot(companion.getInventory(), inputItemId) < 0 && pullAttempts < MAX_PULL_ATTEMPTS) {
+                    ActionTickResult pullStep = attemptStoragePull(ctx, companion, level, Set.of(inputItemId), Math.clamp(request.count(), 1, 64));
+                    if (pullStep != null) {
+                        return pullStep;
+                    }
+                }
+            }
             ActionTickResult loadError = loadFurnaceInputs(ctx, companion, level, furnacePos, furnace);
             if (loadError != null) {
                 return loadError;
@@ -1101,6 +1244,174 @@ public final class CraftAction implements CompanionAction {
             map.put("item_id", request.itemId());
         }
         map.put("count", request.count());
+        if (request.pullFromStorage()) {
+            map.put("pull_from_storage", true);
+        }
         return map;
+    }
+
+    // --- Unified Storage ingredient sourcing (when pull_from_storage: true) ---
+
+    @Nullable
+    private ActionTickResult attemptStoragePull(
+            ActionContext ctx,
+            SyntheticPlayer companion,
+            ServerLevel level,
+            Set<String> candidateItemIds,
+            int neededCount
+    ) {
+        if (unifiedStorage == null || candidateItemIds.isEmpty()) {
+            return null;
+        }
+        // 1. Try backpack / network StorageProviders first (canonical priority order)
+        for (String candidateId : candidateItemIds) {
+            UnifiedStorageService.ProviderPullResult providerPull = unifiedStorage.pullFromProviders(
+                    companion, candidateId, neededCount, ctx.safetyGuard(), request.confirmationId()
+            );
+            if (providerPull.pulledCount() > 0) {
+                for (UnifiedStorageService.PullRecord rec : providerPull.records()) {
+                    Map<String, Object> entry = new LinkedHashMap<>();
+                    entry.put("item_id", rec.itemId());
+                    entry.put("count", rec.count());
+                    entry.put("source_tier", rec.sourceTier());
+                    entry.put("source_id", rec.sourceId());
+                    pulledRecords.add(entry);
+                }
+                pullAttempts++;
+                return ActionTickResult.running();
+            }
+        }
+
+        // 2. Fall back to nearest safe indexed Base Chest Map container
+        UnifiedStorageService.ChestSourceCandidate chest = unifiedStorage.findNearestBaseChestWithItem(
+                companion,
+                level,
+                candidateItemIds,
+                UnifiedStorageService.DEFAULT_PULL_MAX_DISTANCE,
+                ctx.safetyGuard(),
+                request.confirmationId()
+        );
+        if (chest == null) {
+            return null;
+        }
+        this.pendingPullChestPos = chest.pos();
+        this.pendingPullItemId = chest.itemId();
+        this.pendingPullCount = Math.max(1, Math.min(chest.availableCount(), neededCount));
+        return continueBaseChestPull(ctx, companion, level);
+    }
+
+    private ActionTickResult continueBaseChestPull(
+            ActionContext ctx,
+            SyntheticPlayer companion,
+            ServerLevel level
+    ) {
+        BlockPos chestPos = this.pendingPullChestPos;
+        String itemId = this.pendingPullItemId;
+        int wantCount = this.pendingPullCount;
+        if (chestPos == null || itemId == null || unifiedStorage == null) {
+            clearPendingPull();
+            return ActionTickResult.running();
+        }
+        if (!level.isLoaded(chestPos)) {
+            clearPendingPull();
+            pullAttempts++;
+            return ActionTickResult.running();
+        }
+
+        ActionTickResult nav = ensureInReach(ctx, companion, level, chestPos);
+        if (nav != null) {
+            if (nav.state() == ActionTickResult.State.FAILED) {
+                clearPendingPull();
+                pullAttempts++;
+                return ActionTickResult.running();
+            }
+            return nav;
+        }
+
+        int withdrawn = ContainerInspector.withdrawForCrafting(
+                companion,
+                chestPos,
+                itemId,
+                wantCount,
+                ctx.safetyGuard(),
+                request.confirmationId(),
+                unifiedStorage.memoryStore()
+        );
+        if (withdrawn > 0) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("item_id", itemId);
+            entry.put("count", withdrawn);
+            entry.put("source_tier", UnifiedStorageService.TIER_BASE_CHEST_MAP);
+            entry.put("source_id", level.dimension().location() + "@" + chestPos.getX() + "," + chestPos.getY() + "," + chestPos.getZ());
+            pulledRecords.add(entry);
+        }
+        clearPendingPull();
+        pullAttempts++;
+        return ActionTickResult.running();
+    }
+
+    private void clearPendingPull() {
+        this.pendingPullChestPos = null;
+        this.pendingPullItemId = null;
+        this.pendingPullCount = 0;
+    }
+
+    @Nullable
+    private static MissingIngredient findFirstMissingIngredient(Inventory inv, CraftingRecipe recipe) {
+        int[] counts = new int[inv.items.size()];
+        for (int i = 0; i < inv.items.size(); i++) {
+            ItemStack s = inv.items.get(i);
+            counts[i] = s.isEmpty() ? 0 : s.getCount();
+        }
+
+        List<Ingredient> ingredients = recipe.getIngredients();
+        Ingredient firstMissing = null;
+        int missingCount = 0;
+
+        for (Ingredient ing : ingredients) {
+            if (ing.isEmpty()) {
+                continue;
+            }
+            boolean matched = false;
+            for (int slot = 0; slot < inv.items.size(); slot++) {
+                if (counts[slot] > 0 && ing.test(inv.items.get(slot))) {
+                    counts[slot]--;
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                if (firstMissing == null) {
+                    firstMissing = ing;
+                    missingCount = 1;
+                } else if (sameIngredientCandidates(firstMissing, ing)) {
+                    missingCount++;
+                }
+            }
+        }
+
+        if (firstMissing == null) {
+            return null;
+        }
+        Set<String> candidateIds = new LinkedHashSet<>();
+        for (ItemStack stack : firstMissing.getItems()) {
+            if (!stack.isEmpty()) {
+                candidateIds.add(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+            }
+        }
+        return candidateIds.isEmpty() ? null : new MissingIngredient(candidateIds, missingCount);
+    }
+
+    private static boolean sameIngredientCandidates(Ingredient a, Ingredient b) {
+        ItemStack[] itemsA = a.getItems();
+        ItemStack[] itemsB = b.getItems();
+        if (itemsA.length != itemsB.length || itemsA.length == 0) {
+            return false;
+        }
+        return BuiltInRegistries.ITEM.getKey(itemsA[0].getItem())
+                .equals(BuiltInRegistries.ITEM.getKey(itemsB[0].getItem()));
+    }
+
+    private record MissingIngredient(Set<String> candidateItemIds, int neededPerCraft) {
     }
 }

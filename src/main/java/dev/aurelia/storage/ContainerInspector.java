@@ -1,0 +1,1313 @@
+package dev.aurelia.storage;
+
+import dev.aurelia.action.ActionRunner;
+import dev.aurelia.action.MoveAction;
+import dev.aurelia.bridge.BridgeState;
+import dev.aurelia.memory.WorldMemoryStore;
+import dev.aurelia.player.SyntheticPlayer;
+import dev.aurelia.provider.UpgradeUiProvider;
+import dev.aurelia.safety.SafetyGuard;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.MenuProvider;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.items.IItemHandler;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+
+/**
+ * Generic container introspection and safe transfer engine built on authentic
+ * {@link AbstractContainerMenu} instances (with safe {@link IItemHandler} fallback for menuless
+ * containers or read-only inspection). Always closes opened menus in a {@code finally} block and
+ * refreshes {@link WorldMemoryStore} immediately.
+ */
+public final class ContainerInspector {
+
+    public static final double SURVIVAL_REACH = 4.5;
+    public static final double MAX_MOVE_IF_NEEDED_DISTANCE = 64.0;
+    public static final int MAX_TRANSFER_COUNT = 2304;
+
+    private ContainerInspector() {
+    }
+
+    /**
+     * Executes {@code POST /container/inspect} with real {@code slot.mayPlace(ItemStack)} probes
+     * and {@link SlotClassifier} role inference.
+     */
+    public static Map<String, Object> inspect(
+            SyntheticPlayer companion,
+            BridgeState.ContainerInspectRequest request,
+            SafetyGuard safetyGuard,
+            WorldMemoryStore memoryStore,
+            UpgradeUiProvider.Registry upgradeUiRegistry,
+            ActionRunner actionRunner
+    ) {
+        String companionDim = companion.serverLevel().dimension().location().toString();
+        String targetDim = normalizeDimension(request.dimension(), companionDim);
+        ServerLevel level = resolveLevel(companion.getServer(), targetDim);
+        if (level == null) {
+            return errorMap("unknown_dimension", "Dimension '" + targetDim + "' is not loaded");
+        }
+
+        BlockPos requestedPos = new BlockPos(request.pos().x(), request.pos().y(), request.pos().z());
+        if (!level.isLoaded(requestedPos)) {
+            return errorMap("chunk_not_loaded", "Block at (" + requestedPos.toShortString() + ") in " + targetDim + " is not loaded");
+        }
+
+        BlockState state = level.getBlockState(requestedPos);
+        String blockId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+        BlockEntity be = level.getBlockEntity(requestedPos);
+
+        // Hard-deny foreign FTB Chunks claims
+        SafetyGuard.SafetyDecision claim = safetyGuard.evaluateBlock(
+                SafetyGuard.BlockOperation.INTERACT,
+                targetDim,
+                requestedPos.getX(),
+                requestedPos.getY(),
+                requestedPos.getZ(),
+                blockId,
+                be != null,
+                request.confirmationId()
+        );
+        if (!claim.allowed()) {
+            Map<String, Object> err = errorMap(claim.code(), claim.reason());
+            err.put("hard_denied", claim.hardDenied());
+            return err;
+        }
+
+        // Resolve optional probe stack
+        ProbeResolution probe = resolveProbeStack(companion, request.probeItem(), request.probeInventorySlot());
+        if (!probe.ok()) {
+            return errorMap(probe.errorCode(), probe.errorMessage());
+        }
+        ItemStack probeStack = probe.stack();
+        String probeItemId = probeStack != null
+                ? BuiltInRegistries.ITEM.getKey(probeStack.getItem()).toString()
+                : null;
+
+        BaseChestIndexer.CanonicalContainer canonical = BaseChestIndexer.resolveCanonical(level, requestedPos);
+        BlockPos primaryPos = canonical.primaryPos();
+        Direction side = parseSide(request.side());
+        boolean sameDimension = targetDim.equals(companionDim);
+        Vec3 center = Vec3.atCenterOf(primaryPos);
+        double distance = sameDimension ? companion.getEyePosition().distanceTo(center) : -1.0;
+        boolean inReach = sameDimension && distance <= SURVIVAL_REACH;
+
+        boolean readOnly = request.readOnly();
+        boolean moveIfNeeded = request.moveIfNeeded();
+
+        // If out of reach and caller asks to navigate for authentic menu inspection, trigger MoveAction
+        if (!readOnly && sameDimension && !inReach && moveIfNeeded && distance <= MAX_MOVE_IF_NEEDED_DISTANCE) {
+            MoveAction move = new MoveAction(
+                    actionRunner.allocateActionId(),
+                    center,
+                    3.0,
+                    false,
+                    true,
+                    true,
+                    request.confirmationId()
+            );
+            ActionRunner.StartResult started = actionRunner.start(move, companion);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("ok", false);
+            body.put("code", "moving_into_reach");
+            body.put("navigation_started", true);
+            body.put("action_id", started.actionId());
+            body.put("distance", round2(distance));
+            body.put("position", posMap(primaryPos));
+            body.put("message", "Moving within reach of container; retry POST /container/inspect after action_completed.");
+            return body;
+        }
+
+        // Try authentic MenuProvider (AbstractContainerMenu) when in reach and not forced read-only / sided
+        if (!readOnly && sameDimension && inReach && side == null) {
+            MenuProvider provider = resolveMenuProvider(level, primaryPos);
+            if (provider != null) {
+                Map<String, Object> menuResult = inspectViaMenu(
+                        companion, level, canonical, provider, probeStack, probeItemId, memoryStore, upgradeUiRegistry
+                );
+                if (menuResult != null) {
+                    return menuResult;
+                }
+            }
+        }
+
+        // Safe IItemHandler fallback (read-only, sided, blocked chest, or menuless container)
+        String fallbackReason = readOnly ? "read_only"
+                : side != null ? "sided_query"
+                : !sameDimension ? "cross_dimension_readonly"
+                : !inReach ? "out_of_reach_readonly_fallback"
+                : "menuless_container_fallback";
+
+        Map<String, Object> handlerResult = inspectViaItemHandler(
+                level, canonical, side, probeStack, probeItemId, memoryStore, upgradeUiRegistry, fallbackReason
+        );
+        if (handlerResult != null) {
+            return handlerResult;
+        }
+
+        // Auto-prune if tracked position no longer hosts an IItemHandler
+        memoryStore.removeChestCoveringPosNoSave(targetDim, requestedPos.getX(), requestedPos.getY(), requestedPos.getZ());
+        memoryStore.flushIfDirty();
+
+        return errorMap("not_a_container",
+                "Block " + blockId + " at (" + primaryPos.toShortString() + ") exposes neither a MenuProvider nor an IItemHandler");
+    }
+
+    /**
+     * Executes an authentic container transfer ({@code deposit}, {@code withdraw}, or
+     * {@code install_upgrade}) assuming the caller has already moved Muse within survival reach.
+     */
+    public static Map<String, Object> transfer(
+            SyntheticPlayer companion,
+            BridgeState.ContainerTransferRequest request,
+            SafetyGuard safetyGuard,
+            WorldMemoryStore memoryStore
+    ) {
+        String companionDim = companion.serverLevel().dimension().location().toString();
+        String targetDim = normalizeDimension(request.dimension(), companionDim);
+        if (!targetDim.equals(companionDim)) {
+            return errorMap("wrong_dimension",
+                    "Companion is in " + companionDim + " but target container is in " + targetDim);
+        }
+
+        ServerLevel level = companion.serverLevel();
+        BlockPos requestedPos = new BlockPos(request.pos().x(), request.pos().y(), request.pos().z());
+        if (!level.isLoaded(requestedPos)) {
+            return errorMap("chunk_not_loaded", "Block at (" + requestedPos.toShortString() + ") is not loaded");
+        }
+
+        BlockState state = level.getBlockState(requestedPos);
+        String blockId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+        BlockEntity be = level.getBlockEntity(requestedPos);
+
+        SafetyGuard.SafetyDecision claim = safetyGuard.evaluateBlock(
+                SafetyGuard.BlockOperation.INTERACT,
+                targetDim,
+                requestedPos.getX(),
+                requestedPos.getY(),
+                requestedPos.getZ(),
+                blockId,
+                be != null,
+                request.confirmationId()
+        );
+        if (!claim.allowed()) {
+            Map<String, Object> err = errorMap(claim.code(), claim.reason());
+            err.put("hard_denied", claim.hardDenied());
+            return err;
+        }
+
+        BaseChestIndexer.CanonicalContainer canonical = BaseChestIndexer.resolveCanonical(level, requestedPos);
+        BlockPos primaryPos = canonical.primaryPos();
+        double distance = companion.getEyePosition().distanceTo(Vec3.atCenterOf(primaryPos));
+        if (distance > SURVIVAL_REACH) {
+            Map<String, Object> err = errorMap("out_of_reach",
+                    "Container is " + round2(distance) + " blocks away (survival reach is " + SURVIVAL_REACH + ")");
+            err.put("distance", round2(distance));
+            return err;
+        }
+
+        String direction = request.direction().trim().toLowerCase(Locale.ROOT);
+        Direction side = parseSide(request.side());
+        String normalizedItemId = normalizeOptionalItemId(request.itemId());
+        int requestedCount = request.count() != null
+                ? Math.clamp(request.count(), 1, MAX_TRANSFER_COUNT)
+                : MAX_TRANSFER_COUNT;
+
+        // Pre-check rare-item lock on deposit / install_upgrade when item is known by slot or id
+        if ("deposit".equals(direction) || "install_upgrade".equals(direction)) {
+            SafetyGuard.SafetyDecision rare = checkOutgoingRareLock(
+                    companion.getInventory(), request.sourceSlot(), normalizedItemId, safetyGuard, request.confirmationId()
+            );
+            if (!rare.allowed()) {
+                Map<String, Object> err = errorMap(rare.code(), rare.reason());
+                err.put("requires_confirmation", true);
+                if (normalizedItemId != null) {
+                    err.put("scope", SafetyGuard.itemScopeKey(normalizedItemId));
+                }
+                return err;
+            }
+        }
+
+        // Prefer authentic AbstractContainerMenu when no explicit block side is requested
+        if (side == null) {
+            MenuProvider provider = resolveMenuProvider(level, primaryPos);
+            if (provider != null) {
+                Map<String, Object> menuOutcome = transferViaMenu(
+                        companion, level, canonical, provider, direction,
+                        normalizedItemId, request.sourceSlot(), request.targetSlot(), requestedCount,
+                        safetyGuard, request.confirmationId(), memoryStore
+                );
+                if (menuOutcome != null) {
+                    return menuOutcome;
+                }
+            }
+        }
+
+        // Fallback to Capabilities.ItemHandler.BLOCK
+        Map<String, Object> handlerOutcome = transferViaItemHandler(
+                companion, level, canonical, side, direction,
+                normalizedItemId, request.sourceSlot(), request.targetSlot(), requestedCount,
+                safetyGuard, request.confirmationId(), memoryStore
+        );
+        if (handlerOutcome != null) {
+            return handlerOutcome;
+        }
+
+        memoryStore.removeChestCoveringPosNoSave(targetDim, requestedPos.getX(), requestedPos.getY(), requestedPos.getZ());
+        memoryStore.flushIfDirty();
+        return errorMap("not_a_container",
+                "Block " + blockId + " at (" + primaryPos.toShortString() + ") exposes neither a MenuProvider nor an IItemHandler");
+    }
+
+    /**
+     * Convenience helper for {@code CraftAction} to withdraw up to {@code count} items matching
+     * {@code itemId} from a Base Chest Map position once already within survival reach.
+     */
+    public static int withdrawForCrafting(
+            SyntheticPlayer companion,
+            BlockPos pos,
+            String itemId,
+            int count,
+            SafetyGuard safetyGuard,
+            @Nullable String confirmationId,
+            WorldMemoryStore memoryStore
+    ) {
+        BridgeState.ContainerTransferRequest req = new BridgeState.ContainerTransferRequest(
+                new BridgeState.BlockPosInput(pos.getX(), pos.getY(), pos.getZ()),
+                companion.serverLevel().dimension().location().toString(),
+                "withdraw",
+                itemId,
+                null,
+                null,
+                count,
+                null,
+                confirmationId
+        );
+        Map<String, Object> res = transfer(companion, req, safetyGuard, memoryStore);
+        if (Boolean.TRUE.equals(res.get("ok")) && res.get("transferred_count") instanceof Number n) {
+            return n.intValue();
+        }
+        return 0;
+    }
+
+    // --- Menu-based introspection ---
+
+    @Nullable
+    private static Map<String, Object> inspectViaMenu(
+            SyntheticPlayer companion,
+            ServerLevel level,
+            BaseChestIndexer.CanonicalContainer canonical,
+            MenuProvider provider,
+            @Nullable ItemStack probeStack,
+            @Nullable String probeItemId,
+            WorldMemoryStore memoryStore,
+            UpgradeUiProvider.Registry upgradeUiRegistry
+    ) {
+        OptionalInt opened = companion.openMenu(provider);
+        if (opened.isEmpty() || companion.containerMenu == companion.inventoryMenu) {
+            return null;
+        }
+        AbstractContainerMenu menu = companion.containerMenu;
+        try {
+            String title = provider.getDisplayName().getString();
+            String menuClassName = menu.getClass().getSimpleName();
+            Inventory playerInv = companion.getInventory();
+
+            List<Map<String, Object>> slotEntries = new ArrayList<>(menu.slots.size());
+            List<ItemStack> containerStacks = new ArrayList<>();
+            List<Integer> upgradeSlots = new ArrayList<>();
+            List<Integer> matchingProbeSlots = new ArrayList<>();
+
+            for (int i = 0; i < menu.slots.size(); i++) {
+                Slot slot = menu.slots.get(i);
+                boolean isPlayerInv = (slot.container == playerInv);
+                ItemStack stack = slot.getItem();
+                SlotClassifier.SlotRole role = SlotClassifier.classifyFromClass(
+                        slot.getClass(), i, menuClassName, isPlayerInv
+                );
+                Boolean mayPlace = probeStack != null ? safeMayPlace(slot, probeStack) : null;
+                boolean mayPickup = safeMayPickup(slot, companion);
+
+                if (!isPlayerInv) {
+                    containerStacks.add(stack.copy());
+                    if (role.isUpgradeOrAugment()) {
+                        upgradeSlots.add(i);
+                    }
+                    if (Boolean.TRUE.equals(mayPlace)) {
+                        matchingProbeSlots.add(i);
+                    }
+                }
+
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("index", i);
+                entry.put("is_player_inventory", isPlayerInv);
+                entry.put("item", stackSummaryOrNull(stack));
+                entry.put("max_stack_size", probeStack != null ? slot.getMaxStackSize(probeStack) : slot.getMaxStackSize());
+                entry.put("slot_class", slot.getClass().getSimpleName());
+                entry.put("role", role.name());
+                entry.put("may_place", mayPlace);
+                entry.put("may_pickup", mayPickup);
+                slotEntries.add(entry);
+            }
+
+            // Refresh Base Chest Map immediately
+            BaseChestIndexer.indexFromStacks(level, canonical, title, containerStacks, memoryStore);
+
+            BlockEntity be = level.getBlockEntity(canonical.primaryPos());
+            List<String> upgradeUiIds = upgradeUiRegistry.matchingProviderIds(be);
+
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("ok", true);
+            body.put("dimension", level.dimension().location().toString());
+            body.put("position", posMap(canonical.primaryPos()));
+            body.put("secondary_pos", canonical.secondaryPos() != null ? posMap(canonical.secondaryPos()) : null);
+            body.put("block_id", canonical.blockId());
+            body.put("container_title", title);
+            body.put("menu_class", menuClassName);
+            body.put("inspected_via", "menu");
+            body.put("probe_item", probeItemId);
+            body.put("container_slot_count", containerStacks.size());
+            body.put("total_slot_count", slotEntries.size());
+            body.put("upgrade_slots", upgradeSlots);
+            body.put("matching_probe_slots", matchingProbeSlots);
+            body.put("upgrade_ui_providers", upgradeUiIds);
+            body.put("slots", slotEntries);
+            return body;
+        } finally {
+            if (companion.containerMenu != companion.inventoryMenu) {
+                companion.closeContainer();
+            }
+        }
+    }
+
+    // --- IItemHandler fallback introspection ---
+
+    @Nullable
+    private static Map<String, Object> inspectViaItemHandler(
+            ServerLevel level,
+            BaseChestIndexer.CanonicalContainer canonical,
+            @Nullable Direction side,
+            @Nullable ItemStack probeStack,
+            @Nullable String probeItemId,
+            WorldMemoryStore memoryStore,
+            UpgradeUiProvider.Registry upgradeUiRegistry,
+            String fallbackReason
+    ) {
+        HandlerBundle bundle = resolveItemHandlers(level, canonical, side);
+        if (bundle == null) {
+            return null;
+        }
+
+        BlockEntity be = level.getBlockEntity(canonical.primaryPos());
+        String title = resolveTitle(level, canonical.primaryPos(), be);
+        String handlerClassName = bundle.primary().getClass().getSimpleName();
+
+        List<Map<String, Object>> slotEntries = new ArrayList<>(bundle.totalSlots());
+        List<ItemStack> containerStacks = new ArrayList<>(bundle.totalSlots());
+        List<Integer> upgradeSlots = new ArrayList<>();
+        List<Integer> matchingProbeSlots = new ArrayList<>();
+
+        for (int i = 0; i < bundle.totalSlots(); i++) {
+            ItemStack stack = bundle.getStackInSlot(i);
+            containerStacks.add(stack.copy());
+            SlotClassifier.SlotRole role = SlotClassifier.classify(List.of(), i, canonical.blockId(), false);
+            Boolean mayPlace = probeStack != null ? bundle.isItemValid(i, probeStack) : null;
+
+            if (role.isUpgradeOrAugment()) {
+                upgradeSlots.add(i);
+            }
+            if (Boolean.TRUE.equals(mayPlace)) {
+                matchingProbeSlots.add(i);
+            }
+
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("index", i);
+            entry.put("is_player_inventory", false);
+            entry.put("item", stackSummaryOrNull(stack));
+            entry.put("max_stack_size", bundle.getSlotLimit(i));
+            entry.put("slot_class", handlerClassName);
+            entry.put("role", role.name());
+            entry.put("may_place", mayPlace);
+            entry.put("may_pickup", true);
+            slotEntries.add(entry);
+        }
+
+        BaseChestIndexer.indexFromStacks(level, canonical, title, containerStacks, memoryStore);
+        List<String> upgradeUiIds = upgradeUiRegistry.matchingProviderIds(be);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("dimension", level.dimension().location().toString());
+        body.put("position", posMap(canonical.primaryPos()));
+        body.put("secondary_pos", canonical.secondaryPos() != null ? posMap(canonical.secondaryPos()) : null);
+        body.put("block_id", canonical.blockId());
+        body.put("container_title", title);
+        body.put("menu_class", handlerClassName);
+        body.put("inspected_via", "item_handler");
+        body.put("fallback_reason", fallbackReason);
+        body.put("probe_item", probeItemId);
+        body.put("container_slot_count", containerStacks.size());
+        body.put("total_slot_count", slotEntries.size());
+        body.put("upgrade_slots", upgradeSlots);
+        body.put("matching_probe_slots", matchingProbeSlots);
+        body.put("upgrade_ui_providers", upgradeUiIds);
+        body.put("slots", slotEntries);
+        return body;
+    }
+
+    // --- Menu-based transfer ---
+
+    @Nullable
+    private static Map<String, Object> transferViaMenu(
+            SyntheticPlayer companion,
+            ServerLevel level,
+            BaseChestIndexer.CanonicalContainer canonical,
+            MenuProvider provider,
+            String direction,
+            @Nullable String itemId,
+            @Nullable Integer sourceSlot,
+            @Nullable Integer targetSlot,
+            int requestedCount,
+            SafetyGuard safetyGuard,
+            @Nullable String confirmationId,
+            WorldMemoryStore memoryStore
+    ) {
+        OptionalInt opened = companion.openMenu(provider);
+        if (opened.isEmpty() || companion.containerMenu == companion.inventoryMenu) {
+            return null;
+        }
+        AbstractContainerMenu menu = companion.containerMenu;
+        try {
+            String title = provider.getDisplayName().getString();
+            String menuClassName = menu.getClass().getSimpleName();
+            Inventory playerInv = companion.getInventory();
+
+            List<Integer> containerSlotIndices = new ArrayList<>();
+            Map<Integer, SlotClassifier.SlotRole> roles = new LinkedHashMap<>();
+            for (int i = 0; i < menu.slots.size(); i++) {
+                Slot slot = menu.slots.get(i);
+                if (slot.container != playerInv) {
+                    containerSlotIndices.add(i);
+                    roles.put(i, SlotClassifier.classifyFromClass(slot.getClass(), i, menuClassName, false));
+                }
+            }
+
+            TransferStats stats;
+            if ("withdraw".equals(direction)) {
+                stats = executeMenuWithdraw(companion, menu, containerSlotIndices, itemId, sourceSlot, targetSlot, requestedCount);
+            } else if ("deposit".equals(direction) || "install_upgrade".equals(direction)) {
+                boolean upgradeOnly = "install_upgrade".equals(direction);
+                stats = executeMenuDeposit(
+                        companion, menu, containerSlotIndices, roles, upgradeOnly,
+                        itemId, sourceSlot, targetSlot, requestedCount, safetyGuard, confirmationId
+                );
+            } else {
+                return errorMap("invalid_direction", "Unknown direction '" + direction + "'. Use: deposit, withdraw, install_upgrade");
+            }
+
+            if (stats.errorCode != null) {
+                return errorMap(stats.errorCode, stats.errorMessage);
+            }
+
+            menu.broadcastChanges();
+
+            List<ItemStack> updatedStacks = new ArrayList<>(containerSlotIndices.size());
+            for (int idx : containerSlotIndices) {
+                updatedStacks.add(menu.slots.get(idx).getItem().copy());
+            }
+            BaseChestIndexer.indexFromStacks(level, canonical, title, updatedStacks, memoryStore);
+
+            return buildTransferResponse(companion, level, canonical, direction, stats, "menu");
+        } finally {
+            if (companion.containerMenu != companion.inventoryMenu) {
+                companion.closeContainer();
+            }
+        }
+    }
+
+    private static TransferStats executeMenuDeposit(
+            SyntheticPlayer companion,
+            AbstractContainerMenu menu,
+            List<Integer> containerSlotIndices,
+            Map<Integer, SlotClassifier.SlotRole> roles,
+            boolean upgradeOnly,
+            @Nullable String wantedItemId,
+            @Nullable Integer sourceInvSlot,
+            @Nullable Integer targetMenuSlot,
+            int requestedCount,
+            SafetyGuard safetyGuard,
+            @Nullable String confirmationId
+    ) {
+        Inventory inv = companion.getInventory();
+        if (targetMenuSlot != null && !containerSlotIndices.contains(targetMenuSlot)) {
+            return TransferStats.error("invalid_target_slot",
+                    "target_slot " + targetMenuSlot + " is not a container slot in this menu");
+        }
+
+        List<Integer> candidateSourceSlots = new ArrayList<>();
+        if (sourceInvSlot != null) {
+            if (sourceInvSlot < 0 || sourceInvSlot >= inv.items.size()) {
+                return TransferStats.error("invalid_source_slot", "source_slot out of range (0..35)");
+            }
+            if (inv.items.get(sourceInvSlot).isEmpty()) {
+                return TransferStats.error("empty_source_slot", "Inventory slot " + sourceInvSlot + " is empty");
+            }
+            candidateSourceSlots.add(sourceInvSlot);
+        } else if (wantedItemId != null) {
+            for (int i = 0; i < inv.items.size(); i++) {
+                ItemStack s = inv.items.get(i);
+                if (!s.isEmpty() && BuiltInRegistries.ITEM.getKey(s.getItem()).toString().equals(wantedItemId)) {
+                    candidateSourceSlots.add(i);
+                }
+            }
+            if (candidateSourceSlots.isEmpty()) {
+                return TransferStats.error("item_not_found", "Item " + wantedItemId + " not found in inventory");
+            }
+        } else {
+            return TransferStats.error("missing_source", "Either item_id or source_slot is required");
+        }
+
+        // Verify upgrade target slot compatibility explicitly if caller specified target_slot
+        ItemStack firstSource = inv.items.get(candidateSourceSlots.get(0));
+        if (targetMenuSlot != null) {
+            Slot dst = menu.slots.get(targetMenuSlot);
+            if (!safeMayPlace(dst, firstSource)) {
+                return TransferStats.error("slot_rejects_item",
+                        "Container slot " + targetMenuSlot + " rejected item " + BuiltInRegistries.ITEM.getKey(firstSource.getItem()));
+            }
+        }
+
+        // Build ordered target list: explicit target_slot, else compatible partial stacks then empty slots
+        List<Integer> orderedTargets = new ArrayList<>();
+        if (targetMenuSlot != null) {
+            orderedTargets.add(targetMenuSlot);
+        } else {
+            List<Integer> upgradeMatching = new ArrayList<>();
+            List<Integer> generalPartial = new ArrayList<>();
+            List<Integer> generalEmpty = new ArrayList<>();
+
+            for (int idx : containerSlotIndices) {
+                Slot dst = menu.slots.get(idx);
+                SlotClassifier.SlotRole role = roles.getOrDefault(idx, SlotClassifier.SlotRole.GENERAL);
+                if (upgradeOnly) {
+                    if (role.isUpgradeOrAugment() && safeMayPlace(dst, firstSource)) {
+                        upgradeMatching.add(idx);
+                    }
+                    continue;
+                }
+                if (role == SlotClassifier.SlotRole.OUTPUT) {
+                    continue;
+                }
+                if (!safeMayPlace(dst, firstSource)) {
+                    continue;
+                }
+                ItemStack existing = dst.getItem();
+                if (!existing.isEmpty() && ItemStack.isSameItemSameComponents(existing, firstSource)) {
+                    generalPartial.add(idx);
+                } else if (existing.isEmpty()) {
+                    generalEmpty.add(idx);
+                }
+            }
+            if (upgradeOnly) {
+                if (upgradeMatching.isEmpty()) {
+                    return TransferStats.error("no_compatible_upgrade_slot",
+                            "No UPGRADE or AUGMENT slot accepts " + BuiltInRegistries.ITEM.getKey(firstSource.getItem()));
+                }
+                orderedTargets.addAll(upgradeMatching);
+            } else {
+                orderedTargets.addAll(generalPartial);
+                orderedTargets.addAll(generalEmpty);
+            }
+        }
+
+        int remaining = requestedCount;
+        int transferred = 0;
+        String movedItemId = BuiltInRegistries.ITEM.getKey(firstSource.getItem()).toString();
+        List<Map<String, Object>> movedDetails = new ArrayList<>();
+
+        for (int srcIdx : candidateSourceSlots) {
+            if (remaining <= 0) {
+                break;
+            }
+            ItemStack src = inv.items.get(srcIdx);
+            if (src.isEmpty()) {
+                continue;
+            }
+            String srcId = BuiltInRegistries.ITEM.getKey(src.getItem()).toString();
+            SafetyGuard.SafetyDecision rare = safetyGuard.evaluateRareItem(srcId, src.getRarity().name(), confirmationId);
+            if (!rare.allowed()) {
+                if (transferred == 0) {
+                    return TransferStats.error(rare.code(), rare.reason());
+                }
+                break;
+            }
+
+            for (int dstIdx : orderedTargets) {
+                if (remaining <= 0 || src.isEmpty()) {
+                    break;
+                }
+                Slot dst = menu.slots.get(dstIdx);
+                if (!safeMayPlace(dst, src)) {
+                    continue;
+                }
+                ItemStack existing = dst.getItem();
+                if (!existing.isEmpty() && !ItemStack.isSameItemSameComponents(existing, src)) {
+                    continue;
+                }
+                int maxAllowed = Math.min(dst.getMaxStackSize(src), src.getMaxStackSize());
+                int space = existing.isEmpty() ? maxAllowed : maxAllowed - existing.getCount();
+                if (space <= 0) {
+                    continue;
+                }
+                int moveCount = Math.min(Math.min(remaining, src.getCount()), space);
+                if (existing.isEmpty()) {
+                    dst.set(src.copyWithCount(moveCount));
+                } else {
+                    existing.grow(moveCount);
+                    dst.set(existing);
+                }
+                dst.setChanged();
+                src.shrink(moveCount);
+                if (src.isEmpty()) {
+                    inv.items.set(srcIdx, ItemStack.EMPTY);
+                }
+                remaining -= moveCount;
+                transferred += moveCount;
+                movedItemId = srcId;
+                movedDetails.add(Map.of("source_slot", srcIdx, "target_slot", dstIdx, "count", moveCount));
+            }
+        }
+
+        if (transferred == 0) {
+            return TransferStats.error("container_full_or_incompatible",
+                    "Could not deposit any items into compatible container slots");
+        }
+        return TransferStats.ok(movedItemId, transferred, requestedCount == MAX_TRANSFER_COUNT ? transferred : requestedCount, movedDetails);
+    }
+
+    private static TransferStats executeMenuWithdraw(
+            SyntheticPlayer companion,
+            AbstractContainerMenu menu,
+            List<Integer> containerSlotIndices,
+            @Nullable String wantedItemId,
+            @Nullable Integer sourceMenuSlot,
+            @Nullable Integer targetInvSlot,
+            int requestedCount
+    ) {
+        Inventory inv = companion.getInventory();
+        if (targetInvSlot != null && (targetInvSlot < 0 || targetInvSlot >= inv.items.size())) {
+            return TransferStats.error("invalid_target_slot", "target_slot out of range (0..35)");
+        }
+
+        List<Integer> candidateSlots = new ArrayList<>();
+        if (sourceMenuSlot != null) {
+            if (!containerSlotIndices.contains(sourceMenuSlot)) {
+                return TransferStats.error("invalid_source_slot",
+                        "source_slot " + sourceMenuSlot + " is not a container slot in this menu");
+            }
+            if (menu.slots.get(sourceMenuSlot).getItem().isEmpty()) {
+                return TransferStats.error("empty_source_slot", "Container slot " + sourceMenuSlot + " is empty");
+            }
+            candidateSlots.add(sourceMenuSlot);
+        } else if (wantedItemId != null) {
+            for (int idx : containerSlotIndices) {
+                ItemStack s = menu.slots.get(idx).getItem();
+                if (!s.isEmpty() && BuiltInRegistries.ITEM.getKey(s.getItem()).toString().equals(wantedItemId)) {
+                    candidateSlots.add(idx);
+                }
+            }
+            if (candidateSlots.isEmpty()) {
+                return TransferStats.error("item_not_found", "Item " + wantedItemId + " not found in container");
+            }
+        } else {
+            return TransferStats.error("missing_source", "Either item_id or source_slot is required");
+        }
+
+        int remaining = requestedCount;
+        int transferred = 0;
+        String movedItemId = wantedItemId;
+        List<Map<String, Object>> movedDetails = new ArrayList<>();
+
+        for (int srcIdx : candidateSlots) {
+            if (remaining <= 0) {
+                break;
+            }
+            Slot srcSlot = menu.slots.get(srcIdx);
+            if (!safeMayPickup(srcSlot, companion)) {
+                continue;
+            }
+            ItemStack src = srcSlot.getItem();
+            if (src.isEmpty()) {
+                continue;
+            }
+            String currentId = BuiltInRegistries.ITEM.getKey(src.getItem()).toString();
+            int want = Math.min(remaining, src.getCount());
+            int moved = insertIntoPlayerInventory(inv, src.copyWithCount(want), targetInvSlot);
+            if (moved <= 0) {
+                break;
+            }
+            ItemStack taken = src.copyWithCount(moved);
+            src.shrink(moved);
+            if (src.isEmpty()) {
+                srcSlot.set(ItemStack.EMPTY);
+            } else {
+                srcSlot.set(src);
+            }
+            srcSlot.setChanged();
+            try {
+                srcSlot.onTake(companion, taken);
+            } catch (Throwable ignored) {
+                // Some modded result slots assume client sync; item is already transferred safely.
+            }
+            remaining -= moved;
+            transferred += moved;
+            movedItemId = currentId;
+            movedDetails.add(Map.of("source_slot", srcIdx, "count", moved));
+        }
+
+        if (transferred == 0) {
+            return TransferStats.error("inventory_full_or_blocked",
+                    "Could not withdraw items (inventory full or pickup blocked)");
+        }
+        return TransferStats.ok(movedItemId, transferred, requestedCount == MAX_TRANSFER_COUNT ? transferred : requestedCount, movedDetails);
+    }
+
+    // --- IItemHandler fallback transfer ---
+
+    @Nullable
+    private static Map<String, Object> transferViaItemHandler(
+            SyntheticPlayer companion,
+            ServerLevel level,
+            BaseChestIndexer.CanonicalContainer canonical,
+            @Nullable Direction side,
+            String direction,
+            @Nullable String wantedItemId,
+            @Nullable Integer sourceSlot,
+            @Nullable Integer targetSlot,
+            int requestedCount,
+            SafetyGuard safetyGuard,
+            @Nullable String confirmationId,
+            WorldMemoryStore memoryStore
+    ) {
+        HandlerBundle bundle = resolveItemHandlers(level, canonical, side);
+        if (bundle == null) {
+            return null;
+        }
+        Inventory inv = companion.getInventory();
+        TransferStats stats;
+
+        if ("withdraw".equals(direction)) {
+            List<Integer> candidates = new ArrayList<>();
+            if (sourceSlot != null) {
+                if (sourceSlot < 0 || sourceSlot >= bundle.totalSlots()) {
+                    return errorMap("invalid_source_slot", "source_slot out of range (0.." + (bundle.totalSlots() - 1) + ")");
+                }
+                candidates.add(sourceSlot);
+            } else if (wantedItemId != null) {
+                for (int i = 0; i < bundle.totalSlots(); i++) {
+                    ItemStack s = bundle.getStackInSlot(i);
+                    if (!s.isEmpty() && BuiltInRegistries.ITEM.getKey(s.getItem()).toString().equals(wantedItemId)) {
+                        candidates.add(i);
+                    }
+                }
+                if (candidates.isEmpty()) {
+                    return errorMap("item_not_found", "Item " + wantedItemId + " not found in container");
+                }
+            } else {
+                return errorMap("missing_source", "Either item_id or source_slot is required");
+            }
+
+            int remaining = requestedCount;
+            int transferred = 0;
+            String movedItemId = wantedItemId;
+            List<Map<String, Object>> details = new ArrayList<>();
+
+            for (int srcIdx : candidates) {
+                if (remaining <= 0) {
+                    break;
+                }
+                ItemStack simulated = bundle.extractItem(srcIdx, remaining, true);
+                if (simulated.isEmpty()) {
+                    continue;
+                }
+                String currentId = BuiltInRegistries.ITEM.getKey(simulated.getItem()).toString();
+                int space = computePlayerInventorySpace(inv, simulated, targetSlot);
+                int toTake = Math.min(remaining, Math.min(simulated.getCount(), space));
+                if (toTake <= 0) {
+                    break;
+                }
+                ItemStack extracted = bundle.extractItem(srcIdx, toTake, false);
+                if (extracted.isEmpty()) {
+                    continue;
+                }
+                int moved = insertIntoPlayerInventory(inv, extracted, targetSlot);
+                remaining -= moved;
+                transferred += moved;
+                movedItemId = currentId;
+                details.add(Map.of("source_slot", srcIdx, "count", moved));
+            }
+
+            stats = transferred > 0
+                    ? TransferStats.ok(movedItemId, transferred, requestedCount == MAX_TRANSFER_COUNT ? transferred : requestedCount, details)
+                    : TransferStats.error("inventory_full_or_blocked", "Could not withdraw items via IItemHandler");
+        } else if ("deposit".equals(direction) || "install_upgrade".equals(direction)) {
+            if ("install_upgrade".equals(direction) && targetSlot == null) {
+                return errorMap("no_compatible_upgrade_slot",
+                        "Container has no openable AbstractContainerMenu; specify target_slot explicitly for install_upgrade");
+            }
+            if (targetSlot != null && (targetSlot < 0 || targetSlot >= bundle.totalSlots())) {
+                return errorMap("invalid_target_slot", "target_slot out of range (0.." + (bundle.totalSlots() - 1) + ")");
+            }
+            List<Integer> srcSlots = new ArrayList<>();
+            if (sourceSlot != null) {
+                if (sourceSlot < 0 || sourceSlot >= inv.items.size() || inv.items.get(sourceSlot).isEmpty()) {
+                    return errorMap("invalid_source_slot", "source_slot is invalid or empty");
+                }
+                srcSlots.add(sourceSlot);
+            } else if (wantedItemId != null) {
+                for (int i = 0; i < inv.items.size(); i++) {
+                    ItemStack s = inv.items.get(i);
+                    if (!s.isEmpty() && BuiltInRegistries.ITEM.getKey(s.getItem()).toString().equals(wantedItemId)) {
+                        srcSlots.add(i);
+                    }
+                }
+                if (srcSlots.isEmpty()) {
+                    return errorMap("item_not_found", "Item " + wantedItemId + " not found in inventory");
+                }
+            } else {
+                return errorMap("missing_source", "Either item_id or source_slot is required");
+            }
+
+            int remaining = requestedCount;
+            int transferred = 0;
+            String movedItemId = wantedItemId;
+            List<Map<String, Object>> details = new ArrayList<>();
+
+            for (int srcIdx : srcSlots) {
+                if (remaining <= 0) {
+                    break;
+                }
+                ItemStack src = inv.items.get(srcIdx);
+                if (src.isEmpty()) {
+                    continue;
+                }
+                String srcId = BuiltInRegistries.ITEM.getKey(src.getItem()).toString();
+                SafetyGuard.SafetyDecision rare = safetyGuard.evaluateRareItem(srcId, src.getRarity().name(), confirmationId);
+                if (!rare.allowed()) {
+                    if (transferred == 0) {
+                        return errorMap(rare.code(), rare.reason());
+                    }
+                    break;
+                }
+
+                int start = targetSlot != null ? targetSlot : 0;
+                int end = targetSlot != null ? targetSlot + 1 : bundle.totalSlots();
+                for (int dstIdx = start; dstIdx < end && remaining > 0 && !src.isEmpty(); dstIdx++) {
+                    int attempt = Math.min(remaining, src.getCount());
+                    ItemStack candidate = src.copyWithCount(attempt);
+                    if (!bundle.isItemValid(dstIdx, candidate)) {
+                        continue;
+                    }
+                    ItemStack remainder = bundle.insertItem(dstIdx, candidate, false);
+                    int moved = attempt - remainder.getCount();
+                    if (moved > 0) {
+                        src.shrink(moved);
+                        if (src.isEmpty()) {
+                            inv.items.set(srcIdx, ItemStack.EMPTY);
+                        }
+                        remaining -= moved;
+                        transferred += moved;
+                        movedItemId = srcId;
+                        details.add(Map.of("source_slot", srcIdx, "target_slot", dstIdx, "count", moved));
+                    }
+                }
+            }
+
+            stats = transferred > 0
+                    ? TransferStats.ok(movedItemId, transferred, requestedCount == MAX_TRANSFER_COUNT ? transferred : requestedCount, details)
+                    : TransferStats.error("container_full_or_incompatible", "Could not deposit items via IItemHandler");
+        } else {
+            return errorMap("invalid_direction", "Unknown direction '" + direction + "'. Use: deposit, withdraw, install_upgrade");
+        }
+
+        if (stats.errorCode != null) {
+            return errorMap(stats.errorCode, stats.errorMessage);
+        }
+
+        List<ItemStack> updatedStacks = new ArrayList<>(bundle.totalSlots());
+        for (int i = 0; i < bundle.totalSlots(); i++) {
+            updatedStacks.add(bundle.getStackInSlot(i).copy());
+        }
+        BlockEntity be = level.getBlockEntity(canonical.primaryPos());
+        BaseChestIndexer.indexFromStacks(level, canonical, resolveTitle(level, canonical.primaryPos(), be), updatedStacks, memoryStore);
+
+        return buildTransferResponse(companion, level, canonical, direction, stats, "item_handler");
+    }
+
+    // --- Shared helpers ---
+
+    private static Map<String, Object> buildTransferResponse(
+            SyntheticPlayer companion,
+            ServerLevel level,
+            BaseChestIndexer.CanonicalContainer canonical,
+            String direction,
+            TransferStats stats,
+            String via
+    ) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("direction", direction);
+        body.put("dimension", level.dimension().location().toString());
+        body.put("position", posMap(canonical.primaryPos()));
+        body.put("secondary_pos", canonical.secondaryPos() != null ? posMap(canonical.secondaryPos()) : null);
+        body.put("block_id", canonical.blockId());
+        body.put("transferred_via", via);
+        body.put("item_id", stats.itemId);
+        body.put("transferred_count", stats.transferredCount);
+        body.put("transferred_slots", stats.slotMoves);
+        body.put("remaining_inventory", summarizeInventoryCompact(companion.getInventory()));
+        return body;
+    }
+
+    private static Map<String, Object> summarizeInventoryCompact(Inventory inventory) {
+        int total = inventory.items.size();
+        int used = 0;
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (int i = 0; i < total; i++) {
+            ItemStack s = inventory.items.get(i);
+            if (s.isEmpty()) {
+                continue;
+            }
+            used++;
+            String id = BuiltInRegistries.ITEM.getKey(s.getItem()).toString();
+            counts.merge(id, s.getCount(), Integer::sum);
+        }
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("used_slots", used);
+        map.put("free_slots", total - used);
+        map.put("total_slots", total);
+        map.put("items", counts);
+        return map;
+    }
+
+    private static SafetyGuard.SafetyDecision checkOutgoingRareLock(
+            Inventory inv,
+            @Nullable Integer sourceSlot,
+            @Nullable String itemId,
+            SafetyGuard safetyGuard,
+            @Nullable String confirmationId
+    ) {
+        if (sourceSlot != null && sourceSlot >= 0 && sourceSlot < inv.items.size()) {
+            ItemStack s = inv.items.get(sourceSlot);
+            if (!s.isEmpty()) {
+                String id = BuiltInRegistries.ITEM.getKey(s.getItem()).toString();
+                return safetyGuard.evaluateRareItem(id, s.getRarity().name(), confirmationId);
+            }
+        }
+        if (itemId != null && !itemId.isBlank()) {
+            for (int i = 0; i < inv.items.size(); i++) {
+                ItemStack s = inv.items.get(i);
+                if (!s.isEmpty() && BuiltInRegistries.ITEM.getKey(s.getItem()).toString().equals(itemId)) {
+                    return safetyGuard.evaluateRareItem(itemId, s.getRarity().name(), confirmationId);
+                }
+            }
+            return safetyGuard.evaluateRareItem(itemId, null, confirmationId);
+        }
+        return SafetyGuard.SafetyDecision.allow("allowed", "No rare item detected");
+    }
+
+    private static int computePlayerInventorySpace(Inventory inv, ItemStack stack, @Nullable Integer targetSlot) {
+        int space = 0;
+        int start = targetSlot != null ? targetSlot : 0;
+        int end = targetSlot != null ? targetSlot + 1 : inv.items.size();
+        for (int i = start; i < end; i++) {
+            ItemStack existing = inv.items.get(i);
+            if (existing.isEmpty()) {
+                space += stack.getMaxStackSize();
+            } else if (ItemStack.isSameItemSameComponents(existing, stack)) {
+                space += Math.max(0, existing.getMaxStackSize() - existing.getCount());
+            }
+        }
+        return space;
+    }
+
+    private static int insertIntoPlayerInventory(Inventory inv, ItemStack incoming, @Nullable Integer targetSlot) {
+        int initial = incoming.getCount();
+        ItemStack remaining = incoming.copy();
+        if (targetSlot != null) {
+            ItemStack existing = inv.items.get(targetSlot);
+            if (existing.isEmpty()) {
+                int move = Math.min(remaining.getCount(), remaining.getMaxStackSize());
+                inv.items.set(targetSlot, remaining.copyWithCount(move));
+                remaining.shrink(move);
+            } else if (ItemStack.isSameItemSameComponents(existing, remaining)) {
+                int move = Math.min(remaining.getCount(), Math.max(0, existing.getMaxStackSize() - existing.getCount()));
+                existing.grow(move);
+                remaining.shrink(move);
+            }
+            return initial - remaining.getCount();
+        }
+        // Merge into existing matching stacks first, then empty slots (avoiding dropping items)
+        for (int i = 0; i < inv.items.size() && !remaining.isEmpty(); i++) {
+            ItemStack existing = inv.items.get(i);
+            if (!existing.isEmpty() && ItemStack.isSameItemSameComponents(existing, remaining)) {
+                int move = Math.min(remaining.getCount(), Math.max(0, existing.getMaxStackSize() - existing.getCount()));
+                if (move > 0) {
+                    existing.grow(move);
+                    remaining.shrink(move);
+                }
+            }
+        }
+        for (int i = 0; i < inv.items.size() && !remaining.isEmpty(); i++) {
+            if (inv.items.get(i).isEmpty()) {
+                int move = Math.min(remaining.getCount(), remaining.getMaxStackSize());
+                inv.items.set(i, remaining.copyWithCount(move));
+                remaining.shrink(move);
+            }
+        }
+        return initial - remaining.getCount();
+    }
+
+    @Nullable
+    private static MenuProvider resolveMenuProvider(ServerLevel level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        MenuProvider provider = state.getMenuProvider(level, pos);
+        if (provider != null) {
+            return provider;
+        }
+        BlockEntity be = level.getBlockEntity(pos);
+        return be instanceof MenuProvider mp ? mp : null;
+    }
+
+    @Nullable
+    private static HandlerBundle resolveItemHandlers(
+            ServerLevel level,
+            BaseChestIndexer.CanonicalContainer canonical,
+            @Nullable Direction side
+    ) {
+        IItemHandler primary = level.getCapability(Capabilities.ItemHandler.BLOCK, canonical.primaryPos(), side);
+        if (primary == null && side != null) {
+            primary = level.getCapability(Capabilities.ItemHandler.BLOCK, canonical.primaryPos(), null);
+        }
+        if (primary == null) {
+            return null;
+        }
+        IItemHandler secondary = null;
+        if (canonical.secondaryPos() != null && primary.getSlots() < 54 && level.isLoaded(canonical.secondaryPos())) {
+            IItemHandler candidate = level.getCapability(Capabilities.ItemHandler.BLOCK, canonical.secondaryPos(), side);
+            if (candidate == null && side != null) {
+                candidate = level.getCapability(Capabilities.ItemHandler.BLOCK, canonical.secondaryPos(), null);
+            }
+            if (candidate != null && candidate != primary && candidate.getSlots() < 54) {
+                secondary = candidate;
+            }
+        }
+        return new HandlerBundle(primary, secondary);
+    }
+
+    private static ProbeResolution resolveProbeStack(
+            SyntheticPlayer companion,
+            @Nullable String probeItem,
+            @Nullable Integer probeInventorySlot
+    ) {
+        if (probeInventorySlot != null) {
+            Inventory inv = companion.getInventory();
+            if (probeInventorySlot < 0 || probeInventorySlot >= inv.items.size()) {
+                return ProbeResolution.error("invalid_probe_slot", "probe_inventory_slot must be between 0 and 35");
+            }
+            ItemStack s = inv.items.get(probeInventorySlot);
+            if (s.isEmpty()) {
+                return ProbeResolution.error("probe_slot_empty", "Inventory slot " + probeInventorySlot + " is empty");
+            }
+            return ProbeResolution.ok(s.copyWithCount(1));
+        }
+        if (probeItem != null && !probeItem.isBlank()) {
+            String normalized = normalizeOptionalItemId(probeItem);
+            ResourceLocation loc = ResourceLocation.tryParse(normalized);
+            if (loc == null) {
+                return ProbeResolution.error("invalid_probe_item", "Invalid item resource location: " + probeItem);
+            }
+            Optional<Item> opt = BuiltInRegistries.ITEM.getOptional(loc);
+            if (opt.isEmpty() || loc.toString().equals("minecraft:air")) {
+                return ProbeResolution.error("unknown_item", "Unknown item ID: " + normalized);
+            }
+            return ProbeResolution.ok(new ItemStack(opt.get(), 1));
+        }
+        return ProbeResolution.ok(null);
+    }
+
+    private static boolean safeMayPlace(Slot slot, ItemStack stack) {
+        try {
+            return slot.mayPlace(stack);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean safeMayPickup(Slot slot, SyntheticPlayer companion) {
+        try {
+            return slot.mayPickup(companion);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    private static String resolveTitle(ServerLevel level, BlockPos pos, @Nullable BlockEntity be) {
+        if (be instanceof net.minecraft.world.Nameable nameable) {
+            return nameable.getDisplayName().getString();
+        }
+        return level.getBlockState(pos).getBlock().getName().getString();
+    }
+
+    @Nullable
+    private static ServerLevel resolveLevel(@Nullable MinecraftServer server, String dimension) {
+        if (server == null) {
+            return null;
+        }
+        for (ServerLevel level : server.getAllLevels()) {
+            if (level.dimension().location().toString().equals(dimension)) {
+                return level;
+            }
+        }
+        return null;
+    }
+
+    private static String normalizeDimension(@Nullable String requested, String fallback) {
+        if (requested == null || requested.isBlank()) {
+            return fallback;
+        }
+        String trimmed = requested.trim().toLowerCase(Locale.ROOT);
+        return trimmed.contains(":") ? trimmed : "minecraft:" + trimmed;
+    }
+
+    @Nullable
+    private static String normalizeOptionalItemId(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim().toLowerCase(Locale.ROOT);
+        return trimmed.contains(":") ? trimmed : "minecraft:" + trimmed;
+    }
+
+    @Nullable
+    private static Direction parseSide(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return Direction.byName(raw.trim().toLowerCase(Locale.ROOT));
+    }
+
+    @Nullable
+    private static Map<String, Object> stackSummaryOrNull(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+        map.put("count", stack.getCount());
+        map.put("display_name", stack.getHoverName().getString());
+        return map;
+    }
+
+    private static Map<String, Object> posMap(BlockPos pos) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("x", pos.getX());
+        map.put("y", pos.getY());
+        map.put("z", pos.getZ());
+        return map;
+    }
+
+    private static Map<String, Object> errorMap(String code, String message) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("ok", false);
+        map.put("code", code);
+        map.put("message", message);
+        return map;
+    }
+
+    private static double round2(double value) {
+        return Math.round(value * 100.0) / 100.0;
+    }
+
+    private record ProbeResolution(boolean ok, @Nullable ItemStack stack, @Nullable String errorCode, @Nullable String errorMessage) {
+        static ProbeResolution ok(@Nullable ItemStack stack) {
+            return new ProbeResolution(true, stack, null, null);
+        }
+
+        static ProbeResolution error(String code, String message) {
+            return new ProbeResolution(false, null, code, message);
+        }
+    }
+
+    private record TransferStats(
+            @Nullable String errorCode,
+            @Nullable String errorMessage,
+            @Nullable String itemId,
+            int transferredCount,
+            int requestedCount,
+            List<Map<String, Object>> slotMoves
+    ) {
+        static TransferStats ok(String itemId, int transferredCount, int requestedCount, List<Map<String, Object>> moves) {
+            return new TransferStats(null, null, itemId, transferredCount, requestedCount, moves);
+        }
+
+        static TransferStats error(String code, String message) {
+            return new TransferStats(code, message, null, 0, 0, List.of());
+        }
+    }
+
+    private record HandlerBundle(IItemHandler primary, @Nullable IItemHandler secondary) {
+        int totalSlots() {
+            return primary.getSlots() + (secondary != null ? secondary.getSlots() : 0);
+        }
+
+        ItemStack getStackInSlot(int index) {
+            int pSlots = primary.getSlots();
+            return index < pSlots ? primary.getStackInSlot(index) : secondary.getStackInSlot(index - pSlots);
+        }
+
+        int getSlotLimit(int index) {
+            int pSlots = primary.getSlots();
+            return index < pSlots ? primary.getSlotLimit(index) : secondary.getSlotLimit(index - pSlots);
+        }
+
+        boolean isItemValid(int index, ItemStack stack) {
+            int pSlots = primary.getSlots();
+            return index < pSlots ? primary.isItemValid(index, stack) : secondary.isItemValid(index - pSlots, stack);
+        }
+
+        ItemStack insertItem(int index, ItemStack stack, boolean simulate) {
+            int pSlots = primary.getSlots();
+            return index < pSlots
+                    ? primary.insertItem(index, stack, simulate)
+                    : secondary.insertItem(index - pSlots, stack, simulate);
+        }
+
+        ItemStack extractItem(int index, int amount, boolean simulate) {
+            int pSlots = primary.getSlots();
+            return index < pSlots
+                    ? primary.extractItem(index, amount, simulate)
+                    : secondary.extractItem(index - pSlots, amount, simulate);
+        }
+    }
+}

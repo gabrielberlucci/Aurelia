@@ -3,6 +3,7 @@ package dev.aurelia.player;
 import com.mojang.authlib.GameProfile;
 import dev.aurelia.action.ActionRunner;
 import dev.aurelia.action.BoardVehicleAction;
+import dev.aurelia.action.ContainerTransferAction;
 import dev.aurelia.action.CraftAction;
 import dev.aurelia.action.EquipAction;
 import dev.aurelia.action.FollowAction;
@@ -16,14 +17,19 @@ import dev.aurelia.bridge.EventQueue;
 import dev.aurelia.combat.CombatController;
 import dev.aurelia.locomotion.LocomotionController;
 import dev.aurelia.locomotion.WorldScanner;
+import dev.aurelia.memory.WorldMemoryStore;
 import dev.aurelia.network.AureliaPayloads;
 import dev.aurelia.network.IdentitySyncPayload;
 import dev.aurelia.provider.FlightHierarchy;
 import dev.aurelia.provider.SpellProvider;
 import dev.aurelia.provider.SpellRegistry;
+import dev.aurelia.provider.UpgradeUiProvider;
 import dev.aurelia.safety.ConfirmationManager;
 import dev.aurelia.safety.PlayerBlockTracker;
 import dev.aurelia.safety.SafetyGuard;
+import dev.aurelia.storage.BaseChestIndexer;
+import dev.aurelia.storage.ContainerInspector;
+import dev.aurelia.storage.UnifiedStorageService;
 import dev.aurelia.survival.SurvivalReflexController;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -107,6 +113,9 @@ public final class CompanionSessionManager {
     private final ActionRunner actionRunner;
     private final SurvivalReflexController survivalReflexController;
     private final CombatController combatController;
+    private final WorldMemoryStore worldMemoryStore;
+    private final UnifiedStorageService unifiedStorageService;
+    private final UpgradeUiProvider.Registry upgradeUiRegistry;
     private final IntSupplier maxChunkRadiusSupplier;
     private final IntSupplier nearbyScanRadiusSupplier;
     private final BooleanSupplier destructiveDefaultSupplier;
@@ -189,6 +198,16 @@ public final class CompanionSessionManager {
                 Objects.requireNonNull(combatRadiusSupplier, "combatRadiusSupplier"),
                 retreatHealthRatioSupplier
         );
+        Path memoryPath = server.getWorldPath(LevelResource.ROOT).resolve("data").resolve(WorldMemoryStore.FILE_NAME);
+        this.worldMemoryStore = new WorldMemoryStore(memoryPath);
+        this.worldMemoryStore.load();
+        this.worldMemoryStore.latestDeath().ifPresent(entry ->
+                this.lastDeath = new WorldStateSerializer.LastDeathData(
+                        entry.dimension(), entry.x(), entry.y(), entry.z(), entry.cause(), entry.timestamp()
+                )
+        );
+        this.unifiedStorageService = new UnifiedStorageService(this.worldMemoryStore);
+        this.upgradeUiRegistry = new UpgradeUiProvider.Registry();
     }
 
     public boolean isOnline() {
@@ -317,6 +336,7 @@ public final class CompanionSessionManager {
         survivalReflexController.reset(player);
         combatController.reset(player);
         actionRunner.stop(player, "companion_left");
+        worldMemoryStore.flushIfDirty();
         adapterRegistry.dispatchCompanionLeave(player, server);
         coopHandler.onCompanionLeft(profile.uuid());
 
@@ -486,8 +506,21 @@ public final class CompanionSessionManager {
         return actionRunner;
     }
 
+    public WorldMemoryStore worldMemoryStore() {
+        return worldMemoryStore;
+    }
+
+    public UnifiedStorageService unifiedStorageService() {
+        return unifiedStorageService;
+    }
+
+    public UpgradeUiProvider.Registry upgradeUiRegistry() {
+        return upgradeUiRegistry;
+    }
+
     /**
-     * Executes {@code POST /world/scan} around Muse (or a requested center).
+     * Executes {@code POST /world/scan} around Muse (or a requested center), auto-indexing
+     * discovered {@code Capabilities.ItemHandler} containers into {@link WorldMemoryStore}.
      */
     public Map<String, Object> scanWorld(BridgeState.WorldScanRequest request) {
         SyntheticPlayer companion = requireOnlineCompanion();
@@ -500,7 +533,8 @@ public final class CompanionSessionManager {
                 request.radius(),
                 maxScanRadiusSupplier.getAsInt(),
                 request.blockFilters(),
-                request.includeEntities()
+                request.includeEntities(),
+                worldMemoryStore
         );
     }
 
@@ -700,8 +734,150 @@ public final class CompanionSessionManager {
      */
     public Map<String, Object> startCraftAction(BridgeState.CraftActionRequest request) {
         SyntheticPlayer companion = requireOnlineCompanion();
-        CraftAction action = new CraftAction(actionRunner.allocateActionId(), request);
+        CraftAction action = new CraftAction(actionRunner.allocateActionId(), request, unifiedStorageService);
         return formatActionStart(actionRunner.start(action, companion));
+    }
+
+    /**
+     * Executes {@code GET /memory/world}.
+     */
+    public Map<String, Object> readWorldMemory(String section, @Nullable String dimension) {
+        return worldMemoryStore.toResponseMap(section, dimension);
+    }
+
+    /**
+     * Executes {@code POST /memory/world}.
+     */
+    public Map<String, Object> mutateWorldMemory(BridgeState.WorldMemoryMutationRequest request) {
+        String action = request.action().trim().toLowerCase(Locale.ROOT);
+        String defaultDim = activePlayer() != null
+                ? activePlayer().serverLevel().dimension().location().toString()
+                : "minecraft:overworld";
+        String dimension = request.dimension() != null && !request.dimension().isBlank()
+                ? request.dimension().trim().toLowerCase(Locale.ROOT)
+                : defaultDim;
+        if (!dimension.contains(":")) {
+            dimension = "minecraft:" + dimension;
+        }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("action", action);
+
+        switch (action) {
+            case "set_base_center" -> {
+                WorldMemoryStore.BaseCenter bc = worldMemoryStore.setBaseCenter(dimension, request.x(), request.y(), request.z());
+                Map<String, Object> data = new LinkedHashMap<>();
+                data.put("dimension", bc.dimension());
+                data.put("x", bc.x());
+                data.put("y", bc.y());
+                data.put("z", bc.z());
+                data.put("updated_at", bc.updatedAt());
+                body.put("base_center", data);
+            }
+            case "clear_base_center" -> body.put("cleared", worldMemoryStore.clearBaseCenter());
+            case "upsert_waypoint" -> {
+                WorldMemoryStore.Waypoint wp = worldMemoryStore.upsertWaypoint(
+                        request.name(), dimension, request.x(), request.y(), request.z(), request.category(), request.note()
+                );
+                Map<String, Object> data = new LinkedHashMap<>();
+                data.put("name", wp.name());
+                data.put("dimension", wp.dimension());
+                data.put("x", wp.x());
+                data.put("y", wp.y());
+                data.put("z", wp.z());
+                data.put("category", wp.category());
+                data.put("note", wp.note());
+                data.put("updated_at", wp.updatedAt());
+                body.put("waypoint", data);
+            }
+            case "delete_waypoint" -> body.put("deleted", worldMemoryStore.deleteWaypoint(request.name()));
+            case "upsert_note" -> {
+                String value = worldMemoryStore.upsertNote(request.key(), request.value());
+                body.put("key", request.key());
+                body.put("value", value);
+            }
+            case "delete_note" -> body.put("deleted", worldMemoryStore.deleteNote(request.key()));
+            case "delete_chest" -> body.put("deleted", worldMemoryStore.removeChest(
+                    dimension, request.x().intValue(), request.y().intValue(), request.z().intValue()
+            ));
+            case "prune_chests" -> {
+                String dimFilter = request.dimension() != null && !request.dimension().isBlank() ? dimension : null;
+                int pruned = BaseChestIndexer.pruneLoadedChests(server, dimFilter, worldMemoryStore);
+                body.put("pruned_count", pruned);
+            }
+            case "reload" -> {
+                worldMemoryStore.reload();
+                worldMemoryStore.latestDeath().ifPresent(entry ->
+                        this.lastDeath = new WorldStateSerializer.LastDeathData(
+                                entry.dimension(), entry.x(), entry.y(), entry.z(), entry.cause(), entry.timestamp()
+                        )
+                );
+                body.put("reloaded", true);
+            }
+            default -> throw new IllegalArgumentException("Unsupported memory action: " + action);
+        }
+        return body;
+    }
+
+    /**
+     * Executes {@code GET /storage/search} across {@code inventory -> backpack -> network -> base_chest_map}.
+     */
+    public Map<String, Object> searchStorage(BridgeState.StorageSearchRequest request) {
+        SyntheticPlayer companion = activePlayer();
+        UnifiedStorageService.SearchResponse response = unifiedStorageService.search(
+                companion,
+                new UnifiedStorageService.SearchRequest(
+                        request.query(),
+                        request.dimension(),
+                        request.maxDistance(),
+                        request.tiers(),
+                        request.limit()
+                )
+        );
+        return UnifiedStorageService.toResponseMap(response);
+    }
+
+    /**
+     * Executes {@code POST /container/inspect}.
+     */
+    public Map<String, Object> inspectContainer(BridgeState.ContainerInspectRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        return ContainerInspector.inspect(
+                companion,
+                request,
+                safetyGuard,
+                worldMemoryStore,
+                upgradeUiRegistry,
+                actionRunner
+        );
+    }
+
+    /**
+     * Executes {@code POST /container/transfer} immediately when in reach, or starts an interruptible
+     * {@link ContainerTransferAction} when Muse must walk within survival reach first.
+     */
+    public Map<String, Object> transferContainer(BridgeState.ContainerTransferRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        Map<String, Object> immediate = ContainerTransferAction.tryExecuteImmediate(
+                companion,
+                request,
+                safetyGuard,
+                worldMemoryStore,
+                bridgeState.eventQueue()
+        );
+        if (immediate != null) {
+            return immediate;
+        }
+        ContainerTransferAction action = new ContainerTransferAction(
+                actionRunner.allocateActionId(),
+                request,
+                worldMemoryStore
+        );
+        Map<String, Object> started = formatActionStart(actionRunner.start(action, companion));
+        started.put("navigating", true);
+        started.put("message", "Moving within reach of container to complete transfer.");
+        return started;
     }
 
     /**
@@ -886,6 +1062,7 @@ public final class CompanionSessionManager {
         String timestamp = Instant.now().toString();
 
         this.lastDeath = new WorldStateSerializer.LastDeathData(dim, x, y, z, cause, timestamp);
+        worldMemoryStore.recordDeath(dim, x, y, z, cause, timestamp);
         survivalReflexController.reset(player);
         combatController.reset(player);
 

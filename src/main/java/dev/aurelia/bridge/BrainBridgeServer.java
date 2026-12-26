@@ -53,6 +53,17 @@ public final class BrainBridgeServer implements AutoCloseable {
     private static final Set<String> VALID_CRAFT_STATIONS = Set.of("crafting", "smelting", "enchanting", "anvil");
     private static final Set<String> VALID_TRADE_MODES = Set.of("list", "buy");
     private static final Set<String> VALID_SPELL_MODES = Set.of("cast", "list");
+    private static final Set<String> VALID_MEMORY_SECTIONS = Set.of(
+            "all", "base_center", "waypoints", "chests", "death_history", "notes"
+    );
+    private static final Set<String> VALID_MEMORY_ACTIONS = Set.of(
+            "set_base_center", "clear_base_center",
+            "upsert_waypoint", "delete_waypoint",
+            "upsert_note", "delete_note",
+            "prune_chests", "delete_chest", "reload"
+    );
+    private static final Set<String> VALID_TRANSFER_DIRECTIONS = Set.of("deposit", "withdraw", "install_upgrade");
+    private static final Set<String> VALID_STORAGE_TIERS = Set.of("inventory", "backpack", "network", "base_chest_map");
 
     private static final Gson GSON = new GsonBuilder().serializeNulls().create();
 
@@ -292,6 +303,36 @@ public final class BrainBridgeServer implements AutoCloseable {
                         return;
                     }
                     handleActionStop(exchange);
+                }
+                case "/memory/world" -> {
+                    if ("GET".equals(method)) {
+                        handleMemoryWorldGet(exchange);
+                    } else if ("POST".equals(method)) {
+                        handleMemoryWorldPost(exchange);
+                    } else {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                    }
+                }
+                case "/storage/search" -> {
+                    if (!"GET".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleStorageSearch(exchange);
+                }
+                case "/container/inspect" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleContainerInspect(exchange);
+                }
+                case "/container/transfer" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleContainerTransfer(exchange);
                 }
                 default -> sendError(exchange, 404, "Endpoint not found: " + path, "not_found");
             }
@@ -809,6 +850,7 @@ public final class BrainBridgeServer implements AutoCloseable {
             throw new BadRequestException("rename_text must be at most 50 characters");
         }
         String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
+        boolean pullFromStorage = getOptionalBoolean(json, "pull_from_storage").orElse(false);
 
         if ("crafting".equals(station) && recipeId == null && itemId == null) {
             throw new BadRequestException("Either recipe_id or item_id is required for station=crafting");
@@ -822,7 +864,7 @@ public final class BrainBridgeServer implements AutoCloseable {
 
         BridgeState.CraftActionRequest req = new BridgeState.CraftActionRequest(
                 station, mode, recipeId, itemId, fuelItem, count, collect, stationPos,
-                inventorySlot, optionIndex, leftSlot, rightSlot, renameText, confirmationId
+                inventorySlot, optionIndex, leftSlot, rightSlot, renameText, confirmationId, pullFromStorage
         );
         Map<String, Object> result = executeOnServer(() -> worldOperations.startCraftAction(req));
         sendJson(exchange, 200, result);
@@ -869,6 +911,215 @@ public final class BrainBridgeServer implements AutoCloseable {
     private void handleActionStop(HttpExchange exchange) throws IOException {
         Map<String, Object> result = executeOnServer(worldOperations::stopAction);
         sendJson(exchange, 200, result);
+    }
+
+    private void handleMemoryWorldGet(HttpExchange exchange) throws IOException {
+        Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
+        String section = Optional.ofNullable(query.get("section"))
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse("all");
+        if (!VALID_MEMORY_SECTIONS.contains(section)) {
+            throw new BadRequestException("section must be one of: all, base_center, waypoints, chests, death_history, notes");
+        }
+        String dimension = Optional.ofNullable(query.get("dimension"))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        Map<String, Object> result = executeOnServer(() -> worldOperations.readWorldMemory(section, dimension));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleMemoryWorldPost(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String action = getOptionalString(json, "action")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .orElse("");
+        if (!VALID_MEMORY_ACTIONS.contains(action)) {
+            throw new BadRequestException(
+                    "action must be one of: set_base_center, clear_base_center, upsert_waypoint, delete_waypoint, upsert_note, delete_note, prune_chests, delete_chest, reload"
+            );
+        }
+        String dimension = getOptionalString(json, "dimension").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        Double x = getOptionalDouble(json, "x").orElse(null);
+        Double y = getOptionalDouble(json, "y").orElse(null);
+        Double z = getOptionalDouble(json, "z").orElse(null);
+        String name = getOptionalString(json, "name").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        String category = getOptionalString(json, "category").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        String note = getOptionalString(json, "note").orElse(null);
+        String key = getOptionalString(json, "key").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        String value = getOptionalString(json, "value").orElse(null);
+
+        switch (action) {
+            case "set_base_center", "delete_chest" -> {
+                if (x == null || y == null || z == null) {
+                    throw new BadRequestException("x, y, and z are required for action=" + action);
+                }
+            }
+            case "upsert_waypoint" -> {
+                if (name == null) {
+                    throw new BadRequestException("name is required for action=upsert_waypoint");
+                }
+                if (x == null || y == null || z == null) {
+                    throw new BadRequestException("x, y, and z are required for action=upsert_waypoint");
+                }
+            }
+            case "delete_waypoint" -> {
+                if (name == null) {
+                    throw new BadRequestException("name is required for action=delete_waypoint");
+                }
+            }
+            case "upsert_note" -> {
+                if (key == null || value == null) {
+                    throw new BadRequestException("key and value are required for action=upsert_note");
+                }
+            }
+            case "delete_note" -> {
+                if (key == null) {
+                    throw new BadRequestException("key is required for action=delete_note");
+                }
+            }
+            default -> {
+            }
+        }
+
+        BridgeState.WorldMemoryMutationRequest req = new BridgeState.WorldMemoryMutationRequest(
+                action, dimension, x, y, z, name, category, note, key, value
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.mutateWorldMemory(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleStorageSearch(HttpExchange exchange) throws IOException {
+        Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
+        String q = Optional.ofNullable(query.get("query")).orElse("");
+        String dimension = Optional.ofNullable(query.get("dimension"))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        Double maxDistance = null;
+        String rawMaxDist = query.get("max_distance");
+        if (rawMaxDist != null && !rawMaxDist.isBlank()) {
+            try {
+                maxDistance = Double.parseDouble(rawMaxDist.trim());
+            } catch (NumberFormatException e) {
+                throw new BadRequestException("max_distance must be a finite positive number");
+            }
+            if (!Double.isFinite(maxDistance) || maxDistance <= 0.0) {
+                throw new BadRequestException("max_distance must be a finite positive number");
+            }
+        }
+        List<String> tiers = new ArrayList<>();
+        String rawTiers = query.get("tiers");
+        if (rawTiers != null && !rawTiers.isBlank()) {
+            for (String part : rawTiers.split(",")) {
+                String t = part.trim().toLowerCase(Locale.ROOT);
+                if (t.isEmpty()) {
+                    continue;
+                }
+                if (!VALID_STORAGE_TIERS.contains(t)) {
+                    throw new BadRequestException("tiers entries must be in: inventory, backpack, network, base_chest_map");
+                }
+                if (!tiers.contains(t)) {
+                    tiers.add(t);
+                }
+            }
+        }
+        int limit = parseIntParam(query.get("limit"), 50, "limit");
+        if (limit < 1 || limit > 200) {
+            throw new BadRequestException("limit must be between 1 and 200");
+        }
+
+        BridgeState.StorageSearchRequest req = new BridgeState.StorageSearchRequest(
+                q, dimension, maxDistance, tiers.isEmpty() ? List.of() : List.copyOf(tiers), limit
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.searchStorage(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleContainerInspect(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        BridgeState.BlockPosInput pos = parseBlockPosFlexible(json);
+        String dimension = getOptionalString(json, "dimension").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        String probeItem = getOptionalString(json, "probe_item").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        Integer probeSlot = getOptionalInt(json, "probe_inventory_slot").orElse(null);
+        if (probeSlot != null && (probeSlot < 0 || probeSlot > 35)) {
+            throw new BadRequestException("probe_inventory_slot must be between 0 and 35");
+        }
+        boolean moveIfNeeded = getOptionalBoolean(json, "move_if_needed").orElse(true);
+        boolean readOnly = getOptionalBoolean(json, "read_only").orElse(false);
+        String side = getOptionalString(json, "side").map(s -> s.trim().toLowerCase(Locale.ROOT)).filter(s -> !s.isEmpty()).orElse(null);
+        if (side != null && !VALID_FACES.contains(side)) {
+            throw new BadRequestException("side must be one of: up, down, north, south, east, west");
+        }
+        String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
+
+        BridgeState.ContainerInspectRequest req = new BridgeState.ContainerInspectRequest(
+                pos, dimension, probeItem, probeSlot, moveIfNeeded, readOnly, side, confirmationId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.inspectContainer(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleContainerTransfer(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        BridgeState.BlockPosInput pos = parseBlockPosFlexible(json);
+        String dimension = getOptionalString(json, "dimension").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        String direction = getOptionalString(json, "direction")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .orElse("");
+        if (!VALID_TRANSFER_DIRECTIONS.contains(direction)) {
+            throw new BadRequestException("direction must be one of: deposit, withdraw, install_upgrade");
+        }
+        String itemId = getOptionalString(json, "item_id").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        Integer sourceSlot = getOptionalInt(json, "source_slot").orElse(null);
+        Integer targetSlot = getOptionalInt(json, "target_slot").orElse(null);
+        if (itemId == null && sourceSlot == null) {
+            throw new BadRequestException("Either item_id or source_slot is required");
+        }
+        if (sourceSlot != null && sourceSlot < 0) {
+            throw new BadRequestException("source_slot must be >= 0");
+        }
+        if (("deposit".equals(direction) || "install_upgrade".equals(direction)) && sourceSlot != null && sourceSlot > 35) {
+            throw new BadRequestException("source_slot must be between 0 and 35 for deposit/install_upgrade");
+        }
+        if (targetSlot != null && targetSlot < 0) {
+            throw new BadRequestException("target_slot must be >= 0");
+        }
+        if ("withdraw".equals(direction) && targetSlot != null && targetSlot > 35) {
+            throw new BadRequestException("target_slot must be between 0 and 35 for withdraw");
+        }
+        Integer count = getOptionalInt(json, "count").orElse(null);
+        if (count != null && (count < 1 || count > 2304)) {
+            throw new BadRequestException("count must be between 1 and 2304");
+        }
+        String side = getOptionalString(json, "side").map(s -> s.trim().toLowerCase(Locale.ROOT)).filter(s -> !s.isEmpty()).orElse(null);
+        if (side != null && !VALID_FACES.contains(side)) {
+            throw new BadRequestException("side must be one of: up, down, north, south, east, west");
+        }
+        String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
+
+        BridgeState.ContainerTransferRequest req = new BridgeState.ContainerTransferRequest(
+                pos, dimension, direction, itemId, sourceSlot, targetSlot, count, side, confirmationId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.transferContainer(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private static BridgeState.BlockPosInput parseBlockPosFlexible(JsonObject json) {
+        if (json.has("pos") && !json.get("pos").isJsonNull()) {
+            if (!json.get("pos").isJsonObject()) {
+                throw new BadRequestException("pos must be a JSON object with x, y, z");
+            }
+            return parseBlockPos(json.getAsJsonObject("pos"));
+        }
+        if (json.has("target") && !json.get("target").isJsonNull()) {
+            if (!json.get("target").isJsonObject()) {
+                throw new BadRequestException("target must be a JSON object with x, y, z");
+            }
+            return parseBlockPos(json.getAsJsonObject("target"));
+        }
+        return parseBlockPos(json);
     }
 
     private <T> T executeOnServer(Supplier<T> task) {

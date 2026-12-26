@@ -290,7 +290,8 @@ class BrainBridgeServerTest {
                         "action_id", "act-6",
                         "type", "craft",
                         "status", request.station(),
-                        "station", request.station()
+                        "station", request.station(),
+                        "pull_from_storage", request.pullFromStorage()
                 );
             }
 
@@ -312,6 +313,54 @@ class BrainBridgeServerTest {
                         "stopped", true,
                         "action_id", "act-5",
                         "type", "interact"
+                );
+            }
+
+            @Override
+            public Map<String, Object> readWorldMemory(String section, String dimension) {
+                return Map.of(
+                        "ok", true,
+                        "section", section,
+                        "dimension", dimension != null ? dimension : ""
+                );
+            }
+
+            @Override
+            public Map<String, Object> mutateWorldMemory(BridgeState.WorldMemoryMutationRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "action", request.action()
+                );
+            }
+
+            @Override
+            public Map<String, Object> searchStorage(BridgeState.StorageSearchRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "query", request.query(),
+                        "limit", request.limit(),
+                        "tiers", request.tiers(),
+                        "matches", List.of()
+                );
+            }
+
+            @Override
+            public Map<String, Object> inspectContainer(BridgeState.ContainerInspectRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "probe_item", request.probeItem() != null ? request.probeItem() : "",
+                        "read_only", request.readOnly(),
+                        "x", request.pos().x()
+                );
+            }
+
+            @Override
+            public Map<String, Object> transferContainer(BridgeState.ContainerTransferRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "direction", request.direction(),
+                        "item_id", request.itemId() != null ? request.itemId() : "",
+                        "transferred_count", 4
                 );
             }
         };
@@ -389,6 +438,135 @@ class BrainBridgeServerTest {
         assertTrue(response.body().contains("/action/craft:"));
         assertTrue(response.body().contains("/action/trade:"));
         assertTrue(response.body().contains("/action/stop:"));
+        assertTrue(response.body().contains("/memory/world:"));
+        assertTrue(response.body().contains("/storage/search:"));
+        assertTrue(response.body().contains("/container/inspect:"));
+        assertTrue(response.body().contains("/container/transfer:"));
+    }
+
+    @Test
+    void validatesAndRoutesM06MemoryStorageContainerAndPullFromStorage() throws Exception {
+        // GET /memory/world
+        HttpResponse<String> badSection = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/memory/world?section=invalid"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badSection.statusCode());
+
+        HttpResponse<String> okMemGet = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/memory/world?section=waypoints&dimension=minecraft:overworld"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okMemGet.statusCode());
+        assertEquals("waypoints", JsonParser.parseString(okMemGet.body()).getAsJsonObject().get("section").getAsString());
+
+        // POST /memory/world
+        HttpResponse<String> badMemPost = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/memory/world"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"action\":\"upsert_waypoint\",\"x\":1,\"y\":64,\"z\":2}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badMemPost.statusCode());
+
+        HttpResponse<String> okMemPost = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/memory/world"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"action\":\"upsert_waypoint\",\"name\":\"Base\",\"x\":1,\"y\":64,\"z\":2}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okMemPost.statusCode());
+        assertEquals("upsert_waypoint", JsonParser.parseString(okMemPost.body()).getAsJsonObject().get("action").getAsString());
+
+        // GET /storage/search
+        HttpResponse<String> badTier = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/storage/search?tiers=ender_void"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badTier.statusCode());
+
+        HttpResponse<String> okSearch = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/storage/search?query=iron&tiers=inventory,base_chest_map&limit=25&max_distance=32"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okSearch.statusCode());
+        JsonObject searchJson = JsonParser.parseString(okSearch.body()).getAsJsonObject();
+        assertEquals("iron", searchJson.get("query").getAsString());
+        assertEquals(25, searchJson.get("limit").getAsInt());
+
+        // POST /container/inspect
+        HttpResponse<String> badInspect = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/container/inspect"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"x\":1,\"y\":64,\"z\":2,\"probe_inventory_slot\":40}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badInspect.statusCode());
+
+        HttpResponse<String> okInspect = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/container/inspect"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"x\":5,\"y\":64,\"z\":2,\"probe_item\":\"minecraft:coal\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okInspect.statusCode());
+        assertEquals("minecraft:coal", JsonParser.parseString(okInspect.body()).getAsJsonObject().get("probe_item").getAsString());
+
+        // POST /container/transfer
+        HttpResponse<String> badTransfer = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/container/transfer"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"x\":5,\"y\":64,\"z\":2,\"direction\":\"teleport\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badTransfer.statusCode());
+
+        HttpResponse<String> missingSource = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/container/transfer"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"x\":5,\"y\":64,\"z\":2,\"direction\":\"deposit\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, missingSource.statusCode());
+
+        HttpResponse<String> okTransfer = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/container/transfer"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"x\":5,\"y\":64,\"z\":2,\"direction\":\"deposit\",\"item_id\":\"minecraft:iron_ingot\",\"count\":4}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okTransfer.statusCode());
+        assertEquals(4, JsonParser.parseString(okTransfer.body()).getAsJsonObject().get("transferred_count").getAsInt());
+
+        // POST /action/craft with pull_from_storage: true
+        HttpResponse<String> craftPull = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/craft"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"station\":\"crafting\",\"item_id\":\"minecraft:stick\",\"count\":4,\"pull_from_storage\":true}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, craftPull.statusCode());
+        assertTrue(JsonParser.parseString(craftPull.body()).getAsJsonObject().get("pull_from_storage").getAsBoolean());
     }
 
     @Test

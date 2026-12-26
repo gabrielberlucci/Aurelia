@@ -1,14 +1,15 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 0.3.0
+  version: 0.4.0
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Funnel,
     and authenticates requests with X-Muse-Api-Key. Includes Phase 1 session/identity/co-op
-    endpoints, Phase 2 (m04) SafetyGuard/scan/locomotion endpoints, and Phase 2 (m05)
+    endpoints, Phase 2 (m04) SafetyGuard/scan/locomotion endpoints, Phase 2 (m05)
     survival reflexes, attribute combat, SpellProvider hook, equip, craft/smelt/enchant/anvil,
-    and villager trading endpoints.
+    and villager trading endpoints, and Phase 2 (m06) per-world spatial memory, Base Chest Map,
+    generic container/slot introspection, and 4-tier unified storage search endpoints.
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -137,7 +138,7 @@ paths:
         companion_chat, identity_updated, autonomy_changed, trust_mode_changed, world_pause_changed,
         safety_confirmation_requested, safety_confirmation_resolved, action_started, action_completed,
         action_failed, action_cancelled, survival_alert, survival_ate, survival_retreat, combat_engaged,
-        combat_resolved, and spell_cast.
+        combat_resolved, spell_cast, and container_transferred.
       parameters:
         - name: since_id
           in: query
@@ -585,6 +586,181 @@ paths:
                 $ref: "#/components/schemas/ActionStopResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /memory/world:
+    get:
+      operationId: getWorldMemory
+      summary: Read per-world spatial memory
+      description: >
+        Reads persisted spatial memory from `<world>/data/aurelia_world_memory.json`
+        (base center, waypoints, Base Chest Map entries, capped death history, and notes),
+        optionally filtered by section and/or dimension.
+      parameters:
+        - name: section
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, base_center, waypoints, chests, death_history, notes]
+            default: all
+        - name: dimension
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Spatial memory snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorldMemoryResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+    post:
+      operationId: mutateWorldMemory
+      summary: Mutate per-world spatial memory
+      description: >
+        Updates base center, waypoints, notes, prunes stale Base Chest Map entries, deletes a chest entry,
+        or reloads spatial memory directly from disk. Persisted atomically to `<world>/data/aurelia_world_memory.json`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorldMemoryMutationRequest"
+      responses:
+        "200":
+          description: Mutation completed.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /storage/search:
+    get:
+      operationId: searchStorage
+      summary: Unified 4-tier storage search
+      description: >
+        Searches items in locked canonical priority order:
+        inventory -> backpack (StorageProvider BACKPACK) -> network (StorageProvider NETWORK) -> base_chest_map.
+        Supports exact/substring item ID, `#namespace:path` tag, and display-name matching.
+      parameters:
+        - name: query
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: dimension
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: max_distance
+          in: query
+          required: false
+          schema:
+            type: number
+            format: double
+            exclusiveMinimum: 0
+        - name: tiers
+          in: query
+          required: false
+          description: Comma-separated filter from inventory,backpack,network,base_chest_map
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: Unified storage search results ordered by canonical tier priority.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageSearchResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /container/inspect:
+    post:
+      operationId: inspectContainer
+      summary: Inspect container slots, inferred roles, and mayPlace probes
+      description: >
+        Opens an authentic MenuProvider (AbstractContainerMenu) on SyntheticPlayer when in reach
+        (with safe IItemHandler fallback for menuless containers, sided queries, or read_only mode),
+        infers slot roles (UPGRADE, AUGMENT, FUEL, OUTPUT, INPUT, ARMOR, GENERAL), evaluates real
+        `slot.mayPlace(ItemStack)` probes when `probe_item` or `probe_inventory_slot` is supplied,
+        closes the menu cleanly, and refreshes the Base Chest Map.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContainerInspectRequest"
+      responses:
+        "200":
+          description: Container inspection result or navigation-started status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContainerInspectResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /container/transfer:
+    post:
+      operationId: transferContainer
+      summary: Deposit, withdraw, or install upgrades in a container
+      description: >
+        Checks SafetyGuard (hard-denies foreign claims; enforces rare-item lock on deposit and
+        install_upgrade), navigates within survival reach when needed, transfers items via
+        AbstractContainerMenu (or IItemHandler fallback) verifying `mayPlace`, refreshes the
+        Base Chest Map immediately, and returns exact transferred counts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContainerTransferRequest"
+      responses:
+        "200":
+          description: Transfer result (or navigation-started action payload when out of reach).
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 components:
@@ -1585,6 +1761,254 @@ components:
           maxLength: 50
         confirmation_id:
           type: string
+        pull_from_storage:
+          type: boolean
+          default: false
+          description: Automatically pull missing ingredients from StorageProviders or nearby indexed Base Chest Map containers (respecting SafetyGuard).
+    WorldMemoryMutationRequest:
+      type: object
+      required:
+        - action
+      properties:
+        action:
+          type: string
+          enum:
+            - set_base_center
+            - clear_base_center
+            - upsert_waypoint
+            - delete_waypoint
+            - upsert_note
+            - delete_note
+            - prune_chests
+            - delete_chest
+            - reload
+        dimension:
+          type: string
+        x:
+          type: number
+          format: double
+        y:
+          type: number
+          format: double
+        z:
+          type: number
+          format: double
+        name:
+          type: string
+        category:
+          type: string
+        note:
+          type: string
+        key:
+          type: string
+        value:
+          type: string
+    WorldMemoryResponse:
+      type: object
+      required:
+        - ok
+        - version
+        - section
+      properties:
+        ok:
+          type: boolean
+        version:
+          type: integer
+        section:
+          type: string
+        dimension:
+          type: string
+        base_center:
+          type: ["object", "null"]
+          additionalProperties: true
+        waypoints:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        chests:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        death_history:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        notes:
+          type: object
+          additionalProperties:
+            type: string
+    StorageSearchResponse:
+      type: object
+      required:
+        - ok
+        - query
+        - tiers_searched
+        - total_count
+        - match_count
+        - truncated
+        - totals_by_tier
+        - matches
+      properties:
+        ok:
+          type: boolean
+        query:
+          type: string
+        tiers_searched:
+          type: array
+          items:
+            type: string
+            enum: [inventory, backpack, network, base_chest_map]
+        total_count:
+          type: integer
+        match_count:
+          type: integer
+        truncated:
+          type: boolean
+        totals_by_tier:
+          type: object
+          additionalProperties:
+            type: integer
+        matches:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    ContainerInspectRequest:
+      type: object
+      properties:
+        x:
+          type: integer
+        y:
+          type: integer
+        z:
+          type: integer
+        pos:
+          $ref: "#/components/schemas/BlockPos"
+        dimension:
+          type: string
+        probe_item:
+          type: string
+        probe_inventory_slot:
+          type: integer
+          minimum: 0
+          maximum: 35
+        move_if_needed:
+          type: boolean
+          default: true
+        read_only:
+          type: boolean
+          default: false
+        side:
+          type: string
+          enum: [up, down, north, south, east, west]
+        confirmation_id:
+          type: string
+    ContainerInspectResponse:
+      type: object
+      required:
+        - ok
+      properties:
+        ok:
+          type: boolean
+        code:
+          type: string
+        dimension:
+          type: string
+        position:
+          $ref: "#/components/schemas/BlockPos"
+        secondary_pos:
+          oneOf:
+            - $ref: "#/components/schemas/BlockPos"
+            - type: "null"
+        block_id:
+          type: string
+        container_title:
+          type: string
+        menu_class:
+          type: string
+        inspected_via:
+          type: string
+          enum: [menu, item_handler]
+        probe_item:
+          type: ["string", "null"]
+        container_slot_count:
+          type: integer
+        total_slot_count:
+          type: integer
+        upgrade_slots:
+          type: array
+          items:
+            type: integer
+        matching_probe_slots:
+          type: array
+          items:
+            type: integer
+        upgrade_ui_providers:
+          type: array
+          items:
+            type: string
+        slots:
+          type: array
+          items:
+            type: object
+            properties:
+              index:
+                type: integer
+              is_player_inventory:
+                type: boolean
+              item:
+                oneOf:
+                  - $ref: "#/components/schemas/ItemStackSummary"
+                  - type: "null"
+              max_stack_size:
+                type: integer
+              slot_class:
+                type: string
+              role:
+                type: string
+                enum: [UPGRADE, AUGMENT, FUEL, OUTPUT, INPUT, ARMOR, GENERAL]
+              may_place:
+                type: ["boolean", "null"]
+              may_pickup:
+                type: boolean
+    ContainerTransferRequest:
+      type: object
+      required:
+        - direction
+      properties:
+        x:
+          type: integer
+        y:
+          type: integer
+        z:
+          type: integer
+        pos:
+          $ref: "#/components/schemas/BlockPos"
+        dimension:
+          type: string
+        direction:
+          type: string
+          enum: [deposit, withdraw, install_upgrade]
+        item_id:
+          type: string
+        source_slot:
+          type: integer
+          minimum: 0
+        target_slot:
+          type: integer
+          minimum: 0
+        count:
+          type: integer
+          minimum: 1
+          maximum: 2304
+        side:
+          type: string
+          enum: [up, down, north, south, east, west]
+        confirmation_id:
+          type: string
     TradeActionRequest:
       type: object
       properties:
@@ -1697,7 +2121,7 @@ components:
           type: string
         type:
           type: string
-          enum: [move, follow, board_vehicle, mine, interact, craft, trade]
+          enum: [move, follow, board_vehicle, mine, interact, craft, trade, container_transfer]
         status:
           type: string
         replaced_action_id:

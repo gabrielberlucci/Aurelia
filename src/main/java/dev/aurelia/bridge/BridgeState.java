@@ -269,6 +269,74 @@ public final class BridgeState {
             Integer leftSlot,
             Integer rightSlot,
             String renameText,
+            String confirmationId,
+            boolean pullFromStorage
+    ) {
+        public CraftActionRequest(
+                String station,
+                String mode,
+                String recipeId,
+                String itemId,
+                String fuelItem,
+                int count,
+                boolean collect,
+                BlockPosInput stationPos,
+                Integer inventorySlot,
+                Integer optionIndex,
+                Integer leftSlot,
+                Integer rightSlot,
+                String renameText,
+                String confirmationId
+        ) {
+            this(station, mode, recipeId, itemId, fuelItem, count, collect, stationPos,
+                    inventorySlot, optionIndex, leftSlot, rightSlot, renameText, confirmationId, false);
+        }
+    }
+
+    public record WorldMemoryMutationRequest(
+            String action,
+            String dimension,
+            Double x,
+            Double y,
+            Double z,
+            String name,
+            String category,
+            String note,
+            String key,
+            String value
+    ) {
+    }
+
+    public record StorageSearchRequest(
+            String query,
+            String dimension,
+            Double maxDistance,
+            List<String> tiers,
+            int limit
+    ) {
+    }
+
+    public record ContainerInspectRequest(
+            BlockPosInput pos,
+            String dimension,
+            String probeItem,
+            Integer probeInventorySlot,
+            boolean moveIfNeeded,
+            boolean readOnly,
+            String side,
+            String confirmationId
+    ) {
+    }
+
+    public record ContainerTransferRequest(
+            BlockPosInput pos,
+            String dimension,
+            String direction,
+            String itemId,
+            Integer sourceSlot,
+            Integer targetSlot,
+            Integer count,
+            String side,
             String confirmationId
     ) {
     }
@@ -358,5 +426,15 @@ public final class BridgeState {
         Map<String, Object> startTradeAction(TradeActionRequest request);
 
         Map<String, Object> stopAction();
+
+        Map<String, Object> readWorldMemory(String section, String dimension);
+
+        Map<String, Object> mutateWorldMemory(WorldMemoryMutationRequest request);
+
+        Map<String, Object> searchStorage(StorageSearchRequest request);
+
+        Map<String, Object> inspectContainer(ContainerInspectRequest request);
+
+        Map<String, Object> transferContainer(ContainerTransferRequest request);
     }
 }

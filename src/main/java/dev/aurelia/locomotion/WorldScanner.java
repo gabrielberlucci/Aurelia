@@ -1,6 +1,8 @@
 package dev.aurelia.locomotion;
 
+import dev.aurelia.memory.WorldMemoryStore;
 import dev.aurelia.player.SyntheticPlayer;
+import dev.aurelia.storage.BaseChestIndexer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -20,6 +22,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.common.Tags;
 import org.jetbrains.annotations.Nullable;
 
@@ -61,6 +64,24 @@ public final class WorldScanner {
             List<String> blockFilters,
             boolean includeEntities
     ) {
+        return scan(companion, requestedCenter, requestedRadius, maxScanRadius, blockFilters, includeEntities, null);
+    }
+
+    /**
+     * Scans loaded blocks and nearby entities within a clamped 3D radius around {@code requestedCenter}
+     * (or Muse's current position if omitted). When {@code memoryStore} is supplied, discovered
+     * {@code Capabilities.ItemHandler} containers are auto-indexed into the Base Chest Map and stale
+     * tracked entries inside the scanned sphere are pruned.
+     */
+    public static Map<String, Object> scan(
+            SyntheticPlayer companion,
+            @Nullable Vec3 requestedCenter,
+            int requestedRadius,
+            int maxScanRadius,
+            List<String> blockFilters,
+            boolean includeEntities,
+            @Nullable WorldMemoryStore memoryStore
+    ) {
         ServerLevel level = companion.serverLevel();
         Vec3 center = requestedCenter != null ? requestedCenter : companion.position();
         int effectiveMaxRadius = Math.clamp(maxScanRadius, 4, 48);
@@ -90,6 +111,9 @@ public final class WorldScanner {
 
         List<ScannedBlock> matchedBlocks = new ArrayList<>();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        boolean scanContainers = defaultPoiScan || categoryFilters.contains("containers");
+        Set<Long> indexedCanonicals = new HashSet<>();
+        int indexedContainers = 0;
 
         for (int dx = -radius; dx <= radius; dx++) {
             for (int dz = -radius; dz <= radius; dz++) {
@@ -116,6 +140,10 @@ public final class WorldScanner {
                     }
                     String blockId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
                     String category = classifyBlock(level, cursor, state, blockId);
+                    boolean isContainerCap = false;
+                    if (scanContainers && state.hasBlockEntity()) {
+                        isContainerCap = level.getCapability(Capabilities.ItemHandler.BLOCK, cursor, null) != null;
+                    }
 
                     boolean matches = false;
                     if (exactBlockFilters.contains(blockId)) {
@@ -125,21 +153,44 @@ public final class WorldScanner {
                             matches = true;
                         } else if (categoryFilters.contains(category)) {
                             matches = true;
+                        } else if (categoryFilters.contains("containers") && isContainerCap) {
+                            matches = true;
+                        }
+                    } else if (scanContainers && isContainerCap) {
+                        matches = true;
+                    }
+
+                    if (memoryStore != null && isContainerCap) {
+                        BaseChestIndexer.CanonicalContainer canonical = BaseChestIndexer.resolveCanonical(level, cursor);
+                        long packed = canonical.primaryPos().asLong();
+                        if (indexedCanonicals.add(packed)) {
+                            if (BaseChestIndexer.indexPositionNoSave(level, canonical.primaryPos(), null, memoryStore) != null) {
+                                indexedContainers++;
+                            }
                         }
                     }
 
                     if (matches) {
+                        String effectiveCategory = category != null
+                                ? category
+                                : (isContainerCap ? "containers" : "matched");
                         matchedBlocks.add(new ScannedBlock(
                                 bx,
                                 by,
                                 bz,
                                 blockId,
-                                category != null ? category : "matched",
+                                effectiveCategory,
                                 Math.sqrt(distSq)
                         ));
                     }
                 }
             }
+        }
+
+        int prunedContainers = 0;
+        if (memoryStore != null && scanContainers) {
+            prunedContainers = BaseChestIndexer.pruneStaleInSphereNoSave(level, center, radius, memoryStore);
+            memoryStore.flushIfDirty();
         }
 
         matchedBlocks.sort(Comparator.comparingDouble(ScannedBlock::distance));
@@ -233,6 +284,10 @@ public final class WorldScanner {
         root.put("entities", entityEntries);
         root.put("total_entities_matched", totalEntitiesFound);
         root.put("entities_truncated", entitiesTruncated);
+        if (memoryStore != null) {
+            root.put("indexed_containers", indexedContainers);
+            root.put("pruned_containers", prunedContainers);
+        }
         return root;
     }
 

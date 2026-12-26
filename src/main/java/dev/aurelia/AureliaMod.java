@@ -327,5 +327,30 @@ public final class AureliaMod {
         public Map<String, Object> stopAction() {
             return sessionManager.stopAction();
         }
+
+        @Override
+        public Map<String, Object> readWorldMemory(String section, String dimension) {
+            return sessionManager.readWorldMemory(section, dimension);
+        }
+
+        @Override
+        public Map<String, Object> mutateWorldMemory(BridgeState.WorldMemoryMutationRequest request) {
+            return sessionManager.mutateWorldMemory(request);
+        }
+
+        @Override
+        public Map<String, Object> searchStorage(BridgeState.StorageSearchRequest request) {
+            return sessionManager.searchStorage(request);
+        }
+
+        @Override
+        public Map<String, Object> inspectContainer(BridgeState.ContainerInspectRequest request) {
+            return sessionManager.inspectContainer(request);
+        }
+
+        @Override
+        public Map<String, Object> transferContainer(BridgeState.ContainerTransferRequest request) {
+            return sessionManager.transferContainer(request);
+        }
     }
 }
