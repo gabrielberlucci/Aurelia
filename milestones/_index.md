@@ -2,3 +2,6 @@
 # Milestones
 
 - [m00: Muse Bridge & Skill Sandbox PoC](m00-bridge-poc/CONTEXT.md) - Validate Tailscale Funnel + Muse Custom Connector latency/long-polling and Lua vs JS skill sandbox (done)
+- [m01: NeoForge 1.21.1 Scaffold & BrainBridge HTTP Server](m01-neoforge-scaffold/CONTEXT.md) - Initialize NeoForge 1.21.1 Gradle project (Core + Client), config, /muse commands, and embedded BrainBridge HTTP/OpenAPI server (done)
+- [m02: Synthetic ServerPlayer, Persistence & Session Lifecycle](m02-synthetic-player/CONTEXT.md) - Implement Carpet-style synthetic ServerPlayer with fake Connection, fixed UUID, .dat persistence, join/leave, chat, and /world/state (spec-review)
+- [m03: Co-op Presence, Singleplayer QoL, Client HUD & FtbTeamsAdapter](m03-coop-presence-ftb-teams/CONTEXT.md) - Add dynamic username/skin sync, singleplayer anti-pause, smart bed sleeping, item exchange UI, expressions/HUD status, and automatic FtbTeamsAdapter (spec-review)
