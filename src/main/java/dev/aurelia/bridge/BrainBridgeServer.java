@@ -53,6 +53,7 @@ public final class BrainBridgeServer implements AutoCloseable {
     private static final Set<String> VALID_CRAFT_STATIONS = Set.of("crafting", "smelting", "enchanting", "anvil");
     private static final Set<String> VALID_TRADE_MODES = Set.of("list", "buy");
     private static final Set<String> VALID_SPELL_MODES = Set.of("cast", "list");
+    private static final Set<String> VALID_TELEPORT_MODES = Set.of("list", "teleport");
     private static final Set<String> VALID_MEMORY_SECTIONS = Set.of(
             "all", "base_center", "waypoints", "chests", "death_history", "notes"
     );
@@ -206,6 +207,13 @@ public final class BrainBridgeServer implements AutoCloseable {
                     }
                     handleAdaptersList(exchange);
                 }
+                case "/adapters/call" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleAdaptersCall(exchange);
+                }
                 case "/autonomy" -> {
                     if (!"PATCH".equals(method)) {
                         sendError(exchange, 405, "Method not allowed", "method_not_allowed");
@@ -282,6 +290,13 @@ public final class BrainBridgeServer implements AutoCloseable {
                         return;
                     }
                     handleActionCastSpell(exchange);
+                }
+                case "/action/teleport" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionTeleport(exchange);
                 }
                 case "/action/craft" -> {
                     if (!"POST".equals(method)) {
@@ -520,6 +535,78 @@ public final class BrainBridgeServer implements AutoCloseable {
     private void handleAdaptersList(HttpExchange exchange) throws IOException {
         Map<String, Object> adapters = executeOnServer(worldOperations::listAdapters);
         sendJson(exchange, 200, adapters);
+    }
+
+    private void handleAdaptersCall(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String adapterId = getOptionalString(json, "adapter_id")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse("");
+        if (adapterId.isEmpty()) {
+            throw new BadRequestException("adapter_id must be a non-empty string");
+        }
+        String action = getOptionalString(json, "action")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse("");
+        if (action.isEmpty()) {
+            throw new BadRequestException("action must be a non-empty string");
+        }
+        Map<String, Object> params = new LinkedHashMap<>();
+        if (json.has("params") && !json.get("params").isJsonNull()) {
+            if (!json.get("params").isJsonObject()) {
+                throw new BadRequestException("params must be a JSON object");
+            }
+            for (var entry : json.getAsJsonObject("params").entrySet()) {
+                params.put(entry.getKey(), jsonToJava(entry.getValue()));
+            }
+        }
+        BridgeState.AdapterCallRequest req = new BridgeState.AdapterCallRequest(adapterId, action, params);
+        Map<String, Object> result = executeOnServer(() -> worldOperations.callAdapter(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionTeleport(HttpExchange exchange) throws IOException {
+        JsonObject json = readOptionalJsonObject(exchange);
+        String mode = getOptionalString(json, "mode")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .orElse("list");
+        if (!VALID_TELEPORT_MODES.contains(mode)) {
+            throw new BadRequestException("mode must be one of: list, teleport");
+        }
+        String destinationId = getOptionalString(json, "destination_id")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        String name = getOptionalString(json, "name")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        String provider = getOptionalString(json, "provider")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        String itemId = getOptionalString(json, "item_id")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        String confirmationId = getOptionalString(json, "confirmation_id")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        BridgeState.Vec3Input target = null;
+        if (json.has("target") && !json.get("target").isJsonNull()) {
+            target = parseVec3Object(json, "target");
+        }
+        if ("teleport".equals(mode) && destinationId == null && name == null && itemId == null && target == null) {
+            throw new BadRequestException("Provide destination_id, name, item_id, or target when mode=teleport");
+        }
+        BridgeState.TeleportActionRequest req = new BridgeState.TeleportActionRequest(
+                mode, destinationId, name, provider, target, itemId, confirmationId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.teleportAction(req));
+        sendJson(exchange, 200, result);
     }
 
     private void handleAutonomy(HttpExchange exchange) throws IOException {
@@ -1272,6 +1359,44 @@ public final class BrainBridgeServer implements AutoCloseable {
             throw new BadRequestException(key + " must be an integer");
         }
         return Optional.of((int) raw);
+    }
+
+    private static Object jsonToJava(JsonElement elem) {
+        if (elem == null || elem.isJsonNull()) {
+            return null;
+        }
+        if (elem.isJsonPrimitive()) {
+            var p = elem.getAsJsonPrimitive();
+            if (p.isBoolean()) {
+                return p.getAsBoolean();
+            }
+            if (p.isNumber()) {
+                double d = p.getAsDouble();
+                if (Double.isFinite(d) && Math.floor(d) == d && d >= Integer.MIN_VALUE && d <= Integer.MAX_VALUE) {
+                    return (int) d;
+                }
+                if (Double.isFinite(d) && Math.floor(d) == d && d >= Long.MIN_VALUE && d <= Long.MAX_VALUE) {
+                    return p.getAsLong();
+                }
+                return d;
+            }
+            return p.getAsString();
+        }
+        if (elem.isJsonArray()) {
+            List<Object> list = new ArrayList<>();
+            for (JsonElement child : elem.getAsJsonArray()) {
+                list.add(jsonToJava(child));
+            }
+            return list;
+        }
+        if (elem.isJsonObject()) {
+            Map<String, Object> map = new LinkedHashMap<>();
+            for (var entry : elem.getAsJsonObject().entrySet()) {
+                map.put(entry.getKey(), jsonToJava(entry.getValue()));
+            }
+            return map;
+        }
+        return elem.toString();
     }
 
     private static List<String> getOptionalStringList(JsonObject json, String key) {

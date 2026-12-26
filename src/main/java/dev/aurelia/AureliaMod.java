@@ -129,6 +129,7 @@ public final class AureliaMod {
                 AureliaConfig::resolvedCombatRadius,
                 AureliaConfig::resolvedPreferNewFoods
         );
+        adapterRegistry.bindProviders(sessionManager.providerContext());
 
         if (!AureliaConfig.BRIDGE_ENABLED.get()) {
             LOGGER.info("Aurelia BrainBridge is disabled by config");
@@ -256,6 +257,16 @@ public final class AureliaMod {
         @Override
         public Map<String, Object> listAdapters() {
             return adapterRegistry.toResponseMap();
+        }
+
+        @Override
+        public Map<String, Object> callAdapter(BridgeState.AdapterCallRequest request) {
+            return sessionManager.callAdapter(request);
+        }
+
+        @Override
+        public Map<String, Object> teleportAction(BridgeState.TeleportActionRequest request) {
+            return sessionManager.teleportAction(request);
         }
 
         @Override

@@ -115,8 +115,9 @@ paths:
       operationId: listAdapters
       summary: List registered optional mod adapters
       description: >
-        Returns all registered MuseModAdapter entries (including ftbteams and ftbchunks), target NeoForge
-        mod IDs, mod loaded state, active status, capabilities, and isolated initialization errors if any.
+        Returns all registered MuseModAdapter entries (ftbteams, ftbchunks, curios, sophisticatedbackpacks,
+        travelersbackpack, tombstone, corpse, waystones), target NeoForge mod IDs, mod loaded state,
+        active status, capabilities, and isolated initialization errors if any.
       responses:
         "200":
           description: Current adapter registry status.
@@ -124,6 +125,33 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AdaptersListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /adapters/call:
+    post:
+      operationId: callAdapter
+      summary: Invoke an RPC action on an active optional mod adapter
+      description: >
+        Dispatches a structured RPC action through AdapterRegistry with ModList gating and per-adapter
+        exception isolation. Returns structured error codes (`adapter_not_found`, `adapter_inactive`,
+        `unsupported_action`, `adapter_error`, or `companion_offline`) without crashing the server.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdapterCallRequest"
+      responses:
+        "200":
+          description: Structured adapter RPC result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdapterCallResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "503":
@@ -138,7 +166,7 @@ paths:
         companion_chat, identity_updated, autonomy_changed, trust_mode_changed, world_pause_changed,
         safety_confirmation_requested, safety_confirmation_resolved, action_started, action_completed,
         action_failed, action_cancelled, survival_alert, survival_ate, survival_retreat, combat_engaged,
-        combat_resolved, spell_cast, and container_transferred.
+        combat_resolved, spell_cast, teleport_executed, and container_transferred.
       parameters:
         - name: since_id
           in: query
@@ -502,6 +530,35 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CastSpellResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /action/teleport:
+    post:
+      operationId: actionTeleport
+      summary: List teleport destinations or execute a warp via TeleportProvider
+      description: >
+        Aggregates TeleportProvider destinations (`mode: "list"`, default) or executes a teleport
+        (`mode: "teleport"`) via NativeTeleportProvider (Ender Pearl, Chorus Fruit, usable warp items)
+        and active network adapters (e.g., WaystonesAdapter).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TeleportActionRequest"
+      responses:
+        "200":
+          description: Teleport destination list or execution result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TeleportActionResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1001,6 +1058,52 @@ components:
           oneOf:
             - $ref: "#/components/schemas/LastDeath"
             - type: "null"
+        curios:
+          oneOf:
+            - type: array
+              items:
+                $ref: "#/components/schemas/CurioSlotSummary"
+            - type: "null"
+        backpack:
+          oneOf:
+            - $ref: "#/components/schemas/BackpackSummary"
+            - type: "null"
+    CurioSlotSummary:
+      type: object
+      required:
+        - slot_type
+        - slot_index
+        - cosmetic
+        - item
+      properties:
+        slot_type:
+          type: string
+        slot_index:
+          type: integer
+        cosmetic:
+          type: boolean
+        item:
+          oneOf:
+            - $ref: "#/components/schemas/ItemStackSummary"
+            - type: "null"
+    BackpackSummary:
+      type: object
+      required:
+        - count
+        - used_slots
+        - total_slots
+        - sources
+      properties:
+        count:
+          type: integer
+        used_slots:
+          type: integer
+        total_slots:
+          type: integer
+        sources:
+          type: array
+          items:
+            type: string
     SurvivalStatus:
       type: object
       properties:
@@ -1271,6 +1374,45 @@ components:
           type: integer
         total_count:
           type: integer
+    AdapterCallRequest:
+      type: object
+      required:
+        - adapter_id
+        - action
+      properties:
+        adapter_id:
+          type: string
+          example: curios
+        action:
+          type: string
+          example: list_slots
+        params:
+          type: object
+          additionalProperties: true
+    AdapterCallResponse:
+      type: object
+      required:
+        - ok
+        - code
+        - adapter_id
+        - action
+        - message
+        - data
+      properties:
+        ok:
+          type: boolean
+        code:
+          type: string
+          description: ok, adapter_not_found, adapter_inactive, unsupported_action, adapter_error, or companion_offline.
+        adapter_id:
+          type: string
+        action:
+          type: string
+        message:
+          type: string
+        data:
+          type: object
+          additionalProperties: true
     ChatSendResponse:
       type: object
       required:
@@ -1642,7 +1784,7 @@ components:
           maximum: 35
         slot:
           type: string
-          enum: [mainhand, offhand, head, chest, legs, feet]
+          description: "Standard slot (mainhand, offhand, head, chest, legs, feet) or Curios slot (curio:<slot_id>)."
     EquipActionResponse:
       type: object
       required:
@@ -1714,6 +1856,64 @@ components:
           items:
             type: object
             additionalProperties: true
+    TeleportActionRequest:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum: [list, teleport]
+          default: list
+        destination_id:
+          type: string
+        name:
+          type: string
+        provider:
+          type: string
+        target:
+          $ref: "#/components/schemas/Vec3"
+        item_id:
+          type: string
+        confirmation_id:
+          type: string
+    TeleportActionResponse:
+      type: object
+      required:
+        - ok
+        - mode
+      properties:
+        ok:
+          type: boolean
+        mode:
+          type: string
+          enum: [list, teleport]
+        code:
+          type: string
+        message:
+          type: string
+        provider_id:
+          type: ["string", "null"]
+        destination_id:
+          type: ["string", "null"]
+        dimension:
+          type: ["string", "null"]
+        position:
+          oneOf:
+            - $ref: "#/components/schemas/Vec3"
+            - type: "null"
+        providers:
+          type: array
+          items:
+            type: string
+        count:
+          type: integer
+        destinations:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        details:
+          type: object
+          additionalProperties: true
     CraftActionRequest:
       type: object
       properties:

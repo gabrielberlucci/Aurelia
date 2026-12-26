@@ -8,21 +8,26 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Server-backed {@link AbstractContainerMenu} opened when a player right-clicks Muse.
- * Uses vanilla {@link MenuType#GENERIC_9x5} so both modded and unmodded clients render a safe
- * 5-row drag-and-drop inventory exchange screen:
+ * Uses vanilla {@link MenuType#GENERIC_9x5} when no backpack is accessible, and upgrades cleanly
+ * to vanilla {@link MenuType#GENERIC_9x6} when a carried or Curios-equipped backpack is detected
+ * (preserving full compatibility with unmodded clients):
  * <ul>
  *   <li>Row 0 (slots 0-3): Armor (Helmet, Chestplate, Leggings, Boots), Slot 4: Offhand, Slots 5-8: Locked spacers</li>
  *   <li>Rows 1-3 (slots 9-35): Muse's main inventory</li>
  *   <li>Row 4 (slots 36-44): Muse's hotbar</li>
+ *   <li>Row 5 (slots 45-53, when backpack accessible): Live view of the first 9 slots of Muse's primary backpack</li>
  * </ul>
  */
 public final class CompanionInventoryMenu extends AbstractContainerMenu {
 
-    public static final int COMPANION_ROWS = 5;
-    public static final int COMPANION_SLOT_COUNT = COMPANION_ROWS * 9;
+    public static final int BASE_COMPANION_ROWS = 5;
+    public static final int BACKPACK_COMPANION_ROWS = 6;
+    public static final int BASE_COMPANION_SLOT_COUNT = BASE_COMPANION_ROWS * 9;
+    public static final int BACKPACK_ROW_SLOTS = 9;
     private static final int SPACER_START = 5;
     private static final int SPACER_END = 8;
     private static final EquipmentSlot[] ARMOR_SLOTS = new EquipmentSlot[]{
@@ -34,13 +39,26 @@ public final class CompanionInventoryMenu extends AbstractContainerMenu {
 
     private final SyntheticPlayer companion;
     private final CompanionInventoryView container;
+    private final int companionRows;
+    private final int companionSlotCount;
 
     public CompanionInventoryMenu(int containerId, Inventory viewerInventory, SyntheticPlayer companion) {
-        super(MenuType.GENERIC_9x5, containerId);
+        this(containerId, viewerInventory, companion, null);
+    }
+
+    public CompanionInventoryMenu(
+            int containerId,
+            Inventory viewerInventory,
+            SyntheticPlayer companion,
+            @Nullable Container backpackContainer
+    ) {
+        super(backpackContainer != null ? MenuType.GENERIC_9x6 : MenuType.GENERIC_9x5, containerId);
         this.companion = companion;
         this.container = new CompanionInventoryView(companion);
+        this.companionRows = backpackContainer != null ? BACKPACK_COMPANION_ROWS : BASE_COMPANION_ROWS;
+        this.companionSlotCount = this.companionRows * 9;
 
-        int yOffset = (COMPANION_ROWS - 4) * 18;
+        int yOffset = (this.companionRows - 4) * 18;
 
         // Row 0: Armor (0..3), Offhand (4), Locked spacers (5..8)
         for (int col = 0; col < 9; col++) {
@@ -67,10 +85,24 @@ public final class CompanionInventoryMenu extends AbstractContainerMenu {
         }
 
         // Rows 1..4: Main inventory (9..35) + Hotbar (36..44)
-        for (int row = 1; row < COMPANION_ROWS; row++) {
+        for (int row = 1; row < BASE_COMPANION_ROWS; row++) {
             for (int col = 0; col < 9; col++) {
                 int slotIndex = row * 9 + col;
                 this.addSlot(new Slot(container, slotIndex, 8 + col * 18, 18 + row * 18));
+            }
+        }
+
+        // Optional Row 5: Live integrated backpack access (first 9 slots)
+        if (backpackContainer != null) {
+            int bpSize = backpackContainer.getContainerSize();
+            for (int col = 0; col < BACKPACK_ROW_SLOTS; col++) {
+                int x = 8 + col * 18;
+                int y = 18 + BASE_COMPANION_ROWS * 18;
+                if (col < bpSize) {
+                    this.addSlot(new Slot(backpackContainer, col, x, y));
+                } else {
+                    this.addSlot(new LockedSpacerSlot(backpackContainer, col, x, y));
+                }
             }
         }
 
@@ -106,12 +138,11 @@ public final class CompanionInventoryMenu extends AbstractContainerMenu {
         ItemStack stack = slot.getItem();
         ItemStack copy = stack.copy();
 
-        if (index < COMPANION_SLOT_COUNT) {
-            if (!this.moveItemStackTo(stack, COMPANION_SLOT_COUNT, this.slots.size(), true)) {
+        if (index < companionSlotCount) {
+            if (!this.moveItemStackTo(stack, companionSlotCount, this.slots.size(), true)) {
                 return ItemStack.EMPTY;
             }
         } else {
-            // Try matching armor slot first if applicable
             EquipmentSlot eqSlot = companion.getEquipmentSlotForItem(stack);
             boolean moved = false;
             if (eqSlot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR) {
@@ -126,8 +157,7 @@ public final class CompanionInventoryMenu extends AbstractContainerMenu {
                     moved = this.moveItemStackTo(stack, armorSlotIndex, armorSlotIndex + 1, false);
                 }
             }
-            if (!moved && !this.moveItemStackTo(stack, 9, COMPANION_SLOT_COUNT, false)) {
-                // Fallback to offhand slot (4) if main + hotbar are full
+            if (!moved && !this.moveItemStackTo(stack, 9, companionSlotCount, false)) {
                 if (!this.moveItemStackTo(stack, 4, 5, false)) {
                     return ItemStack.EMPTY;
                 }
@@ -172,7 +202,7 @@ public final class CompanionInventoryMenu extends AbstractContainerMenu {
 
         @Override
         public int getContainerSize() {
-            return COMPANION_SLOT_COUNT;
+            return BASE_COMPANION_SLOT_COUNT;
         }
 
         @Override
@@ -195,7 +225,7 @@ public final class CompanionInventoryMenu extends AbstractContainerMenu {
             if (slot >= 9 && slot <= 35) {
                 return inv.items.get(slot);
             }
-            if (slot >= 36 && slot < COMPANION_SLOT_COUNT) {
+            if (slot >= 36 && slot < BASE_COMPANION_SLOT_COUNT) {
                 return inv.items.get(slot - 36);
             }
             return ItemStack.EMPTY;
@@ -238,7 +268,7 @@ public final class CompanionInventoryMenu extends AbstractContainerMenu {
                 inv.offhand.set(0, stack);
             } else if (slot >= 9 && slot <= 35) {
                 inv.items.set(slot, stack);
-            } else if (slot >= 36 && slot < COMPANION_SLOT_COUNT) {
+            } else if (slot >= 36 && slot < BASE_COMPANION_SLOT_COUNT) {
                 inv.items.set(slot - 36, stack);
             }
         }

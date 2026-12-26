@@ -1,6 +1,7 @@
 package dev.aurelia.provider;
 
 import dev.aurelia.player.SyntheticPlayer;
+import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
@@ -45,6 +46,29 @@ public interface StorageProvider {
      * Attempts to insert {@code stack} into this provider, returning the remainder that did not fit.
      */
     InsertResult insert(SyntheticPlayer player, ItemStack stack);
+
+    /**
+     * Optionally exposes a live {@link Container} view for the player's primary backpack so
+     * {@code CompanionInventoryMenu} can render it safely with vanilla {@code MenuType.GENERIC_9x6}.
+     */
+    @Nullable
+    default Container primaryBackpackView(SyntheticPlayer player) {
+        return null;
+    }
+
+    /**
+     * Optionally summarizes carried backpacks for {@code GET /world/state}.
+     */
+    @Nullable
+    default BackpackStats summarizeBackpacks(SyntheticPlayer player) {
+        return null;
+    }
+
+    record BackpackStats(int count, int usedSlots, int totalSlots, List<String> sources) {
+        public BackpackStats {
+            sources = sources == null ? List.of() : List.copyOf(sources);
+        }
+    }
 
     enum Tier {
         BACKPACK("backpack"),

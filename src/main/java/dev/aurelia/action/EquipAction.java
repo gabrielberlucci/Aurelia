@@ -1,5 +1,7 @@
 package dev.aurelia.action;
 
+import dev.aurelia.adapter.AdapterRegistry;
+import dev.aurelia.adapter.MuseModAdapter;
 import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.combat.CombatController;
 import dev.aurelia.combat.GearEvaluator;
@@ -30,8 +32,20 @@ public final class EquipAction {
     }
 
     public static Map<String, Object> execute(SyntheticPlayer companion, BridgeState.EquipActionRequest request) {
+        return execute(companion, request, null);
+    }
+
+    public static Map<String, Object> execute(
+            SyntheticPlayer companion,
+            BridgeState.EquipActionRequest request,
+            @Nullable AdapterRegistry adapterRegistry
+    ) {
         if (request.preset() != null && !request.preset().isBlank()) {
             return executePreset(companion, request.preset().trim().toLowerCase(Locale.ROOT), request.targetSlot());
+        }
+        String requestedSlot = request.targetSlot() != null ? request.targetSlot().trim().toLowerCase(Locale.ROOT) : null;
+        if (requestedSlot != null && requestedSlot.startsWith("curio:")) {
+            return equipToCurioSlot(companion, request, requestedSlot.substring("curio:".length()), adapterRegistry);
         }
         if (request.inventorySlot() != null) {
             return equipByInventorySlot(companion, request.inventorySlot(), request.targetSlot());
@@ -40,6 +54,44 @@ public final class EquipAction {
             return equipByItemId(companion, request.itemId().trim().toLowerCase(Locale.ROOT), request.targetSlot());
         }
         throw new IllegalArgumentException("One of preset, item_id, or inventory_slot must be provided");
+    }
+
+    private static Map<String, Object> equipToCurioSlot(
+            SyntheticPlayer companion,
+            BridgeState.EquipActionRequest request,
+            String curioSlotType,
+            @Nullable AdapterRegistry adapterRegistry
+    ) {
+        if (adapterRegistry == null || !adapterRegistry.hasCuriosAccess()) {
+            return response(false, "adapter_inactive", null, List.of(),
+                    "Curios adapter is not active; cannot equip into curio:" + curioSlotType + ".");
+        }
+        int invSlot;
+        if (request.inventorySlot() != null) {
+            invSlot = request.inventorySlot();
+        } else if (request.itemId() != null && !request.itemId().isBlank()) {
+            String normId = request.itemId().trim().toLowerCase(Locale.ROOT);
+            if (!normId.contains(":")) {
+                normId = "minecraft:" + normId;
+            }
+            invSlot = findItemSlot(companion.getInventory(), normId);
+            if (invSlot < 0) {
+                return response(false, "item_not_found", null, List.of(),
+                        "Item " + normId + " not found in inventory");
+            }
+        } else {
+            throw new IllegalArgumentException("item_id or inventory_slot is required for curio:<slot_id>");
+        }
+        String slotArg = curioSlotType.isBlank() ? null : curioSlotType;
+        Optional<MuseModAdapter.CurioEquipResult> opt = adapterRegistry.equipCurio(companion, invSlot, slotArg);
+        if (opt.isEmpty()) {
+            return response(false, "adapter_inactive", null, List.of(), "Curios adapter returned no result.");
+        }
+        MuseModAdapter.CurioEquipResult res = opt.get();
+        List<Map<String, Object>> list = res.ok()
+                ? List.of(slotEntry("curio:" + res.slotType() + ":" + res.slotIndex(), res.itemId(), null))
+                : List.of();
+        return response(res.ok(), res.code(), null, list, res.message());
     }
 
     private static Map<String, Object> executePreset(SyntheticPlayer companion, String preset, @Nullable String requestedSlot) {

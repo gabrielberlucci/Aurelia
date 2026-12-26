@@ -255,6 +255,24 @@ public final class BridgeState {
     ) {
     }
 
+    public record AdapterCallRequest(
+            String adapterId,
+            String action,
+            Map<String, Object> params
+    ) {
+    }
+
+    public record TeleportActionRequest(
+            String mode,
+            String destinationId,
+            String name,
+            String provider,
+            Vec3Input target,
+            String itemId,
+            String confirmationId
+    ) {
+    }
+
     public record CraftActionRequest(
             String station,
             String mode,
@@ -398,6 +416,10 @@ public final class BridgeState {
         IdentityUpdateResult updateIdentity(IdentityValidator.ValidatedPatch patch);
 
         Map<String, Object> listAdapters();
+
+        Map<String, Object> callAdapter(AdapterCallRequest request);
+
+        Map<String, Object> teleportAction(TeleportActionRequest request);
 
         WorldStateSerializer.WorldStateData readWorldState();
 

@@ -139,6 +139,35 @@ class BrainBridgeServerTest {
             }
 
             @Override
+            public Map<String, Object> callAdapter(BridgeState.AdapterCallRequest request) {
+                return adapterRegistry.callOffline(
+                        request.adapterId(),
+                        request.action(),
+                        request.params()
+                ).toResponseMap();
+            }
+
+            @Override
+            public Map<String, Object> teleportAction(BridgeState.TeleportActionRequest request) {
+                if ("list".equals(request.mode())) {
+                    return Map.of(
+                            "ok", true,
+                            "mode", "list",
+                            "providers", List.of("native"),
+                            "count", 1,
+                            "destinations", List.of(Map.of("id", "native:ender_pearl", "name", "Ender Pearl"))
+                    );
+                }
+                return Map.of(
+                        "ok", true,
+                        "mode", "teleport",
+                        "code", "teleported",
+                        "provider_id", request.provider() != null ? request.provider() : "native",
+                        "destination_id", request.destinationId() != null ? request.destinationId() : "native:ender_pearl"
+                );
+            }
+
+            @Override
             public WorldStateSerializer.WorldStateData readWorldState() {
                 WorldStateSerializer.CompanionStateData companion = state.isCompanionOnline()
                         ? new WorldStateSerializer.CompanionStateData(
@@ -567,6 +596,95 @@ class BrainBridgeServerTest {
         );
         assertEquals(200, craftPull.statusCode());
         assertTrue(JsonParser.parseString(craftPull.body()).getAsJsonObject().get("pull_from_storage").getAsBoolean());
+    }
+
+    @Test
+    void validatesAndRoutesM07AdaptersCallAndTeleportEndpoints() throws Exception {
+        // POST /adapters/call validation
+        HttpResponse<String> badCall = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/adapters/call"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"adapter_id\":\"curios\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badCall.statusCode());
+
+        HttpResponse<String> badParams = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/adapters/call"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"adapter_id\":\"curios\",\"action\":\"list_slots\",\"params\":[]}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badParams.statusCode());
+
+        HttpResponse<String> inactiveCall = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/adapters/call"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"adapter_id\":\"ftbteams\",\"action\":\"ping\",\"params\":{}}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, inactiveCall.statusCode());
+        JsonObject inactiveJson = JsonParser.parseString(inactiveCall.body()).getAsJsonObject();
+        assertFalse(inactiveJson.get("ok").getAsBoolean());
+        assertEquals("adapter_inactive", inactiveJson.get("code").getAsString());
+
+        HttpResponse<String> notFoundCall = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/adapters/call"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"adapter_id\":\"missing\",\"action\":\"ping\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, notFoundCall.statusCode());
+        assertEquals("adapter_not_found", JsonParser.parseString(notFoundCall.body()).getAsJsonObject().get("code").getAsString());
+
+        // POST /action/teleport validation & routing
+        HttpResponse<String> badMode = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/teleport"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"mode\":\"blink\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badMode.statusCode());
+
+        HttpResponse<String> missingTarget = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/teleport"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"mode\":\"teleport\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, missingTarget.statusCode());
+
+        HttpResponse<String> listTeleport = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/teleport"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"mode\":\"list\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, listTeleport.statusCode());
+        JsonObject listJson = JsonParser.parseString(listTeleport.body()).getAsJsonObject();
+        assertTrue(listJson.get("ok").getAsBoolean());
+        assertEquals("list", listJson.get("mode").getAsString());
+        assertEquals(1, listJson.get("count").getAsInt());
+
+        HttpResponse<String> execTeleport = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/teleport"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"mode\":\"teleport\",\"destination_id\":\"native:ender_pearl\",\"target\":{\"x\":12,\"y\":64,\"z\":-4}}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, execTeleport.statusCode());
+        JsonObject execJson = JsonParser.parseString(execTeleport.body()).getAsJsonObject();
+        assertTrue(execJson.get("ok").getAsBoolean());
+        assertEquals("teleported", execJson.get("code").getAsString());
+        assertEquals("native:ender_pearl", execJson.get("destination_id").getAsString());
     }
 
     @Test

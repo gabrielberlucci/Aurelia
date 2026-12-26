@@ -77,6 +77,26 @@ public final class WorldStateSerializer {
         map.put("nearby_entities", c.nearbyEntities().stream().map(WorldStateSerializer::toNearbyEntityMap).toList());
         map.put("survival", c.survival() != null ? toSurvivalMap(c.survival()) : null);
         map.put("last_death", c.lastDeath() != null ? toLastDeathMap(c.lastDeath()) : null);
+        map.put("curios", c.curios() != null ? c.curios().stream().map(WorldStateSerializer::toCurioSlotMap).toList() : null);
+        map.put("backpack", c.backpack() != null ? toBackpackMap(c.backpack()) : null);
+        return map;
+    }
+
+    private static Map<String, Object> toCurioSlotMap(CurioSlotData slot) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("slot_type", slot.slotType());
+        map.put("slot_index", slot.slotIndex());
+        map.put("cosmetic", slot.cosmetic());
+        map.put("item", slot.item() != null ? toItemMap(slot.item()) : null);
+        return map;
+    }
+
+    private static Map<String, Object> toBackpackMap(BackpackSummaryData bp) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("count", bp.count());
+        map.put("used_slots", bp.usedSlots());
+        map.put("total_slots", bp.totalSlots());
+        map.put("sources", bp.sources());
         return map;
     }
 
@@ -200,6 +220,22 @@ public final class WorldStateSerializer {
     ) {
     }
 
+    public record CurioSlotData(
+            String slotType,
+            int slotIndex,
+            boolean cosmetic,
+            ItemStackData item
+    ) {
+    }
+
+    public record BackpackSummaryData(
+            int count,
+            int usedSlots,
+            int totalSlots,
+            List<String> sources
+    ) {
+    }
+
     public record CompanionStateData(
             String uuid,
             String username,
@@ -219,8 +255,36 @@ public final class WorldStateSerializer {
             List<NearbyPlayerData> nearbyPlayers,
             List<NearbyEntityData> nearbyEntities,
             SurvivalStatusData survival,
-            LastDeathData lastDeath
+            LastDeathData lastDeath,
+            List<CurioSlotData> curios,
+            BackpackSummaryData backpack
     ) {
+        public CompanionStateData(
+                String uuid,
+                String username,
+                String dimension,
+                Vec3Data position,
+                RotationData rotation,
+                double health,
+                double maxHealth,
+                int foodLevel,
+                double saturation,
+                int experienceLevel,
+                boolean onGround,
+                boolean inWater,
+                String gameMode,
+                HeldItemsData heldItems,
+                InventorySummaryData inventorySummary,
+                List<NearbyPlayerData> nearbyPlayers,
+                List<NearbyEntityData> nearbyEntities,
+                SurvivalStatusData survival,
+                LastDeathData lastDeath
+        ) {
+            this(uuid, username, dimension, position, rotation, health, maxHealth, foodLevel, saturation,
+                    experienceLevel, onGround, inWater, gameMode, heldItems, inventorySummary, nearbyPlayers,
+                    nearbyEntities, survival, lastDeath, null, null);
+        }
+
         public CompanionStateData(
                 String uuid,
                 String username,
@@ -242,7 +306,7 @@ public final class WorldStateSerializer {
         ) {
             this(uuid, username, dimension, position, rotation, health, maxHealth, foodLevel, saturation,
                     experienceLevel, onGround, inWater, gameMode, heldItems, inventorySummary, nearbyPlayers,
-                    nearbyEntities, null, null);
+                    nearbyEntities, null, null, null, null);
         }
     }
 

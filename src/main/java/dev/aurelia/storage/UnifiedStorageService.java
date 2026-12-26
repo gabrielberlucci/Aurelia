@@ -7,6 +7,7 @@ import dev.aurelia.safety.SafetyGuard;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Container;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
@@ -96,6 +97,107 @@ public final class UnifiedStorageService {
             ids.add(provider.id());
         }
         return List.copyOf(ids);
+    }
+
+    /**
+     * Returns whether at least one {@link StorageProvider.Tier#BACKPACK} provider is registered.
+     */
+    public boolean hasBackpackProvider() {
+        for (StorageProvider provider : providers) {
+            if (provider.tier() == StorageProvider.Tier.BACKPACK) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Inserts {@code stack} into registered {@link StorageProvider.Tier#BACKPACK} providers in
+     * priority order, isolating provider exceptions. Used for overflow dropped-item pickup and
+     * grave recovery overflow.
+     */
+    public StorageProvider.InsertResult insertIntoBackpacks(SyntheticPlayer companion, ItemStack stack) {
+        if (companion == null || stack == null || stack.isEmpty()) {
+            return new StorageProvider.InsertResult(0, stack == null ? ItemStack.EMPTY : stack, "Nothing to insert.");
+        }
+        ItemStack remaining = stack.copy();
+        int initialCount = remaining.getCount();
+        for (StorageProvider provider : providers) {
+            if (provider.tier() != StorageProvider.Tier.BACKPACK || remaining.isEmpty()) {
+                continue;
+            }
+            try {
+                StorageProvider.InsertResult res = provider.insert(companion, remaining);
+                if (res != null && res.remainder() != null) {
+                    remaining = res.remainder();
+                }
+            } catch (Throwable t) {
+                LOGGER.log(Level.WARNING,
+                        "Backpack StorageProvider '" + provider.id() + "' threw during insert; isolating failure", t);
+            }
+        }
+        int inserted = initialCount - remaining.getCount();
+        return new StorageProvider.InsertResult(inserted, remaining,
+                inserted > 0 ? "Stored " + inserted + " overflow items in backpack." : "No backpack space available.");
+    }
+
+    /**
+     * Returns a live {@link Container} view for the companion's primary accessible backpack,
+     * or {@code null} when no backpack provider is active or no backpack is carried.
+     */
+    @Nullable
+    public Container openPrimaryBackpackContainer(SyntheticPlayer companion) {
+        if (companion == null) {
+            return null;
+        }
+        for (StorageProvider provider : providers) {
+            if (provider.tier() != StorageProvider.Tier.BACKPACK) {
+                continue;
+            }
+            try {
+                Container view = provider.primaryBackpackView(companion);
+                if (view != null) {
+                    return view;
+                }
+            } catch (Throwable t) {
+                LOGGER.log(Level.WARNING,
+                        "Backpack StorageProvider '" + provider.id() + "' threw during primaryBackpackView; isolating failure", t);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Aggregates backpack statistics across all active {@link StorageProvider.Tier#BACKPACK}
+     * providers for {@code GET /world/state}, returning {@code null} when no backpack adapter is active.
+     */
+    @Nullable
+    public StorageProvider.BackpackStats summarizeBackpacks(SyntheticPlayer companion) {
+        if (companion == null || !hasBackpackProvider()) {
+            return null;
+        }
+        int count = 0;
+        int usedSlots = 0;
+        int totalSlots = 0;
+        List<String> sources = new ArrayList<>();
+        for (StorageProvider provider : providers) {
+            if (provider.tier() != StorageProvider.Tier.BACKPACK) {
+                continue;
+            }
+            try {
+                StorageProvider.BackpackStats stats = provider.summarizeBackpacks(companion);
+                if (stats != null) {
+                    count += stats.count();
+                    usedSlots += stats.usedSlots();
+                    totalSlots += stats.totalSlots();
+                    sources.addAll(stats.sources());
+                }
+            } catch (Throwable t) {
+                LOGGER.log(Level.WARNING,
+                        "Backpack StorageProvider '" + provider.id() + "' threw during summarizeBackpacks; isolating failure", t);
+            }
+        }
+        return new StorageProvider.BackpackStats(count, usedSlots, totalSlots, sources);
     }
 
     /**

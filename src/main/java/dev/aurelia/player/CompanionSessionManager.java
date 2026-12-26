@@ -10,8 +10,10 @@ import dev.aurelia.action.FollowAction;
 import dev.aurelia.action.InteractAction;
 import dev.aurelia.action.MineAction;
 import dev.aurelia.action.MoveAction;
+import dev.aurelia.action.TeleportAction;
 import dev.aurelia.action.TradeAction;
 import dev.aurelia.adapter.AdapterRegistry;
+import dev.aurelia.adapter.MuseModAdapter;
 import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.bridge.EventQueue;
 import dev.aurelia.combat.CombatController;
@@ -21,8 +23,11 @@ import dev.aurelia.memory.WorldMemoryStore;
 import dev.aurelia.network.AureliaPayloads;
 import dev.aurelia.network.IdentitySyncPayload;
 import dev.aurelia.provider.FlightHierarchy;
+import dev.aurelia.provider.NativeTeleportProvider;
 import dev.aurelia.provider.SpellProvider;
 import dev.aurelia.provider.SpellRegistry;
+import dev.aurelia.provider.StorageProvider;
+import dev.aurelia.provider.TeleportRegistry;
 import dev.aurelia.provider.UpgradeUiProvider;
 import dev.aurelia.safety.ConfirmationManager;
 import dev.aurelia.safety.PlayerBlockTracker;
@@ -109,6 +114,7 @@ public final class CompanionSessionManager {
     private final SafetyGuard safetyGuard;
     private final FlightHierarchy flightHierarchy;
     private final SpellRegistry spellRegistry;
+    private final TeleportRegistry teleportRegistry;
     private final LocomotionController locomotionController;
     private final ActionRunner actionRunner;
     private final SurvivalReflexController survivalReflexController;
@@ -170,6 +176,8 @@ public final class CompanionSessionManager {
         );
         this.flightHierarchy = FlightHierarchy.createDefault(this.safetyGuard);
         this.spellRegistry = new SpellRegistry();
+        this.teleportRegistry = new TeleportRegistry();
+        this.teleportRegistry.register(new NativeTeleportProvider(this.safetyGuard));
         this.locomotionController = new LocomotionController(
                 this.safetyGuard,
                 this.flightHierarchy,
@@ -207,7 +215,24 @@ public final class CompanionSessionManager {
                 )
         );
         this.unifiedStorageService = new UnifiedStorageService(this.worldMemoryStore);
+        this.coopHandler.setUnifiedStorageService(this.unifiedStorageService);
         this.upgradeUiRegistry = new UpgradeUiProvider.Registry();
+    }
+
+    public TeleportRegistry teleportRegistry() {
+        return teleportRegistry;
+    }
+
+    public MuseModAdapter.ProviderContext providerContext() {
+        return new MuseModAdapter.ProviderContext(
+                this.adapterRegistry,
+                this.unifiedStorageService,
+                this.upgradeUiRegistry,
+                this.teleportRegistry,
+                this.worldMemoryStore,
+                this.actionRunner,
+                this.safetyGuard
+        );
     }
 
     public boolean isOnline() {
@@ -672,7 +697,28 @@ public final class CompanionSessionManager {
      */
     public Map<String, Object> equipAction(BridgeState.EquipActionRequest request) {
         SyntheticPlayer companion = requireOnlineCompanion();
-        return EquipAction.execute(companion, request);
+        return EquipAction.execute(companion, request, adapterRegistry);
+    }
+
+    /**
+     * Executes {@code POST /adapters/call}.
+     */
+    public Map<String, Object> callAdapter(BridgeState.AdapterCallRequest request) {
+        return adapterRegistry.callAdapter(
+                request.adapterId(),
+                request.action(),
+                request.params(),
+                activePlayer(),
+                server
+        ).toResponseMap();
+    }
+
+    /**
+     * Executes {@code POST /action/teleport}.
+     */
+    public Map<String, Object> teleportAction(BridgeState.TeleportActionRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        return TeleportAction.execute(companion, request, teleportRegistry, bridgeState.eventQueue());
     }
 
     /**
@@ -1171,7 +1217,16 @@ public final class CompanionSessionManager {
 
         SyntheticPlayer companion = activePlayer();
         WorldStateSerializer.CompanionStateData companionData = companion != null
-                ? captureCompanionState(companion, nearbyScanRadiusSupplier.getAsInt(), survivalReflexController, combatController, spellRegistry, lastDeath)
+                ? captureCompanionState(
+                        companion,
+                        nearbyScanRadiusSupplier.getAsInt(),
+                        survivalReflexController,
+                        combatController,
+                        spellRegistry,
+                        lastDeath,
+                        adapterRegistry,
+                        unifiedStorageService
+                )
                 : null;
 
         return new WorldStateSerializer.WorldStateData(
@@ -1209,7 +1264,9 @@ public final class CompanionSessionManager {
             SurvivalReflexController survivalController,
             CombatController combatController,
             SpellRegistry spellRegistry,
-            @Nullable WorldStateSerializer.LastDeathData lastDeath
+            @Nullable WorldStateSerializer.LastDeathData lastDeath,
+            AdapterRegistry adapterRegistry,
+            UnifiedStorageService unifiedStorageService
     ) {
         ServerLevel level = companion.serverLevel();
         String dimension = level.dimension().location().toString();
@@ -1297,6 +1354,31 @@ public final class CompanionSessionManager {
                 spellRegistry.providerIds()
         );
 
+        List<WorldStateSerializer.CurioSlotData> curiosData = null;
+        if (adapterRegistry.hasCuriosAccess()) {
+            List<MuseModAdapter.CurioSlotEntry> slots = adapterRegistry.listCurioSlots(companion);
+            curiosData = new ArrayList<>(slots.size());
+            for (MuseModAdapter.CurioSlotEntry entry : slots) {
+                curiosData.add(new WorldStateSerializer.CurioSlotData(
+                        entry.slotType(),
+                        entry.slotIndex(),
+                        entry.cosmetic(),
+                        toItemStackData(entry.stack())
+                ));
+            }
+        }
+
+        WorldStateSerializer.BackpackSummaryData backpackData = null;
+        StorageProvider.BackpackStats bpStats = unifiedStorageService.summarizeBackpacks(companion);
+        if (bpStats != null) {
+            backpackData = new WorldStateSerializer.BackpackSummaryData(
+                    bpStats.count(),
+                    bpStats.usedSlots(),
+                    bpStats.totalSlots(),
+                    bpStats.sources()
+            );
+        }
+
         return new WorldStateSerializer.CompanionStateData(
                 companion.getUUID().toString(),
                 companion.companionUsername(),
@@ -1316,7 +1398,9 @@ public final class CompanionSessionManager {
                 nearbyPlayers,
                 nearbyEntities,
                 survivalStatus,
-                lastDeath
+                lastDeath,
+                curiosData,
+                backpackData
         );
     }
 

@@ -7,25 +7,36 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.fml.ModList;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
  * Discovers, loads, and dispatches optional {@link MuseModAdapter} instances guarded strictly by
- * {@code ModList.get().isLoaded(modId)}. Every factory call and lifecycle hook is isolated so a
- * missing, broken, or updated mod never crashes Aurelia.
+ * {@code ModList.get().isLoaded(modId)}. Every factory call, lifecycle hook, provider bind, and
+ * RPC invocation is isolated so a missing, broken, or updated mod never crashes Aurelia.
+ *
+ * <p>Uses {@link System.Logger} so pure-Java offline unit tests run without SLF4J on the classpath.
  */
 public final class AdapterRegistry {
 
     public static final String FTB_TEAMS_ADAPTER_CLASS = "dev.aurelia.adapter.ftb.FtbTeamsAdapter";
     public static final String FTB_CHUNKS_ADAPTER_CLASS = "dev.aurelia.adapter.ftb.FtbChunksAdapter";
+    public static final String CURIOS_ADAPTER_CLASS = "dev.aurelia.adapter.curios.CuriosAdapter";
+    public static final String SOPHISTICATED_BACKPACKS_ADAPTER_CLASS = "dev.aurelia.adapter.backpack.BackpacksAdapter";
+    public static final String TRAVELERS_BACKPACK_ADAPTER_CLASS = "dev.aurelia.adapter.backpack.TravelersBackpackAdapter";
+    public static final String TOMBSTONE_ADAPTER_CLASS = "dev.aurelia.adapter.grave.GraveAdapter";
+    public static final String CORPSE_ADAPTER_CLASS = "dev.aurelia.adapter.grave.CorpseAdapter";
+    public static final String WAYSTONES_ADAPTER_CLASS = "dev.aurelia.adapter.waystones.WaystonesAdapter";
+
     private static final System.Logger LOGGER = System.getLogger("aurelia-adapters");
 
     private final Predicate<String> modLoadedPredicate;
@@ -60,6 +71,42 @@ public final class AdapterRegistry {
                 List.of("chunk_claim_check", "ally_permission_check", "interaction_protection"),
                 () -> instantiateReflectively(FTB_CHUNKS_ADAPTER_CLASS)
         );
+        register(
+                "curios",
+                "curios",
+                List.of("curios_list_slots", "curios_equip", "curios_unequip", "curios_world_state", "curios_backpack_discovery"),
+                () -> instantiateReflectively(CURIOS_ADAPTER_CLASS)
+        );
+        register(
+                "sophisticatedbackpacks",
+                "sophisticatedbackpacks",
+                List.of("backpack_storage", "backpack_overflow_pickup", "backpack_upgrade_ui"),
+                () -> instantiateReflectively(SOPHISTICATED_BACKPACKS_ADAPTER_CLASS)
+        );
+        register(
+                "travelersbackpack",
+                "travelersbackpack",
+                List.of("backpack_storage", "backpack_overflow_pickup"),
+                () -> instantiateReflectively(TRAVELERS_BACKPACK_ADAPTER_CLASS)
+        );
+        register(
+                "tombstone",
+                "tombstone",
+                List.of("grave_recovery", "enchanted_grave_key", "knowledge_of_death_perks"),
+                () -> instantiateReflectively(TOMBSTONE_ADAPTER_CLASS)
+        );
+        register(
+                "corpse",
+                "corpse",
+                List.of("grave_recovery", "corpse_transfer"),
+                () -> instantiateReflectively(CORPSE_ADAPTER_CLASS)
+        );
+        register(
+                "waystones",
+                "waystones",
+                List.of("teleport_provider", "waystone_list", "waystone_teleport"),
+                () -> instantiateReflectively(WAYSTONES_ADAPTER_CLASS)
+        );
     }
 
     /**
@@ -86,7 +133,7 @@ public final class AdapterRegistry {
         } catch (Throwable t) {
             LOGGER.log(System.Logger.Level.WARNING, "Failed checking mod presence for " + modId, t);
             RegisteredAdapter failed = new RegisteredAdapter(
-                    id, modId, false, false, safeCapabilities, null, null, "mod_check_failed: " + t.getMessage()
+                    id, modId, false, false, safeCapabilities, null, null, null, "mod_check_failed: " + t.getMessage()
             );
             adapters.put(id, failed);
             return failed.toStatus();
@@ -94,7 +141,7 @@ public final class AdapterRegistry {
 
         if (!modLoaded) {
             RegisteredAdapter unloaded = new RegisteredAdapter(
-                    id, modId, false, false, safeCapabilities, null, null, null
+                    id, modId, false, false, safeCapabilities, null, null, null, null
             );
             adapters.put(id, unloaded);
             LOGGER.log(System.Logger.Level.INFO,
@@ -115,8 +162,10 @@ public final class AdapterRegistry {
                     (c, s) -> instance.onCompanionLeave((SyntheticPlayer) c, (MinecraftServer) s),
                     (p, c, s) -> instance.onRealPlayerJoin((ServerPlayer) p, (SyntheticPlayer) c, (MinecraftServer) s)
             );
+            CallHandler callHandler = (action, params, companion, server) ->
+                    instance.call(action, params, (SyntheticPlayer) companion, (MinecraftServer) server);
             RegisteredAdapter active = new RegisteredAdapter(
-                    instance.id(), instance.modId(), true, true, caps, hooks, instance, null
+                    instance.id(), instance.modId(), true, true, caps, hooks, callHandler, instance, null
             );
             adapters.put(active.id, active);
             LOGGER.log(System.Logger.Level.INFO,
@@ -126,11 +175,105 @@ public final class AdapterRegistry {
             LOGGER.log(System.Logger.Level.ERROR,
                     "Failed to initialize adapter " + id + " for mod " + modId + "; isolating failure", t);
             RegisteredAdapter broken = new RegisteredAdapter(
-                    id, modId, true, false, safeCapabilities, null, null,
+                    id, modId, true, false, safeCapabilities, null, null, null,
                     t.getClass().getSimpleName() + ": " + (t.getMessage() == null ? "initialization failed" : t.getMessage())
             );
             adapters.put(id, broken);
             return broken.toStatus();
+        }
+    }
+
+    /**
+     * Binds all active {@link MuseModAdapter.ProviderAware} adapters to the current world's
+     * registries and services with per-adapter error isolation.
+     */
+    public void bindProviders(MuseModAdapter.ProviderContext context) {
+        Objects.requireNonNull(context, "context");
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (!(entry.instance instanceof MuseModAdapter.ProviderAware aware)) {
+                continue;
+            }
+            try {
+                aware.registerProviders(context);
+            } catch (Throwable t) {
+                LOGGER.log(System.Logger.Level.ERROR,
+                        "Adapter " + entry.id + " threw in registerProviders; isolating failure", t);
+            }
+        }
+    }
+
+    /**
+     * Dispatches a structured RPC call ({@code POST /adapters/call}) to the named adapter with
+     * mod-gating, active-state checks, and {@link Throwable} isolation.
+     */
+    public CallResult callAdapter(
+            String adapterId,
+            String action,
+            @Nullable Map<String, Object> params,
+            @Nullable SyntheticPlayer companion,
+            @Nullable MinecraftServer server
+    ) {
+        return invokeCall(adapterId, action, params, companion, server);
+    }
+
+    private CallResult invokeCall(
+            String adapterId,
+            String action,
+            @Nullable Map<String, Object> params,
+            @Nullable Object companion,
+            @Nullable Object server
+    ) {
+        if (adapterId == null || adapterId.isBlank()) {
+            return CallResult.failure("adapter_not_found", "adapter_id must not be blank.", adapterId, action);
+        }
+        if (action == null || action.isBlank()) {
+            return CallResult.failure("unsupported_action", "action must not be blank.", adapterId, action);
+        }
+
+        RegisteredAdapter entry;
+        synchronized (this) {
+            entry = adapters.get(adapterId);
+        }
+        if (entry == null) {
+            return CallResult.failure(
+                    "adapter_not_found",
+                    "Adapter '" + adapterId + "' is not registered.",
+                    adapterId,
+                    action
+            );
+        }
+        if (!entry.active || entry.callHandler == null) {
+            String detail = entry.error != null ? ", error=" + entry.error : "";
+            return CallResult.failure(
+                    "adapter_inactive",
+                    "Adapter '" + adapterId + "' is not active (mod_loaded=" + entry.modLoaded + detail + ").",
+                    adapterId,
+                    action
+            );
+        }
+
+        Map<String, Object> safeParams = params == null ? Map.of() : Map.copyOf(params);
+        try {
+            CallResult result = entry.callHandler.call(action, safeParams, companion, server);
+            if (result == null) {
+                return CallResult.failure(
+                        "adapter_error",
+                        "Adapter '" + adapterId + "' returned no result for action '" + action + "'.",
+                        adapterId,
+                        action
+                );
+            }
+            return result;
+        } catch (Throwable t) {
+            LOGGER.log(System.Logger.Level.ERROR,
+                    "Adapter " + adapterId + " threw during call('" + action + "'); isolating failure", t);
+            return CallResult.failure(
+                    "adapter_error",
+                    "Adapter '" + adapterId + "' failed: " + t.getClass().getSimpleName()
+                            + (t.getMessage() != null ? ": " + t.getMessage() : ""),
+                    adapterId,
+                    action
+            );
         }
     }
 
@@ -143,6 +286,28 @@ public final class AdapterRegistry {
             String modId,
             List<String> declaredCapabilities,
             Supplier<OfflineHooks> factory
+    ) {
+        return registerOfflineAdapter(id, modId, declaredCapabilities, factory, null);
+    }
+
+    /**
+     * Pure-Java registration hook supporting RPC dispatch testing without Minecraft classes.
+     */
+    synchronized AdapterStatus registerOfflineCallHandlerForTest(
+            String id,
+            String modId,
+            List<String> declaredCapabilities,
+            OfflineCallHandler callHandler
+    ) {
+        return registerOfflineAdapter(id, modId, declaredCapabilities, OfflineHooks::noop, callHandler);
+    }
+
+    private synchronized AdapterStatus registerOfflineAdapter(
+            String id,
+            String modId,
+            List<String> declaredCapabilities,
+            Supplier<OfflineHooks> factory,
+            @Nullable OfflineCallHandler offlineCall
     ) {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(modId, "modId");
@@ -157,7 +322,7 @@ public final class AdapterRegistry {
             modLoaded = modLoadedPredicate.test(modId);
         } catch (Throwable t) {
             RegisteredAdapter failed = new RegisteredAdapter(
-                    id, modId, false, false, safeCapabilities, null, null, "mod_check_failed: " + t.getMessage()
+                    id, modId, false, false, safeCapabilities, null, null, null, "mod_check_failed: " + t.getMessage()
             );
             adapters.put(id, failed);
             return failed.toStatus();
@@ -165,7 +330,7 @@ public final class AdapterRegistry {
 
         if (!modLoaded) {
             RegisteredAdapter unloaded = new RegisteredAdapter(
-                    id, modId, false, false, safeCapabilities, null, null, null
+                    id, modId, false, false, safeCapabilities, null, null, null, null
             );
             adapters.put(id, unloaded);
             return unloaded.toStatus();
@@ -181,14 +346,17 @@ public final class AdapterRegistry {
                     (c, s) -> offline.onLeave().run(),
                     (p, c, s) -> offline.onRealPlayerJoin().run()
             );
+            CallHandler callHandler = offlineCall != null
+                    ? (action, params, c, s) -> offlineCall.call(action, params)
+                    : (action, params, c, s) -> CallResult.unsupported(id, action);
             RegisteredAdapter active = new RegisteredAdapter(
-                    id, modId, true, true, safeCapabilities, hooks, null, null
+                    id, modId, true, true, safeCapabilities, hooks, callHandler, null, null
             );
             adapters.put(id, active);
             return active.toStatus();
         } catch (Throwable t) {
             RegisteredAdapter broken = new RegisteredAdapter(
-                    id, modId, true, false, safeCapabilities, null, null,
+                    id, modId, true, false, safeCapabilities, null, null, null,
                     t.getClass().getSimpleName() + ": " + (t.getMessage() == null ? "initialization failed" : t.getMessage())
             );
             adapters.put(id, broken);
@@ -271,6 +439,101 @@ public final class AdapterRegistry {
         return latest;
     }
 
+    /**
+     * Returns whether any active adapter implements {@link MuseModAdapter.CuriosAccessProvider}.
+     */
+    public boolean hasCuriosAccess() {
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (entry.instance instanceof MuseModAdapter.CuriosAccessProvider) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Lists Curios accessory slots across any active {@link MuseModAdapter.CuriosAccessProvider}.
+     */
+    public List<MuseModAdapter.CurioSlotEntry> listCurioSlots(ServerPlayer player) {
+        if (player == null) {
+            return List.of();
+        }
+        List<MuseModAdapter.CurioSlotEntry> result = new ArrayList<>();
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (!(entry.instance instanceof MuseModAdapter.CuriosAccessProvider provider)) {
+                continue;
+            }
+            try {
+                List<MuseModAdapter.CurioSlotEntry> slots = provider.listCurioSlots(player);
+                if (slots != null) {
+                    result.addAll(slots);
+                }
+            } catch (Throwable t) {
+                LOGGER.log(System.Logger.Level.ERROR,
+                        "CuriosAccessProvider adapter " + entry.id + " threw during listCurioSlots; isolating failure", t);
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    /**
+     * Equips an inventory item into a Curios slot via an active {@link MuseModAdapter.CuriosAccessProvider}.
+     */
+    public Optional<MuseModAdapter.CurioEquipResult> equipCurio(
+            ServerPlayer player,
+            int inventorySlot,
+            @Nullable String targetSlotType
+    ) {
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (!(entry.instance instanceof MuseModAdapter.CuriosAccessProvider provider)) {
+                continue;
+            }
+            try {
+                Optional<MuseModAdapter.CurioEquipResult> res = provider.equipCurio(player, inventorySlot, targetSlotType);
+                if (res != null && res.isPresent()) {
+                    return res;
+                }
+            } catch (Throwable t) {
+                LOGGER.log(System.Logger.Level.ERROR,
+                        "CuriosAccessProvider adapter " + entry.id + " threw during equipCurio; isolating failure", t);
+                return Optional.of(new MuseModAdapter.CurioEquipResult(
+                        false, "adapter_error", targetSlotType != null ? targetSlotType : "", -1, null,
+                        "Curios adapter failed: " + t.getClass().getSimpleName()
+                ));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Unequips an item from a Curios slot via an active {@link MuseModAdapter.CuriosAccessProvider}.
+     */
+    public Optional<MuseModAdapter.CurioEquipResult> unequipCurio(
+            ServerPlayer player,
+            String slotType,
+            int slotIndex
+    ) {
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (!(entry.instance instanceof MuseModAdapter.CuriosAccessProvider provider)) {
+                continue;
+            }
+            try {
+                Optional<MuseModAdapter.CurioEquipResult> res = provider.unequipCurio(player, slotType, slotIndex);
+                if (res != null && res.isPresent()) {
+                    return res;
+                }
+            } catch (Throwable t) {
+                LOGGER.log(System.Logger.Level.ERROR,
+                        "CuriosAccessProvider adapter " + entry.id + " threw during unequipCurio; isolating failure", t);
+                return Optional.of(new MuseModAdapter.CurioEquipResult(
+                        false, "adapter_error", slotType, slotIndex, null,
+                        "Curios adapter failed: " + t.getClass().getSimpleName()
+                ));
+            }
+        }
+        return Optional.empty();
+    }
+
     void dispatchOfflineJoinForTest() {
         dispatchCompanionJoin(null, null);
     }
@@ -281,6 +544,18 @@ public final class AdapterRegistry {
 
     void dispatchOfflineLeaveForTest() {
         dispatchCompanionLeave(null, null);
+    }
+
+    CallResult callAdapterOfflineForTest(String adapterId, String action, @Nullable Map<String, Object> params) {
+        return invokeCall(adapterId, action, params, null, null);
+    }
+
+    /**
+     * Pure-Java RPC entry point with no Minecraft parameter types, used by offline tests and bridges
+     * when no {@code MinecraftServer} or {@code SyntheticPlayer} instance exists.
+     */
+    public CallResult callOffline(String adapterId, String action, @Nullable Map<String, Object> params) {
+        return invokeCall(adapterId, action, params, null, null);
     }
 
     /**
@@ -351,9 +626,58 @@ public final class AdapterRegistry {
     ) {
     }
 
+    public record CallResult(
+            boolean ok,
+            String code,
+            String adapterId,
+            String action,
+            String message,
+            Map<String, Object> data
+    ) {
+        public CallResult {
+            data = data == null ? Map.of() : Map.copyOf(data);
+        }
+
+        public static CallResult success(String adapterId, String action, String message, Map<String, Object> data) {
+            return new CallResult(true, "ok", adapterId, action, message == null ? "OK" : message, data);
+        }
+
+        public static CallResult failure(String code, String message, String adapterId, String action) {
+            return new CallResult(false, code == null ? "adapter_error" : code, adapterId, action,
+                    message == null ? "Adapter call failed" : message, Map.of());
+        }
+
+        public static CallResult unsupported(String adapterId, String action) {
+            return failure("unsupported_action",
+                    "Adapter '" + adapterId + "' does not support action '" + action + "'.",
+                    adapterId, action);
+        }
+
+        public Map<String, Object> toResponseMap() {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("ok", ok);
+            map.put("code", code);
+            map.put("adapter_id", adapterId);
+            map.put("action", action);
+            map.put("message", message);
+            map.put("data", data);
+            return map;
+        }
+    }
+
     @FunctionalInterface
     private interface RealPlayerJoinConsumer {
         void accept(Object realPlayer, Object companion, Object server);
+    }
+
+    @FunctionalInterface
+    private interface CallHandler {
+        CallResult call(String action, Map<String, Object> params, @Nullable Object companion, @Nullable Object server);
+    }
+
+    @FunctionalInterface
+    interface OfflineCallHandler {
+        CallResult call(String action, Map<String, Object> params);
     }
 
     private record LifecycleHooks(
@@ -376,6 +700,7 @@ public final class AdapterRegistry {
             boolean active,
             List<String> capabilities,
             LifecycleHooks hooks,
+            CallHandler callHandler,
             Object instance,
             String error
     ) {

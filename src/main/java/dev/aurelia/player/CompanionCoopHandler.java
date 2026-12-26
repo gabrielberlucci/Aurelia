@@ -2,6 +2,8 @@ package dev.aurelia.player;
 
 import dev.aurelia.network.AureliaPayloads;
 import dev.aurelia.network.StatusSyncPayload;
+import dev.aurelia.provider.StorageProvider;
+import dev.aurelia.storage.UnifiedStorageService;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -9,12 +11,14 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
@@ -58,6 +62,8 @@ public final class CompanionCoopHandler {
 
     private final MinecraftServer server;
     private final IntSupplier bedSearchRadiusSupplier;
+    @Nullable
+    private volatile UnifiedStorageService unifiedStorageService;
 
     private int greetingTicksRemaining = 0;
     private int sleepRetryCooldown = 0;
@@ -69,6 +75,10 @@ public final class CompanionCoopHandler {
     public CompanionCoopHandler(MinecraftServer server, IntSupplier bedSearchRadiusSupplier) {
         this.server = server;
         this.bedSearchRadiusSupplier = bedSearchRadiusSupplier;
+    }
+
+    public void setUnifiedStorageService(@Nullable UnifiedStorageService unifiedStorageService) {
+        this.unifiedStorageService = unifiedStorageService;
     }
 
     public String currentStatus() {
@@ -181,9 +191,13 @@ public final class CompanionCoopHandler {
             faceEntity(companion, realPlayer);
         }
 
-        Component title = Component.literal(companion.companionUsername() + "'s Inventory");
+        UnifiedStorageService storage = this.unifiedStorageService;
+        Container backpackView = storage != null ? storage.openPrimaryBackpackContainer(companion) : null;
+        String suffix = backpackView != null ? "'s Inventory + Backpack" : "'s Inventory";
+        Component title = Component.literal(companion.companionUsername() + suffix);
         realPlayer.openMenu(new SimpleMenuProvider(
-                (containerId, viewerInventory, viewer) -> new CompanionInventoryMenu(containerId, viewerInventory, companion),
+                (containerId, viewerInventory, viewer) ->
+                        new CompanionInventoryMenu(containerId, viewerInventory, companion, backpackView),
                 title
         ));
         event.setCancellationResult(InteractionResult.SUCCESS);
@@ -232,6 +246,7 @@ public final class CompanionCoopHandler {
         }
         AABB pickupBox = companion.getBoundingBox().inflate(ITEM_PICKUP_INFLATE_XZ, ITEM_PICKUP_INFLATE_Y, ITEM_PICKUP_INFLATE_XZ);
         List<ItemEntity> items = companion.serverLevel().getEntitiesOfClass(ItemEntity.class, pickupBox);
+        UnifiedStorageService storage = this.unifiedStorageService;
         for (ItemEntity item : items) {
             if (item.isRemoved() || item.hasPickUpDelay() || item.getItem().isEmpty()) {
                 continue;
@@ -241,6 +256,19 @@ public final class CompanionCoopHandler {
                 continue;
             }
             item.playerTouch(companion);
+            // Route overflow items directly into Muse's carried/Curios backpacks when her 36 slots are full
+            if (storage != null && !item.isRemoved() && !item.getItem().isEmpty() && storage.hasBackpackProvider()) {
+                ItemStack remaining = item.getItem();
+                StorageProvider.InsertResult inserted = storage.insertIntoBackpacks(companion, remaining);
+                if (inserted.insertedCount() > 0) {
+                    companion.take(item, inserted.insertedCount());
+                    if (inserted.remainder().isEmpty()) {
+                        item.discard();
+                    } else {
+                        item.setItem(inserted.remainder());
+                    }
+                }
+            }
         }
     }
 
