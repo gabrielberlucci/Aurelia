@@ -35,6 +35,8 @@ public final class SyntheticPlayer extends ServerPlayer {
     private final IntSupplier maxChunkRadiusSupplier;
     private String displayUsername;
     private boolean pendingRespawn = false;
+    @Nullable
+    private Vec3 pendingMotion = null;
 
     public SyntheticPlayer(
             MinecraftServer server,
@@ -139,8 +141,18 @@ public final class SyntheticPlayer extends ServerPlayer {
         this.setTicksFrozen(0);
         this.setAirSupply(this.getMaxAirSupply());
         this.setDeltaMovement(Vec3.ZERO);
+        this.pendingMotion = null;
         this.resetFallDistance();
         this.setPose(Pose.STANDING);
+    }
+
+    /**
+     * Queues a server-to-client entity motion velocity (such as knockback sent via
+     * {@code ClientboundSetEntityMotionPacket} before {@code Player#attack} restores
+     * the pre-hit velocity on {@link ServerPlayer}) to be applied on the next synthetic tick.
+     */
+    public void queueServerMotion(double xa, double ya, double za) {
+        this.pendingMotion = new Vec3(xa, ya, za);
     }
 
     /**
@@ -161,6 +173,13 @@ public final class SyntheticPlayer extends ServerPlayer {
         this.xo = this.getX();
         this.yo = this.getY();
         this.zo = this.getZ();
+
+        Vec3 queuedMotion = this.pendingMotion;
+        if (queuedMotion != null) {
+            this.pendingMotion = null;
+            this.setDeltaMovement(queuedMotion);
+            this.hasImpulse = true;
+        }
 
         this.doTick();
 
@@ -200,6 +219,7 @@ public final class SyntheticPlayer extends ServerPlayer {
         this.setCamera(this);
         this.stopRiding();
         this.setDeltaMovement(Vec3.ZERO);
+        this.pendingMotion = null;
         this.resetFallDistance();
 
         if (targetLevel == this.serverLevel()) {

@@ -5,6 +5,7 @@ import net.minecraft.network.DisconnectionDetails;
 import net.minecraft.network.PacketSendListener;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
@@ -47,12 +48,19 @@ public final class SyntheticPacketListener extends ServerGamePacketListenerImpl 
 
     @Override
     public void send(Packet<?> packet) {
-        // Safely discard all outbound packets.
+        this.send(packet, null);
     }
 
     @Override
     public void send(Packet<?> packet, @Nullable PacketSendListener listener) {
-        // Safely discard all outbound packets without triggering NetworkRegistry or Netty exceptions.
+        // Apply self-targeted motion packets (e.g., player/Mace knockback where vanilla
+        // Player#attack restores pre-hit deltaMovement on ServerPlayer after sending S2C motion).
+        if (packet instanceof ClientboundSetEntityMotionPacket motionPacket
+                && motionPacket.getId() == this.player.getId()
+                && this.player instanceof SyntheticPlayer syntheticPlayer) {
+            syntheticPlayer.queueServerMotion(motionPacket.getXa(), motionPacket.getYa(), motionPacket.getZa());
+        }
+        // Safely discard all other outbound packets without triggering NetworkRegistry or Netty exceptions.
     }
 
     @Override
