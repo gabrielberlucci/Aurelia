@@ -9,6 +9,11 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import dev.aurelia.knowledge.BlockPaletteIndex;
+import dev.aurelia.knowledge.BookIndex;
+import dev.aurelia.knowledge.RecipeIndex;
+import dev.aurelia.knowledge.RecipeTreeResolver;
+import dev.aurelia.knowledge.TextureColorExtractor;
 import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.WorldStateSerializer;
 
@@ -348,6 +353,34 @@ public final class BrainBridgeServer implements AutoCloseable {
                         return;
                     }
                     handleContainerTransfer(exchange);
+                }
+                case "/knowledge/recipes/search" -> {
+                    if (!"GET".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleKnowledgeRecipesSearch(exchange);
+                }
+                case "/knowledge/recipes/tree" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleKnowledgeRecipesTree(exchange);
+                }
+                case "/knowledge/books/search" -> {
+                    if (!"GET".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleKnowledgeBooksSearch(exchange);
+                }
+                case "/knowledge/blocks/palette" -> {
+                    if (!"GET".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleKnowledgeBlocksPalette(exchange);
                 }
                 default -> sendError(exchange, 404, "Endpoint not found: " + path, "not_found");
             }
@@ -1191,6 +1224,167 @@ public final class BrainBridgeServer implements AutoCloseable {
         );
         Map<String, Object> result = executeOnServer(() -> worldOperations.transferContainer(req));
         sendJson(exchange, 200, result);
+    }
+
+    private void handleKnowledgeRecipesSearch(HttpExchange exchange) throws IOException {
+        Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
+        String q = trimToNull(query.get("q"));
+        String output = trimToNull(query.get("output"));
+        String input = trimToNull(query.get("input"));
+        String type = trimToNull(query.get("type"));
+        String mod = trimToNull(query.get("mod"));
+        int limit = parseIntParam(query.get("limit"), RecipeIndex.DEFAULT_LIMIT, "limit");
+        if (limit < 1 || limit > RecipeIndex.MAX_LIMIT) {
+            throw new BadRequestException("limit must be between 1 and " + RecipeIndex.MAX_LIMIT);
+        }
+
+        requireServerRunning();
+        BridgeState.RecipeSearchRequest req = new BridgeState.RecipeSearchRequest(q, output, input, type, mod, limit);
+        sendJson(exchange, 200, worldOperations.searchKnowledgeRecipes(req));
+    }
+
+    private void handleKnowledgeRecipesTree(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String item = getOptionalString(json, "item")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElseThrow(() -> new BadRequestException("item must be a non-empty string"));
+        int count = getOptionalInt(json, "count").orElse(1);
+        if (count < 1 || count > RecipeTreeResolver.MAX_COUNT) {
+            throw new BadRequestException("count must be between 1 and " + RecipeTreeResolver.MAX_COUNT);
+        }
+        int maxDepth = getOptionalInt(json, "max_depth").orElse(RecipeTreeResolver.DEFAULT_DEPTH);
+        if (maxDepth < 1 || maxDepth > RecipeTreeResolver.MAX_ABSOLUTE_DEPTH) {
+            throw new BadRequestException("max_depth must be between 1 and " + RecipeTreeResolver.MAX_ABSOLUTE_DEPTH);
+        }
+        boolean includeStorage = getOptionalBoolean(json, "include_storage").orElse(true);
+        List<String> preferredTypes = getOptionalStringList(json, "preferred_types");
+
+        BridgeState.RecipeTreeRequest req = new BridgeState.RecipeTreeRequest(
+                item, count, maxDepth, includeStorage, preferredTypes
+        );
+        Map<String, Object> result = includeStorage
+                ? executeOnServer(() -> worldOperations.buildKnowledgeRecipeTree(req))
+                : invokeLockFree(() -> worldOperations.buildKnowledgeRecipeTree(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleKnowledgeBooksSearch(HttpExchange exchange) throws IOException {
+        Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
+        String q = trimToNull(query.get("q"));
+        String mod = trimToNull(query.get("mod"));
+        String book = trimToNull(query.get("book"));
+        String source = trimToNull(query.get("source"));
+        if (source != null) {
+            source = source.toLowerCase(Locale.ROOT);
+            if (!BookIndex.VALID_SOURCES.contains(source)) {
+                throw new BadRequestException("source must be one of: patchouli, guideme, modonomicon");
+            }
+        }
+        int limit = parseIntParam(query.get("limit"), BookIndex.DEFAULT_LIMIT, "limit");
+        if (limit < 1 || limit > BookIndex.MAX_LIMIT) {
+            throw new BadRequestException("limit must be between 1 and " + BookIndex.MAX_LIMIT);
+        }
+
+        requireServerRunning();
+        BridgeState.BookSearchRequest req = new BridgeState.BookSearchRequest(q, mod, book, source, limit);
+        sendJson(exchange, 200, worldOperations.searchKnowledgeBooks(req));
+    }
+
+    private void handleKnowledgeBlocksPalette(HttpExchange exchange) throws IOException {
+        Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
+        String color = trimToNull(query.get("color"));
+        if (color != null) {
+            try {
+                TextureColorExtractor.parseHex(color);
+            } catch (IllegalArgumentException e) {
+                throw new BadRequestException(e.getMessage());
+            }
+        }
+        Double maxDistance = parseOptionalDoubleParam(query.get("max_distance"), "max_distance", 0.0, 100.0);
+        Double hueMin = parseOptionalDoubleParam(query.get("hue_min"), "hue_min", 0.0, 360.0);
+        Double hueMax = parseOptionalDoubleParam(query.get("hue_max"), "hue_max", 0.0, 360.0);
+        Double satMin = parseOptionalDoubleParam(query.get("sat_min"), "sat_min", 0.0, 100.0);
+        Double satMax = parseOptionalDoubleParam(query.get("sat_max"), "sat_max", 0.0, 100.0);
+        Double lightMin = parseOptionalDoubleParam(query.get("light_min"), "light_min", 0.0, 100.0);
+        Double lightMax = parseOptionalDoubleParam(query.get("light_max"), "light_max", 0.0, 100.0);
+        if (satMin != null && satMax != null && satMin > satMax) {
+            throw new BadRequestException("sat_min must be <= sat_max");
+        }
+        if (lightMin != null && lightMax != null && lightMin > lightMax) {
+            throw new BadRequestException("light_min must be <= light_max");
+        }
+        String shape = trimToNull(query.get("shape"));
+        if (shape != null) {
+            shape = shape.toLowerCase(Locale.ROOT);
+            if (!BlockPaletteIndex.VALID_SHAPES.contains(shape)) {
+                throw new BadRequestException("shape must be one of: " + String.join(", ", BlockPaletteIndex.VALID_SHAPES));
+            }
+        }
+        String tag = trimToNull(query.get("tag"));
+        String mod = trimToNull(query.get("mod"));
+        Boolean solid = parseOptionalBoolParam(query.get("solid"), "solid");
+        String q = trimToNull(query.get("q"));
+        int limit = parseIntParam(query.get("limit"), BlockPaletteIndex.DEFAULT_LIMIT, "limit");
+        if (limit < 1 || limit > BlockPaletteIndex.MAX_LIMIT) {
+            throw new BadRequestException("limit must be between 1 and " + BlockPaletteIndex.MAX_LIMIT);
+        }
+
+        requireServerRunning();
+        BridgeState.BlockPaletteRequest req = new BridgeState.BlockPaletteRequest(
+                color, maxDistance, hueMin, hueMax, satMin, satMax, lightMin, lightMax,
+                shape, tag, mod, solid, q, limit
+        );
+        sendJson(exchange, 200, worldOperations.queryKnowledgeBlockPalette(req));
+    }
+
+    private void requireServerRunning() {
+        if (!state.isServerRunning() || worldOperations == null) {
+            throw new ServiceUnavailableException("Minecraft server is not running");
+        }
+    }
+
+    private <T> T invokeLockFree(Supplier<T> task) {
+        requireServerRunning();
+        return task.get();
+    }
+
+    private static String trimToNull(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String t = raw.trim();
+        return t.isEmpty() ? null : t;
+    }
+
+    private static Double parseOptionalDoubleParam(String raw, String name, double min, double max) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        double val;
+        try {
+            val = Double.parseDouble(raw.trim());
+        } catch (NumberFormatException e) {
+            throw new BadRequestException(name + " must be a finite number");
+        }
+        if (!Double.isFinite(val) || val < min || val > max) {
+            throw new BadRequestException(name + " must be between " + min + " and " + max);
+        }
+        return val;
+    }
+
+    private static Boolean parseOptionalBoolParam(String raw, String name) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String norm = raw.trim().toLowerCase(Locale.ROOT);
+        if ("true".equals(norm)) {
+            return Boolean.TRUE;
+        }
+        if ("false".equals(norm)) {
+            return Boolean.FALSE;
+        }
+        throw new BadRequestException(name + " must be true or false");
     }
 
     private static BridgeState.BlockPosInput parseBlockPosFlexible(JsonObject json) {

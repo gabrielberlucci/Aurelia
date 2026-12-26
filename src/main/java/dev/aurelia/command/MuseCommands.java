@@ -4,6 +4,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import dev.aurelia.bridge.BridgeState;
+import dev.aurelia.knowledge.ModpackKnowledgeService;
 import dev.aurelia.player.CompanionSessionManager;
 import dev.aurelia.safety.ConfirmationManager;
 import net.minecraft.commands.CommandSourceStack;
@@ -44,10 +45,26 @@ public final class MuseCommands {
             Supplier<BridgeState> stateSupplier,
             Supplier<CompanionSessionManager> sessionSupplier
     ) {
+        register(dispatcher, stateSupplier, sessionSupplier, () -> null);
+    }
+
+    public static void register(
+            CommandDispatcher<CommandSourceStack> dispatcher,
+            Supplier<BridgeState> stateSupplier,
+            Supplier<CompanionSessionManager> sessionSupplier,
+            Supplier<ModpackKnowledgeService> knowledgeSupplier
+    ) {
         dispatcher.register(
                 Commands.literal("muse")
                         .then(Commands.literal("status")
                                 .executes(context -> executeStatus(context.getSource(), stateSupplier.get())))
+                        .then(Commands.literal("knowledge")
+                                .executes(context -> executeKnowledgeStatus(context.getSource(), knowledgeSupplier.get()))
+                                .then(Commands.literal("status")
+                                        .executes(context -> executeKnowledgeStatus(context.getSource(), knowledgeSupplier.get())))
+                                .then(Commands.literal("rebuild")
+                                        .requires(src -> src.hasPermission(2))
+                                        .executes(context -> executeKnowledgeRebuild(context.getSource(), knowledgeSupplier.get()))))
                         .then(Commands.literal("autonomy")
                                 .then(Commands.argument("mode", StringArgumentType.word())
                                         .suggests(AUTONOMY_SUGGESTIONS)
@@ -114,6 +131,37 @@ public final class MuseCommands {
                 state.eventQueue().latestEventId()
         );
         source.sendSuccess(() -> Component.literal(message), false);
+        return 1;
+    }
+
+    private static int executeKnowledgeStatus(CommandSourceStack source, ModpackKnowledgeService service) {
+        if (service == null) {
+            source.sendFailure(Component.literal("[Aurelia] Knowledge indexer is not initialized yet."));
+            return 0;
+        }
+        Map<String, Object> s = service.statusSummary();
+        String message = String.format(
+                "[Aurelia] knowledge status=%s | sig=%s | cache_hit=%s | recipes=%s | books=%s | blocks=%s | client_enriched=%s | elapsed=%sms",
+                s.get("status"),
+                s.get("signature_short"),
+                s.get("cache_hit"),
+                s.get("recipe_count"),
+                s.get("book_entry_count"),
+                s.get("block_count"),
+                s.get("client_enriched"),
+                s.get("elapsed_ms")
+        );
+        source.sendSuccess(() -> Component.literal(message), false);
+        return 1;
+    }
+
+    private static int executeKnowledgeRebuild(CommandSourceStack source, ModpackKnowledgeService service) {
+        if (service == null) {
+            source.sendFailure(Component.literal("[Aurelia] Knowledge indexer is not initialized yet."));
+            return 0;
+        }
+        service.startAsync(true);
+        source.sendSuccess(() -> Component.literal("[Aurelia] Started asynchronous modpack knowledge rebuild."), true);
         return 1;
     }
 

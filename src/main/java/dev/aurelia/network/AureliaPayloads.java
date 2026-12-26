@@ -11,11 +11,12 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
- * Registers Aurelia's optional S2C {@link CustomPacketPayload} channels and provides
- * dist-safe client handler hooks and server broadcast helpers.
+ * Registers Aurelia's optional S2C and C2S {@link CustomPacketPayload} channels and provides
+ * dist-safe client/server handler hooks and server broadcast helpers.
  */
 public final class AureliaPayloads {
 
@@ -24,6 +25,7 @@ public final class AureliaPayloads {
 
     private static volatile Consumer<IdentitySyncPayload> identityClientHandler;
     private static volatile Consumer<StatusSyncPayload> statusClientHandler;
+    private static volatile BiConsumer<ServerPlayer, KnowledgeClientSyncPayload> knowledgeServerHandler;
 
     private AureliaPayloads() {
     }
@@ -40,6 +42,15 @@ public final class AureliaPayloads {
         statusClientHandler = statusHandler;
     }
 
+    /**
+     * Registers the server-side receiver for optional client knowledge enrichment chunks.
+     */
+    public static void registerKnowledgeServerHandler(
+            BiConsumer<ServerPlayer, KnowledgeClientSyncPayload> handler
+    ) {
+        knowledgeServerHandler = handler;
+    }
+
     public static void onRegisterPayloadHandlers(RegisterPayloadHandlersEvent event) {
         PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION).optional();
         registrar.playToClient(
@@ -52,6 +63,23 @@ public final class AureliaPayloads {
                 StatusSyncPayload.STREAM_CODEC,
                 AureliaPayloads::handleStatusSync
         );
+        registrar.playToServer(
+                KnowledgeClientSyncPayload.TYPE,
+                KnowledgeClientSyncPayload.STREAM_CODEC,
+                AureliaPayloads::handleKnowledgeClientSync
+        );
+    }
+
+    private static void handleKnowledgeClientSync(KnowledgeClientSyncPayload payload, IPayloadContext context) {
+        BiConsumer<ServerPlayer, KnowledgeClientSyncPayload> handler = knowledgeServerHandler;
+        if (handler == null) {
+            return;
+        }
+        context.enqueueWork(() -> {
+            if (context.player() instanceof ServerPlayer serverPlayer && !(serverPlayer instanceof SyntheticPlayer)) {
+                handler.accept(serverPlayer, payload);
+            }
+        });
     }
 
     private static void handleIdentitySync(IdentitySyncPayload payload, IPayloadContext context) {

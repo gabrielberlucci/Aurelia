@@ -56,6 +56,11 @@ public final class AureliaConfig {
     public static final ModConfigSpec.DoubleValue SURVIVAL_COMBAT_RADIUS;
     public static final ModConfigSpec.BooleanValue SURVIVAL_PREFER_NEW_FOODS;
 
+    public static final ModConfigSpec.BooleanValue KNOWLEDGE_ENABLED;
+    public static final ModConfigSpec.BooleanValue KNOWLEDGE_CACHE_ENABLED;
+    public static final ModConfigSpec.IntValue KNOWLEDGE_MAX_TREE_DEPTH;
+    public static final ModConfigSpec.BooleanValue KNOWLEDGE_CLIENT_SYNC_ENABLED;
+
     public static final ModConfigSpec SPEC;
 
     static {
@@ -167,6 +172,26 @@ public final class AureliaConfig {
 
         BUILDER.pop();
 
+        BUILDER.push("knowledge");
+
+        KNOWLEDGE_ENABLED = BUILDER
+                .comment("Enable the asynchronous background modpack knowledge indexer and /knowledge/* endpoints.")
+                .define("enabled", true);
+
+        KNOWLEDGE_CACHE_ENABLED = BUILDER
+                .comment("Persist and reload knowledge snapshots under <gameDir>/aurelia_cache/knowledge/<signature>/.")
+                .define("cacheEnabled", true);
+
+        KNOWLEDGE_MAX_TREE_DEPTH = BUILDER
+                .comment("Maximum allowed crafting dependency tree depth for POST /knowledge/recipes/tree (1 to 8).")
+                .defineInRange("maxTreeDepth", 6, 1, 8);
+
+        KNOWLEDGE_CLIENT_SYNC_ENABLED = BUILDER
+                .comment("Allow optional client modules to send capped JEI/EMI recipes and tinted block colors to the server.")
+                .define("clientSyncEnabled", true);
+
+        BUILDER.pop();
+
         SPEC = BUILDER.build();
     }
 
@@ -258,5 +283,21 @@ public final class AureliaConfig {
 
     public static boolean resolvedPreferNewFoods() {
         return Boolean.TRUE.equals(SURVIVAL_PREFER_NEW_FOODS.get());
+    }
+
+    public static boolean resolvedKnowledgeEnabled() {
+        return Boolean.TRUE.equals(KNOWLEDGE_ENABLED.get());
+    }
+
+    public static boolean resolvedKnowledgeCacheEnabled() {
+        return Boolean.TRUE.equals(KNOWLEDGE_CACHE_ENABLED.get());
+    }
+
+    public static int resolvedKnowledgeMaxTreeDepth() {
+        return Math.clamp(KNOWLEDGE_MAX_TREE_DEPTH.get(), 1, 8);
+    }
+
+    public static boolean resolvedKnowledgeClientSyncEnabled() {
+        return Boolean.TRUE.equals(KNOWLEDGE_CLIENT_SYNC_ENABLED.get());
     }
 }

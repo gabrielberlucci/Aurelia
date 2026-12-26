@@ -392,6 +392,52 @@ class BrainBridgeServerTest {
                         "transferred_count", 4
                 );
             }
+
+            @Override
+            public Map<String, Object> searchKnowledgeRecipes(BridgeState.RecipeSearchRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "index_status", "ready",
+                        "output", request.output() != null ? request.output() : "",
+                        "limit", request.limit(),
+                        "recipes", List.of()
+                );
+            }
+
+            @Override
+            public Map<String, Object> buildKnowledgeRecipeTree(BridgeState.RecipeTreeRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "index_status", "ready",
+                        "item", request.item(),
+                        "count", request.count(),
+                        "max_depth", request.maxDepth(),
+                        "storage_checked", request.includeStorage()
+                );
+            }
+
+            @Override
+            public Map<String, Object> searchKnowledgeBooks(BridgeState.BookSearchRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "index_status", "ready",
+                        "source", request.source() != null ? request.source() : "",
+                        "limit", request.limit(),
+                        "entries", List.of()
+                );
+            }
+
+            @Override
+            public Map<String, Object> queryKnowledgeBlockPalette(BridgeState.BlockPaletteRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "index_status", "ready",
+                        "color", request.color() != null ? request.color() : "",
+                        "shape", request.shape() != null ? request.shape() : "",
+                        "limit", request.limit(),
+                        "blocks", List.of()
+                );
+            }
         };
 
         server = new BrainBridgeServer("127.0.0.1", 0, API_KEY, state, fakeExecutor, fakeWorld);
@@ -471,6 +517,128 @@ class BrainBridgeServerTest {
         assertTrue(response.body().contains("/storage/search:"));
         assertTrue(response.body().contains("/container/inspect:"));
         assertTrue(response.body().contains("/container/transfer:"));
+        assertTrue(response.body().contains("/knowledge/recipes/search:"));
+        assertTrue(response.body().contains("/knowledge/recipes/tree:"));
+        assertTrue(response.body().contains("/knowledge/books/search:"));
+        assertTrue(response.body().contains("/knowledge/blocks/palette:"));
+    }
+
+    @Test
+    void validatesAndRoutesM08KnowledgeEndpoints() throws Exception {
+        // GET /knowledge/recipes/search
+        HttpResponse<String> badRecipeLimit = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/knowledge/recipes/search?limit=500"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badRecipeLimit.statusCode());
+
+        HttpResponse<String> okRecipes = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/knowledge/recipes/search?output=minecraft:piston&limit=15"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okRecipes.statusCode());
+        JsonObject recipesJson = JsonParser.parseString(okRecipes.body()).getAsJsonObject();
+        assertEquals("minecraft:piston", recipesJson.get("output").getAsString());
+        assertEquals(15, recipesJson.get("limit").getAsInt());
+
+        // POST /knowledge/recipes/tree
+        HttpResponse<String> missingItem = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/knowledge/recipes/tree"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"count\":2}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, missingItem.statusCode());
+
+        HttpResponse<String> badDepth = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/knowledge/recipes/tree"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"item\":\"minecraft:piston\",\"max_depth\":12}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badDepth.statusCode());
+
+        HttpResponse<String> okTree = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/knowledge/recipes/tree"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"item\":\"minecraft:piston\",\"count\":2,\"max_depth\":4,\"include_storage\":false}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okTree.statusCode());
+        JsonObject treeJson = JsonParser.parseString(okTree.body()).getAsJsonObject();
+        assertEquals("minecraft:piston", treeJson.get("item").getAsString());
+        assertEquals(2, treeJson.get("count").getAsInt());
+        assertFalse(treeJson.get("storage_checked").getAsBoolean());
+
+        // GET /knowledge/books/search
+        HttpResponse<String> badSource = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/knowledge/books/search?source=wiki"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badSource.statusCode());
+
+        HttpResponse<String> okBooks = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/knowledge/books/search?q=mana&source=patchouli&limit=5"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okBooks.statusCode());
+        assertEquals("patchouli", JsonParser.parseString(okBooks.body()).getAsJsonObject().get("source").getAsString());
+
+        // GET /knowledge/blocks/palette
+        HttpResponse<String> badColor = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/knowledge/blocks/palette?color=nothex"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badColor.statusCode());
+
+        HttpResponse<String> badShape = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/knowledge/blocks/palette?shape=pyramid"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badShape.statusCode());
+
+        HttpResponse<String> badSat = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/knowledge/blocks/palette?sat_min=80&sat_max=20"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badSat.statusCode());
+
+        HttpResponse<String> okPalette = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/knowledge/blocks/palette?color=%238b5a2b&shape=full_cube&limit=10"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okPalette.statusCode());
+        JsonObject paletteJson = JsonParser.parseString(okPalette.body()).getAsJsonObject();
+        assertEquals("#8b5a2b", paletteJson.get("color").getAsString());
+        assertEquals("full_cube", paletteJson.get("shape").getAsString());
+        assertEquals(10, paletteJson.get("limit").getAsInt());
     }
 
     @Test

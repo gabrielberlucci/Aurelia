@@ -1,15 +1,17 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 0.4.0
+  version: 0.5.0
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Funnel,
     and authenticates requests with X-Muse-Api-Key. Includes Phase 1 session/identity/co-op
     endpoints, Phase 2 (m04) SafetyGuard/scan/locomotion endpoints, Phase 2 (m05)
     survival reflexes, attribute combat, SpellProvider hook, equip, craft/smelt/enchant/anvil,
-    and villager trading endpoints, and Phase 2 (m06) per-world spatial memory, Base Chest Map,
-    generic container/slot introspection, and 4-tier unified storage search endpoints.
+    and villager trading endpoints, Phase 2 (m06) per-world spatial memory, Base Chest Map,
+    generic container/slot introspection, and 4-tier unified storage search endpoints,
+    and Phase 3 (m08) async modpack knowledge endpoints (recipes, crafting trees, guidebooks,
+    and decorative block RGB/HSL palette).
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -818,6 +820,260 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "409":
           $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /knowledge/recipes/search:
+    get:
+      operationId: searchKnowledgeRecipes
+      summary: Search indexed RecipeManager and optional JEI/EMI recipes
+      description: >
+        Lock-free search against the asynchronous modpack knowledge snapshot. While the index is
+        still building, returns HTTP 200 with `index_status: "building"` and progress counters.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Free-text query matched across recipe ID, output item ID, display name, ingredients, and tags.
+          schema:
+            type: string
+        - name: output
+          in: query
+          required: false
+          description: Exact item ID (when namespaced) or item path substring.
+          schema:
+            type: string
+        - name: input
+          in: query
+          required: false
+          description: Input item ID or `#namespace:tag` filter.
+          schema:
+            type: string
+        - name: type
+          in: query
+          required: false
+          description: Recipe type ID or short name (e.g., `minecraft:crafting`, `smelting`).
+          schema:
+            type: string
+        - name: mod
+          in: query
+          required: false
+          description: Mod namespace filter.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Recipe search results (or building status envelope).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeRecipesSearchResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /knowledge/recipes/tree:
+    post:
+      operationId: buildKnowledgeRecipeTree
+      summary: Resolve a cycle-safe recursive crafting dependency tree
+      description: >
+        Expands a deterministic crafting tree up to `max_depth` (clamped by server config `1..8`),
+        returning bottom-up `steps` and aggregated `raw_materials`. When `include_storage` is true,
+        deducts available stock from `UnifiedStorageService` (inventory -> backpack -> network -> base_chest_map).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KnowledgeRecipeTreeRequest"
+      responses:
+        "200":
+          description: Resolved crafting tree, bottom-up steps, and raw material diff.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeRecipeTreeResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /knowledge/books/search:
+    get:
+      operationId: searchKnowledgeBooks
+      summary: Full-text search across Patchouli, GuideME, and Modonomicon guidebooks
+      description: >
+        Searches parsed guidebook entries with resolved `en_us` lang keys, stripped markup,
+        contextual snippets, and extracted referenced item IDs.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: mod
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: book
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: source
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [patchouli, guideme, modonomicon]
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+      responses:
+        "200":
+          description: Ranked guidebook entries with contextual snippets.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeBooksSearchResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /knowledge/blocks/palette:
+    get:
+      operationId: queryKnowledgeBlockPalette
+      summary: Query decorative blocks by dominant RGB/HSL color, shape, and tags
+      description: >
+        Queries registered blocks enriched with `VoxelShape` classification, tags, default `BlockState`
+        properties, luminance/occlusion flags, and dominant RGB/HSL colors (texture PNGs with
+        `defaultMapColor()` fallback and optional client tint enrichment).
+      parameters:
+        - name: color
+          in: query
+          required: false
+          description: Target hex color (`#rrggbb` or `#rgb`). Results are sorted ascending by perceptual distance.
+          schema:
+            type: string
+        - name: max_distance
+          in: query
+          required: false
+          schema:
+            type: number
+            format: double
+            minimum: 0
+            maximum: 100
+        - name: hue_min
+          in: query
+          required: false
+          schema:
+            type: number
+            format: double
+            minimum: 0
+            maximum: 360
+        - name: hue_max
+          in: query
+          required: false
+          schema:
+            type: number
+            format: double
+            minimum: 0
+            maximum: 360
+        - name: sat_min
+          in: query
+          required: false
+          schema:
+            type: number
+            format: double
+            minimum: 0
+            maximum: 100
+        - name: sat_max
+          in: query
+          required: false
+          schema:
+            type: number
+            format: double
+            minimum: 0
+            maximum: 100
+        - name: light_min
+          in: query
+          required: false
+          schema:
+            type: number
+            format: double
+            minimum: 0
+            maximum: 100
+        - name: light_max
+          in: query
+          required: false
+          schema:
+            type: number
+            format: double
+            minimum: 0
+            maximum: 100
+        - name: shape
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [full_cube, slab, stairs, wall_or_fence, pane_or_bars, carpet_or_thin, non_solid, custom]
+        - name: tag
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: mod
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: solid
+          in: query
+          required: false
+          schema:
+            type: boolean
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 25
+      responses:
+        "200":
+          description: Matching decorative blocks with RGB/HSL metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeBlocksPaletteResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 components:
@@ -2349,3 +2605,317 @@ components:
         event_id:
           type: integer
           format: int64
+    KnowledgeProgress:
+      type: object
+      required:
+        - phase
+        - current
+        - total
+      properties:
+        phase:
+          type: string
+        current:
+          type: integer
+        total:
+          type: integer
+    KnowledgeRecipeEntry:
+      type: object
+      required:
+        - recipe_id
+        - type
+        - mod_id
+        - source
+        - outputs
+        - ingredients
+      properties:
+        recipe_id:
+          type: string
+        type:
+          type: string
+        mod_id:
+          type: string
+        source:
+          type: string
+          enum: [recipe_manager, jei, emi]
+        display_name:
+          type: string
+        outputs:
+          type: array
+          items:
+            type: object
+            properties:
+              item_id:
+                type: string
+              count:
+                type: integer
+        ingredients:
+          type: array
+          items:
+            type: object
+            properties:
+              items:
+                type: array
+                items:
+                  type: string
+              tags:
+                type: array
+                items:
+                  type: string
+              count:
+                type: integer
+    KnowledgeRecipesSearchResponse:
+      type: object
+      required:
+        - ok
+        - index_status
+        - signature
+        - cache_hit
+        - progress
+        - total_matches
+        - match_count
+        - truncated
+        - recipes
+      properties:
+        ok:
+          type: boolean
+        index_status:
+          type: string
+          enum: [idle, building, ready, error, disabled]
+        signature:
+          type: string
+        cache_hit:
+          type: boolean
+        progress:
+          $ref: "#/components/schemas/KnowledgeProgress"
+        total_matches:
+          type: integer
+        match_count:
+          type: integer
+        truncated:
+          type: boolean
+        recipes:
+          type: array
+          items:
+            $ref: "#/components/schemas/KnowledgeRecipeEntry"
+    KnowledgeRecipeTreeRequest:
+      type: object
+      required:
+        - item
+      properties:
+        item:
+          type: string
+          minLength: 1
+        count:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          default: 1
+        max_depth:
+          type: integer
+          minimum: 1
+          maximum: 8
+          default: 4
+        include_storage:
+          type: boolean
+          default: true
+        preferred_types:
+          type: array
+          items:
+            type: string
+    KnowledgeRecipeTreeResponse:
+      type: object
+      required:
+        - ok
+        - index_status
+        - signature
+        - cache_hit
+        - progress
+        - item
+        - count
+        - max_depth
+        - storage_checked
+        - cycle_detected
+        - root_missing
+        - root
+        - steps
+        - raw_materials
+      properties:
+        ok:
+          type: boolean
+        index_status:
+          type: string
+          enum: [idle, building, ready, error, disabled]
+        signature:
+          type: string
+        cache_hit:
+          type: boolean
+        progress:
+          $ref: "#/components/schemas/KnowledgeProgress"
+        item:
+          type: string
+        count:
+          type: integer
+        max_depth:
+          type: integer
+        storage_checked:
+          type: boolean
+        cycle_detected:
+          type: boolean
+        root_available:
+          type: ["integer", "null"]
+        root_missing:
+          type: integer
+        root:
+          type: ["object", "null"]
+          additionalProperties: true
+        steps:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        raw_materials:
+          type: array
+          items:
+            type: object
+            properties:
+              item_id:
+                type: string
+              required:
+                type: integer
+              available:
+                type: ["integer", "null"]
+              missing:
+                type: integer
+    KnowledgeBooksSearchResponse:
+      type: object
+      required:
+        - ok
+        - index_status
+        - signature
+        - cache_hit
+        - progress
+        - total_matches
+        - match_count
+        - truncated
+        - entries
+      properties:
+        ok:
+          type: boolean
+        index_status:
+          type: string
+          enum: [idle, building, ready, error, disabled]
+        signature:
+          type: string
+        cache_hit:
+          type: boolean
+        progress:
+          $ref: "#/components/schemas/KnowledgeProgress"
+        total_matches:
+          type: integer
+        match_count:
+          type: integer
+        truncated:
+          type: boolean
+        entries:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              source:
+                type: string
+                enum: [patchouli, guideme, modonomicon]
+              mod_id:
+                type: string
+              book_id:
+                type: string
+              book_title:
+                type: string
+              category:
+                type: string
+              title:
+                type: string
+              snippet:
+                type: string
+              referenced_items:
+                type: array
+                items:
+                  type: string
+              score:
+                type: integer
+    KnowledgeBlocksPaletteResponse:
+      type: object
+      required:
+        - ok
+        - index_status
+        - signature
+        - cache_hit
+        - progress
+        - total_matches
+        - match_count
+        - truncated
+        - blocks
+      properties:
+        ok:
+          type: boolean
+        index_status:
+          type: string
+          enum: [idle, building, ready, error, disabled]
+        signature:
+          type: string
+        cache_hit:
+          type: boolean
+        progress:
+          $ref: "#/components/schemas/KnowledgeProgress"
+        total_matches:
+          type: integer
+        match_count:
+          type: integer
+        truncated:
+          type: boolean
+        blocks:
+          type: array
+          items:
+            type: object
+            properties:
+              block_id:
+                type: string
+              mod_id:
+                type: string
+              display_name:
+                type: string
+              shape_class:
+                type: string
+                enum: [full_cube, slab, stairs, wall_or_fence, pane_or_bars, carpet_or_thin, non_solid, custom]
+              tags:
+                type: array
+                items:
+                  type: string
+              state_properties:
+                type: object
+                additionalProperties:
+                  type: string
+              luminance:
+                type: integer
+              occludes:
+                type: boolean
+              solid:
+                type: boolean
+              rgb:
+                type: array
+                items:
+                  type: integer
+              hex:
+                type: string
+              hsl:
+                type: array
+                items:
+                  type: number
+                  format: double
+              color_source:
+                type: string
+                enum: [texture, map_color, client_texture]
+              distance:
+                type: number
+                format: double

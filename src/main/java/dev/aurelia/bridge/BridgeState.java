@@ -371,6 +371,52 @@ public final class BridgeState {
     ) {
     }
 
+    public record RecipeSearchRequest(
+            String q,
+            String output,
+            String input,
+            String type,
+            String mod,
+            int limit
+    ) {
+    }
+
+    public record RecipeTreeRequest(
+            String item,
+            int count,
+            int maxDepth,
+            boolean includeStorage,
+            List<String> preferredTypes
+    ) {
+    }
+
+    public record BookSearchRequest(
+            String q,
+            String mod,
+            String book,
+            String source,
+            int limit
+    ) {
+    }
+
+    public record BlockPaletteRequest(
+            String color,
+            Double maxDistance,
+            Double hueMin,
+            Double hueMax,
+            Double satMin,
+            Double satMax,
+            Double lightMin,
+            Double lightMax,
+            String shape,
+            String tag,
+            String mod,
+            Boolean solid,
+            String q,
+            int limit
+    ) {
+    }
+
     public record SessionJoinResult(
             boolean companionOnline,
             boolean alreadyOnline,
@@ -458,5 +504,13 @@ public final class BridgeState {
         Map<String, Object> inspectContainer(ContainerInspectRequest request);
 
         Map<String, Object> transferContainer(ContainerTransferRequest request);
+
+        Map<String, Object> searchKnowledgeRecipes(RecipeSearchRequest request);
+
+        Map<String, Object> buildKnowledgeRecipeTree(RecipeTreeRequest request);
+
+        Map<String, Object> searchKnowledgeBooks(BookSearchRequest request);
+
+        Map<String, Object> queryKnowledgeBlockPalette(BlockPaletteRequest request);
     }
 }

@@ -37,13 +37,15 @@ public final class AureliaClientMod {
 
         NeoForge.EVENT_BUS.addListener(AntiPauseHandler::onClientPauseChangePost);
         NeoForge.EVENT_BUS.addListener(CompanionHudOverlay::onRenderNameTag);
+        NeoForge.EVENT_BUS.addListener(ClientKnowledgeBridge::onClientLoggingIn);
         NeoForge.EVENT_BUS.addListener(this::onClientLoggingOut);
 
-        LOGGER.info("Aurelia {} client module initialized (anti-pause, skin cache, status HUD)", AureliaMod.MOD_VERSION);
+        LOGGER.info("Aurelia {} client module initialized (anti-pause, skin cache, status HUD, knowledge bridge)", AureliaMod.MOD_VERSION);
     }
 
     private void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         AntiPauseHandler.onLoggingOut(event);
+        ClientKnowledgeBridge.onClientLoggingOut(event);
         CompanionSkinCache.clear();
         CompanionHudOverlay.clear();
     }

@@ -7,6 +7,7 @@ import dev.aurelia.bridge.EventQueue;
 import dev.aurelia.bridge.ServerExecutor;
 import dev.aurelia.command.MuseCommands;
 import dev.aurelia.config.AureliaConfig;
+import dev.aurelia.knowledge.ModpackKnowledgeService;
 import dev.aurelia.network.AureliaPayloads;
 import dev.aurelia.player.CompanionSessionManager;
 import dev.aurelia.player.IdentityStore;
@@ -63,6 +64,7 @@ public final class AureliaMod {
     private final AdapterRegistry adapterRegistry = new AdapterRegistry();
     private BrainBridgeServer bridgeServer;
     private CompanionSessionManager sessionManager;
+    private ModpackKnowledgeService knowledgeService;
 
     public AureliaMod(IEventBus modEventBus, ModContainer modContainer) {
         activeBridgeState = bridgeState;
@@ -96,7 +98,12 @@ public final class AureliaMod {
     }
 
     private void onRegisterCommands(RegisterCommandsEvent event) {
-        MuseCommands.register(event.getDispatcher(), () -> bridgeState, () -> sessionManager);
+        MuseCommands.register(
+                event.getDispatcher(),
+                () -> bridgeState,
+                () -> sessionManager,
+                () -> knowledgeService
+        );
     }
 
     private void onServerStarted(ServerStartedEvent event) {
@@ -131,6 +138,19 @@ public final class AureliaMod {
         );
         adapterRegistry.bindProviders(sessionManager.providerContext());
 
+        knowledgeService = new ModpackKnowledgeService(
+                server,
+                FMLPaths.GAMEDIR.get(),
+                AureliaConfig::resolvedKnowledgeEnabled,
+                AureliaConfig::resolvedKnowledgeCacheEnabled,
+                AureliaConfig::resolvedKnowledgeMaxTreeDepth,
+                AureliaConfig::resolvedKnowledgeClientSyncEnabled,
+                () -> sessionManager != null ? sessionManager.unifiedStorageService() : null,
+                () -> sessionManager != null ? sessionManager.activePlayer() : null
+        );
+        AureliaPayloads.registerKnowledgeServerHandler(knowledgeService::acceptClientSyncChunk);
+        knowledgeService.startAsync(false);
+
         if (!AureliaConfig.BRIDGE_ENABLED.get()) {
             LOGGER.info("Aurelia BrainBridge is disabled by config");
             return;
@@ -142,7 +162,9 @@ public final class AureliaMod {
         String apiKey = AureliaConfig.ensureApiKey();
 
         ServerExecutor serverExecutor = ServerExecutor.of(server, timeoutMs);
-        BridgeState.WorldOperations worldOperations = new MinecraftWorldOperations(sessionManager, adapterRegistry);
+        BridgeState.WorldOperations worldOperations = new MinecraftWorldOperations(
+                sessionManager, adapterRegistry, knowledgeService
+        );
 
         bridgeServer = new BrainBridgeServer(host, port, apiKey, bridgeState, serverExecutor, worldOperations);
         try {
@@ -160,6 +182,11 @@ public final class AureliaMod {
 
     private void onServerStopping(ServerStoppingEvent event) {
         bridgeState.setWorldPaused(false);
+        AureliaPayloads.registerKnowledgeServerHandler(null);
+        if (knowledgeService != null) {
+            knowledgeService.cancel();
+            knowledgeService = null;
+        }
         if (sessionManager != null) {
             sessionManager.leave("server_stopping");
             sessionManager = null;
@@ -233,10 +260,16 @@ public final class AureliaMod {
 
         private final CompanionSessionManager sessionManager;
         private final AdapterRegistry adapterRegistry;
+        private final ModpackKnowledgeService knowledgeService;
 
-        private MinecraftWorldOperations(CompanionSessionManager sessionManager, AdapterRegistry adapterRegistry) {
+        private MinecraftWorldOperations(
+                CompanionSessionManager sessionManager,
+                AdapterRegistry adapterRegistry,
+                ModpackKnowledgeService knowledgeService
+        ) {
             this.sessionManager = sessionManager;
             this.adapterRegistry = adapterRegistry;
+            this.knowledgeService = knowledgeService;
         }
 
         @Override
@@ -362,6 +395,26 @@ public final class AureliaMod {
         @Override
         public Map<String, Object> transferContainer(BridgeState.ContainerTransferRequest request) {
             return sessionManager.transferContainer(request);
+        }
+
+        @Override
+        public Map<String, Object> searchKnowledgeRecipes(BridgeState.RecipeSearchRequest request) {
+            return knowledgeService.searchRecipes(request);
+        }
+
+        @Override
+        public Map<String, Object> buildKnowledgeRecipeTree(BridgeState.RecipeTreeRequest request) {
+            return knowledgeService.buildRecipeTree(request);
+        }
+
+        @Override
+        public Map<String, Object> searchKnowledgeBooks(BridgeState.BookSearchRequest request) {
+            return knowledgeService.searchBooks(request);
+        }
+
+        @Override
+        public Map<String, Object> queryKnowledgeBlockPalette(BridgeState.BlockPaletteRequest request) {
+            return knowledgeService.queryBlockPalette(request);
         }
     }
 }
