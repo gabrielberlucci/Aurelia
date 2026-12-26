@@ -1,0 +1,377 @@
+openapi: 3.0.3
+info:
+  title: Aurelia Muse Bridge (Phase 0 PoC)
+  version: 0.1.0
+  description: >
+    Minimal REST bridge contract for validating Tailscale Funnel connectivity,
+    X-Muse-Api-Key authentication, Sentinel approval, and GET /events/wait
+    long-polling with the Muse Custom Connector (muse.ai).
+servers:
+  - url: https://<your-machine>.<your-tailnet>.ts.net
+    description: Replace with your Tailscale Funnel HTTPS base URL
+security:
+  - MuseApiKey: []
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Check bridge server health
+      description: Lightweight unauthenticated liveness check for the local mock bridge.
+      security: []
+      responses:
+        "200":
+          description: Bridge server is reachable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+  /session/join:
+    post:
+      operationId: joinSession
+      summary: Join the Minecraft session
+      description: Connects the companion to the mock world session and emits a session_joined event.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+                  description: Optional companion display name override.
+                  example: Aurelia
+      responses:
+        "200":
+          description: Companion joined the session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResponse"
+        "401":
+          description: Missing or invalid X-Muse-Api-Key header.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /session/leave:
+    post:
+      operationId: leaveSession
+      summary: Leave the Minecraft session
+      description: Disconnects the companion from the mock world session and emits a session_left event.
+      responses:
+        "200":
+          description: Companion left the session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResponse"
+        "401":
+          description: Missing or invalid X-Muse-Api-Key header.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /world/state:
+    get:
+      operationId: getWorldState
+      summary: Read current companion and world state
+      description: Returns mock companion vitals, position, dimension, world time, weather, and latest event ID.
+      responses:
+        "200":
+          description: Current mock world state snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorldStateResponse"
+        "401":
+          description: Missing or invalid X-Muse-Api-Key header.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /chat/send:
+    post:
+      operationId: sendChatMessage
+      summary: Send an in-game chat message
+      description: Sends a text message from the companion into the mock in-game chat log.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - message
+              properties:
+                message:
+                  type: string
+                  minLength: 1
+                  description: Chat message text to send in game.
+                  example: Hey! I just connected through the Phase 0 bridge mock.
+      responses:
+        "200":
+          description: Message accepted and recorded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatSendResponse"
+        "400":
+          description: Invalid request body or empty message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Missing or invalid X-Muse-Api-Key header.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /events/wait:
+    get:
+      operationId: waitForEvents
+      summary: Long-poll for new game events
+      description: >
+        Waits up to `timeout` seconds for new events with an ID greater than `since_id`.
+        Returns immediately if events are already queued or when a new event arrives.
+        If the timeout expires with no events, returns `timed_out: true` and an
+        `opportunity_snapshot`.
+      parameters:
+        - name: since_id
+          in: query
+          required: false
+          description: Return events strictly newer than this monotonically increasing event ID.
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: timeout
+          in: query
+          required: false
+          description: Maximum seconds to wait for a new event before returning an empty list.
+          schema:
+            type: number
+            minimum: 0
+            maximum: 60
+            default: 20
+      responses:
+        "200":
+          description: Events delivered or wait timeout reached cleanly.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventsWaitResponse"
+        "400":
+          description: Invalid since_id or timeout parameter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Missing or invalid X-Muse-Api-Key header.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+components:
+  securitySchemes:
+    MuseApiKey:
+      type: apiKey
+      in: header
+      name: X-Muse-Api-Key
+  schemas:
+    ErrorResponse:
+      type: object
+      required:
+        - ok
+        - error
+      properties:
+        ok:
+          type: boolean
+          example: false
+        error:
+          type: string
+    HealthResponse:
+      type: object
+      required:
+        - ok
+        - service
+        - version
+        - connected
+        - pending_events
+        - latest_event_id
+        - server_time
+      properties:
+        ok:
+          type: boolean
+        service:
+          type: string
+        version:
+          type: string
+        connected:
+          type: boolean
+        pending_events:
+          type: integer
+        latest_event_id:
+          type: integer
+        server_time:
+          type: string
+          format: date-time
+    SessionResponse:
+      type: object
+      required:
+        - ok
+        - connected
+        - companion
+        - event_id
+        - timestamp
+      properties:
+        ok:
+          type: boolean
+        connected:
+          type: boolean
+        companion:
+          type: string
+        event_id:
+          type: integer
+        timestamp:
+          type: string
+          format: date-time
+    WorldStateResponse:
+      type: object
+      required:
+        - ok
+        - connected
+        - companion
+        - world
+        - latest_event_id
+        - chat_count
+        - server_time
+      properties:
+        ok:
+          type: boolean
+        connected:
+          type: boolean
+        companion:
+          type: object
+          properties:
+            name:
+              type: string
+            autonomy:
+              type: string
+            position:
+              type: object
+              properties:
+                x:
+                  type: number
+                y:
+                  type: number
+                z:
+                  type: number
+            dimension:
+              type: string
+            health:
+              type: number
+            food:
+              type: integer
+        world:
+          type: object
+          properties:
+            dimension:
+              type: string
+            day_time:
+              type: integer
+            weather:
+              type: string
+        latest_event_id:
+          type: integer
+        chat_count:
+          type: integer
+        server_time:
+          type: string
+          format: date-time
+    ChatSendResponse:
+      type: object
+      required:
+        - ok
+        - delivered
+        - sender
+        - message
+        - timestamp
+      properties:
+        ok:
+          type: boolean
+        delivered:
+          type: boolean
+        sender:
+          type: string
+        message:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+    GameEvent:
+      type: object
+      required:
+        - id
+        - type
+        - timestamp
+        - payload
+      properties:
+        id:
+          type: integer
+        type:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        payload:
+          type: object
+          additionalProperties: true
+    OpportunitySnapshot:
+      type: object
+      properties:
+        autonomy:
+          type: string
+        idle:
+          type: boolean
+        suggested_tasks:
+          type: array
+          items:
+            type: string
+        nearby_entities:
+          type: array
+          items:
+            type: string
+    EventsWaitResponse:
+      type: object
+      required:
+        - ok
+        - events
+        - latest_event_id
+        - timed_out
+        - woke_by
+        - server_time
+      properties:
+        ok:
+          type: boolean
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/GameEvent"
+        latest_event_id:
+          type: integer
+        timed_out:
+          type: boolean
+        woke_by:
+          type: string
+          enum:
+            - event
+            - timeout
+            - already_available
+        server_time:
+          type: string
+          format: date-time
+        opportunity_snapshot:
+          $ref: "#/components/schemas/OpportunitySnapshot"

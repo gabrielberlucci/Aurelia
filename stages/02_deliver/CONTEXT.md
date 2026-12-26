@@ -1,0 +1,36 @@
+# 02_deliver - implement, verify, and summarize milestone
+
+One job: implement the approved `spec.md`, run automated verification to write `check.md`, and produce `summary.md` for the owner's final review.
+
+## Inputs
+
+- Working (this milestone): `../../milestones/{id}/CONTEXT.md`
+- Working (this milestone): `../../milestones/{id}/spec.md`
+- Reference (every run): `../../_shared/decisions.md`
+- Reference (every run): `../../_shared/conventions.md`
+- Reference (every run): `../../_templates/summary.md`
+- Reference (milestone-specific): only the `_shared/*.md` files cited in `milestones/{id}/spec.md`
+
+Do NOT load: unrelated milestones, `_archive/`, or `_shared/` files not cited by `spec.md`.
+
+## Process
+
+1. Verify `milestones/{id}/spec.md` exists and has owner approval; if not, stop and route back to [01_spec](../01_spec/CONTEXT.md). Set `status: in-progress` in `milestones/{id}/CONTEXT.md`.
+2. Implement only what is in scope in `spec.md`. If a locked decision in `_shared/` must change and was not pre-approved in `spec.md`, stop and ask the owner.
+3. Run every verification command named in `spec.md` (e.g., PoC checks, Gradle build/tests) plus:
+   `python -I _tools/links.py`
+4. Write `milestones/{id}/check.md` with its first line literally `pass` or `fail: <why>`, followed by commands run and key output. If `fail`, fix the issue or stop here without moving to review.
+5. On `pass`, write `milestones/{id}/summary.md` using `_templates/summary.md` (what changed, files touched, verification results, open follow-ups).
+6. Set `status: review` in `milestones/{id}/CONTEXT.md`, refresh indexes, and confirm links still pass:
+   `python -I _tools/index.py _shared milestones && python -I _tools/links.py`
+
+## Outputs
+
+- Implementation code in the repository paths declared in `spec.md`
+- `check.md` -> `milestones/{id}/check.md` (first line `pass` or `fail: <why>`)
+- `summary.md` -> `milestones/{id}/summary.md`
+
+## Check
+
+1. **Automated gate:** `milestones/{id}/check.md` exists and its first line is `pass`. Any `fail:` stops delivery here.
+2. **Person (final sign-off):** the owner reviews `milestones/{id}/summary.md` and the resulting code/diff. Once satisfied, set `status: done` in `milestones/{id}/CONTEXT.md` and rerun `python -I _tools/index.py milestones`.
