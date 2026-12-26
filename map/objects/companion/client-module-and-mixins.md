@@ -1,0 +1,51 @@
+---
+type: object
+title: Client Module, Payloads, and Mixins
+description: Dist-isolated client entrypoint, optional S2C payloads, skin cache, HUD overlay, anti-pause, and 4 mixins
+cluster: companion
+universe: live
+status: verified
+verified: 2026-12-26 (commit e23f917 on main)
+entity: src/main/java/dev/aurelia/client/AureliaClientMod.java
+---
+
+# Client Module, Payloads, and Mixins
+
+Optional `Dist.CLIENT` module (`AureliaClientMod`), dist-safe optional S2C custom payloads (`AureliaPayloads`, `IdentitySyncPayload`, `StatusSyncPayload`), and 4 mixins (`SleepStatusMixin` common + 3 client mixins).
+
+## Why this shape
+
+Registering optional S2C channels (`event.registrar("1").optional()`) and decoupling client handlers via `AureliaPayloads.registerClientHandlers(...)` lets vanilla clients connect to an Aurelia server safely while Aurelia clients get Singleplayer anti-pause, dynamic custom skins, and subtle HUD/overhead status.
+
+## Shape
+
+- `AureliaClientMod` registers `AureliaClientConfig.SPEC`, installs `CompanionSkinCache`, `AntiPauseHandler`, and `CompanionHudOverlay` listeners, and clears client caches on logout (`AureliaClientMod.java:20-50`).
+- `AureliaPayloads` registers optional `playToClient` channels for `IdentitySyncPayload` and `StatusSyncPayload`, skipping `SyntheticPlayer` and clients lacking the channel (`AureliaPayloads.java:20-100`).
+- `aurelia.mixins.json` wires 1 common mixin (`SleepStatusMixin`: excludes awake `SyntheticPlayer` from blocking night skip, `SleepStatusMixin.java:17-41`) and 3 client mixins (`MinecraftAntiPauseMixin`, `AbstractClientPlayerSkinMixin`, `PlayerInfoSkinMixin`).
+
+Citations: `src/main/java/dev/aurelia/client/AureliaClientMod.java:20-50`, `src/main/java/dev/aurelia/network/AureliaPayloads.java:20-100`, `src/main/java/dev/aurelia/mixin/SleepStatusMixin.java:17-41`, `src/main/resources/aurelia.mixins.json:1-17`
+
+## Connected to
+
+- **owns:** `CompanionSkinCache`, `CompanionHudOverlay`, `AntiPauseHandler`, `IdentitySyncPayload`, `StatusSyncPayload`, 4 mixins
+- **owned-by:** NeoForge client mod loader (`@Mod(value = "aurelia", dist = Dist.CLIENT)`) and Mixin subsystem
+- **joins:** [AureliaMod](../core/aurelia-mod.md) (`onRegisterPayloadHandlers`, `onClientPauseStateChanged`), [IdentityStore](identity-store.md), [Co-op Presence and Inventory UI](coop-and-inventory-ui.md)
+- **looks-like-but-is-not:** Dedicated-server core (`AureliaMod` must never import any `dev.aurelia.client.*` class)
+
+## If you change this
+
+- **Hits:** Changing payload fields requires bumping or staying compatible with `AureliaPayloads.PROTOCOL_VERSION`; changing mixin targets requires verifying `aurelia.mixins.json` and client-only isolation.
+- **Does not hit:** Dedicated server headless execution or `BrainBridgeServer` HTTP routes (except `world_paused` flag via `AureliaMod.onClientPauseStateChanged`).
+
+## Surfaces
+
+| Surface | Role |
+|---|---|
+| Minecraft Client (Singleplayer / Multiplayer with mod) | renders custom skin, HUD/overhead status, suppresses SP auto-pause |
+| Vanilla Client without Aurelia | unaffected (`optional()` channels skipped cleanly) |
+
+## See
+
+- Client Entry: [AureliaClientMod.java](../../../src/main/java/dev/aurelia/client/AureliaClientMod.java)
+- Payloads: [AureliaPayloads.java](../../../src/main/java/dev/aurelia/network/AureliaPayloads.java)
+- Mixins: [aurelia.mixins.json](../../../src/main/resources/aurelia.mixins.json), [SleepStatusMixin.java](../../../src/main/java/dev/aurelia/mixin/SleepStatusMixin.java)

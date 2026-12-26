@@ -1,0 +1,51 @@
+---
+type: object
+title: Config and Commands
+description: NeoForge common/client TOML configs and the /muse Brigadier command tree
+cluster: core
+universe: live
+status: verified
+verified: 2026-12-26 (commit e23f917 on main)
+entity: src/main/java/dev/aurelia/config/AureliaConfig.java
+---
+
+# Config and Commands
+
+NeoForge configuration specs (`AureliaConfig` for common/server, `AureliaClientConfig` for client) and the `/muse` Brigadier command tree (`MuseCommands`).
+
+## Why this shape
+
+All engine thresholds are read via clamped resolver suppliers (`AureliaConfig::resolved*`) so TOML reloads take effect safely without out-of-range values; `ensureApiKey()` auto-generates and persists a 256-bit hex secret on first boot so users never start an unauthenticated bridge.
+
+## Shape
+
+- `AureliaConfig` defines 6 TOML sections (`bridge`, `autonomy`, `player`, `coop`, `safety`, `locomotion`, `survival` — 7 blocks total) in `aurelia-common.toml` (`AureliaConfig.java:56-180`).
+- `AureliaClientConfig` defines client-only toggles (`antiPause`, HUD/overhead status display) registered by `AureliaClientMod`.
+- `MuseCommands` registers `/muse status | autonomy <mode> | trust [on|off|status] | confirm [id] | deny [id] | join | leave | tp | unstuck` (`MuseCommands.java:40-96`).
+
+Citations: `src/main/java/dev/aurelia/config/AureliaConfig.java:18-262`, `src/main/java/dev/aurelia/config/AureliaClientConfig.java:1-41`, `src/main/java/dev/aurelia/command/MuseCommands.java:25-160`
+
+## Connected to
+
+- **owns:** `AureliaConfig.SPEC`, `AureliaClientConfig.SPEC`, `/muse` Brigadier tree
+- **owned-by:** [AureliaMod](aurelia-mod.md) (common config + commands) and [Client Module and Mixins](../companion/client-module-and-mixins.md) (client config)
+- **joins:** [BridgeState and EventQueue](bridge-state-and-events.md), [CompanionSessionManager](../companion/session-manager.md)
+- **looks-like-but-is-not:** [IdentityStore](../companion/identity-store.md) (`config/muse_identity.json` is JSON identity data, not a NeoForge `ModConfigSpec`)
+
+## If you change this
+
+- **Hits:** Adding a common config value requires passing its `resolved*` supplier from `AureliaMod.onServerStarted` into `CompanionSessionManager`; changing `/muse` subcommands affects operator rescue/confirmation workflows.
+- **Does not hit:** `BrainBridgeServer` HTTP routes (except `bridge.*` host/port/apiKey/timeout read at startup).
+
+## Surfaces
+
+| Surface | Role |
+|---|---|
+| Server / Singleplayer operator | edits `aurelia-common.toml` / `aurelia-client.toml` and runs `/muse` |
+| `AureliaMod` & `AureliaClientMod` | register specs and read resolved values |
+
+## See
+
+- Common Config: [AureliaConfig.java](../../../src/main/java/dev/aurelia/config/AureliaConfig.java)
+- Client Config: [AureliaClientConfig.java](../../../src/main/java/dev/aurelia/config/AureliaClientConfig.java)
+- Commands: [MuseCommands.java](../../../src/main/java/dev/aurelia/command/MuseCommands.java)

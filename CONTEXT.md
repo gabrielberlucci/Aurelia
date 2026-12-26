@@ -29,4 +29,4 @@ Rebuild indexes whenever notes or milestone statuses change:
 ## Naming & evolution
 
 - Milestone folders use kebab-case with a two-digit counter: `m00-bridge-poc`, `m01-neoforge-scaffold`.
-- Once the Java/mod codebase grows past easy scanning, add a `map/` System map shelf at the root rather than expanding `_shared/` into code documentation.
+- Codebase navigation and change-impact tracking live in [map/AGENTS.md](map/AGENTS.md) rather than expanding `_shared/` into code documentation.

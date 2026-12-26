@@ -7,6 +7,7 @@ Open-source Minecraft 1.21.1 (NeoForge) companion mod connecting the JVM engine 
 | Folder | What it holds |
 |---|---|
 | `CONTEXT.md` | pipeline flow, milestone lifecycle, and naming rules |
+| `map/` | codebase system map: live objects, runtime processes, and change-impact index |
 | `_shared/` | factory: canonical architecture, API contract, adapters, and roadmap |
 | `stages/` | repeatable delivery contracts (`01_spec`, `02_deliver`) |
 | `milestones/` | milestone records (`mNN-slug/`): brief, `spec.md`, `check.md`, `summary.md` |
@@ -20,6 +21,7 @@ Open-source Minecraft 1.21.1 (NeoForge) companion mod connecting the JVM engine 
 | orienting on the workflow | [CONTEXT.md](CONTEXT.md) | choose the active milestone |
 | checking project status | [milestones/_index.md](milestones/_index.md) | report status from disk |
 | looking up architecture or rules | [_shared/CONTEXT.md](_shared/CONTEXT.md) | load only relevant files |
+| mapping code or checking change impact | [map/AGENTS.md](map/AGENTS.md) | effects index or 1–3 cards |
 | committing or writing any repo doc/spec | [_shared/conventions.md](_shared/conventions.md) | English-only + Conventional Commits |
 | starting a new milestone | [milestones/CONTEXT.md](milestones/CONTEXT.md) | stamp from `_templates/milestone/` |
 | writing a milestone spec | [01_spec](stages/01_spec/CONTEXT.md) | human light check on `spec.md` |
