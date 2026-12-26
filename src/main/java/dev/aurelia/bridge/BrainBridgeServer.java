@@ -7,6 +7,7 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.WorldStateSerializer;
 
 import java.io.IOException;
@@ -167,6 +168,20 @@ public final class BrainBridgeServer implements AutoCloseable {
                     }
                     handleChatSend(exchange);
                 }
+                case "/identity" -> {
+                    if (!"PATCH".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleIdentityPatch(exchange);
+                }
+                case "/adapters/list" -> {
+                    if (!"GET".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleAdaptersList(exchange);
+                }
                 case "/autonomy" -> {
                     if (!"PATCH".equals(method)) {
                         sendError(exchange, 405, "Method not allowed", "method_not_allowed");
@@ -261,6 +276,7 @@ public final class BrainBridgeServer implements AutoCloseable {
         body.put("events", result.events());
         body.put("last_id", result.lastId());
         body.put("timed_out", result.timedOut());
+        body.put("world_paused", state.isWorldPaused());
         sendJson(exchange, 200, body);
     }
 
@@ -274,8 +290,15 @@ public final class BrainBridgeServer implements AutoCloseable {
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
                 .orElse(null);
+        String optionalStatus = getOptionalString(json, "status")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        if (optionalStatus != null && optionalStatus.length() > 64) {
+            throw new BadRequestException("status must be at most 64 characters");
+        }
 
-        String resolvedSender = executeOnServer(() -> worldOperations.broadcastChat(requestedSender, message));
+        String resolvedSender = executeOnServer(() -> worldOperations.broadcastChat(requestedSender, message, optionalStatus));
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("sender", resolvedSender);
@@ -288,6 +311,75 @@ public final class BrainBridgeServer implements AutoCloseable {
         body.put("message", message);
         body.put("event_id", event.id());
         sendJson(exchange, 200, body);
+    }
+
+    private void handleIdentityPatch(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String rawUsername = getOptionalString(json, "username").orElse(null);
+        String rawModel = getOptionalString(json, "model")
+                .or(() -> getOptionalString(json, "skin_model"))
+                .orElse(null);
+        String rawPngBase64 = getOptionalString(json, "png_base64").orElse(null);
+        String rawUrl = getOptionalString(json, "url").orElse(null);
+        String rawMojangUsername = getOptionalString(json, "mojang_username").orElse(null);
+        boolean clearSkin = getOptionalBoolean(json, "clear_skin").orElse(false);
+
+        if (json.has("skin") && !json.get("skin").isJsonNull()) {
+            if (!json.get("skin").isJsonObject()) {
+                throw new BadRequestException("skin must be a JSON object");
+            }
+            JsonObject skinObj = json.getAsJsonObject("skin");
+            if (rawModel == null) {
+                rawModel = getOptionalString(skinObj, "model").orElse(null);
+            }
+            if (rawPngBase64 == null) {
+                rawPngBase64 = getOptionalString(skinObj, "png_base64").orElse(null);
+            }
+            if (rawUrl == null) {
+                rawUrl = getOptionalString(skinObj, "url").orElse(null);
+            }
+            if (rawMojangUsername == null) {
+                rawMojangUsername = getOptionalString(skinObj, "mojang_username").orElse(null);
+            }
+            if (!clearSkin) {
+                clearSkin = getOptionalBoolean(skinObj, "clear").orElse(false);
+            }
+        }
+
+        IdentityValidator.ValidatedPatch patch;
+        try {
+            patch = IdentityValidator.validatePatch(
+                    rawUsername,
+                    rawModel,
+                    rawPngBase64,
+                    rawUrl,
+                    rawMojangUsername,
+                    clearSkin
+            );
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(e.getMessage());
+        }
+
+        BridgeState.IdentityUpdateResult result = executeOnServer(() -> worldOperations.updateIdentity(patch));
+
+        Map<String, Object> skinMap = new LinkedHashMap<>();
+        skinMap.put("source", result.skinSource());
+        skinMap.put("model", result.skinModel());
+        skinMap.put("has_value", result.hasSkinValue());
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("uuid", result.uuid());
+        body.put("username", result.username());
+        body.put("skin", skinMap);
+        body.put("companion_online", result.companionOnline());
+        body.put("event_id", result.eventId());
+        sendJson(exchange, 200, body);
+    }
+
+    private void handleAdaptersList(HttpExchange exchange) throws IOException {
+        Map<String, Object> adapters = executeOnServer(worldOperations::listAdapters);
+        sendJson(exchange, 200, adapters);
     }
 
     private void handleAutonomy(HttpExchange exchange) throws IOException {
@@ -373,6 +465,16 @@ public final class BrainBridgeServer implements AutoCloseable {
             throw new BadRequestException(key + " must be a string");
         }
         return Optional.of(json.get(key).getAsString());
+    }
+
+    private static Optional<Boolean> getOptionalBoolean(JsonObject json, String key) {
+        if (!json.has(key) || json.get(key).isJsonNull()) {
+            return Optional.empty();
+        }
+        if (!json.get(key).isJsonPrimitive() || !json.get(key).getAsJsonPrimitive().isBoolean()) {
+            throw new BadRequestException(key + " must be a boolean");
+        }
+        return Optional.of(json.get(key).getAsBoolean());
     }
 
     private static Map<String, String> parseQuery(String rawQuery) {

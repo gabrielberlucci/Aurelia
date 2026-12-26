@@ -2,6 +2,8 @@ package dev.aurelia.bridge;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.aurelia.adapter.AdapterRegistry;
+import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.WorldStateSerializer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,6 +34,10 @@ class BrainBridgeServerTest {
     private BridgeState state;
     private AtomicInteger executorCalls;
     private List<String> broadcastedChat;
+    private String currentUsername;
+    private String currentSkinSource;
+    private String currentSkinModel;
+    private AdapterRegistry adapterRegistry;
     private BrainBridgeServer server;
     private String baseUrl;
 
@@ -42,6 +48,18 @@ class BrainBridgeServerTest {
         state = new BridgeState("0.1.0", BridgeState.AutonomyMode.PARTNER, eventQueue);
         executorCalls = new AtomicInteger(0);
         broadcastedChat = new ArrayList<>();
+        currentUsername = "Muse";
+        currentSkinSource = "none";
+        currentSkinModel = "slim";
+        adapterRegistry = new AdapterRegistry(modId -> false);
+        adapterRegistry.register(
+                "ftbteams",
+                "ftbteams",
+                List.of("party_auto_create", "party_auto_invite", "party_auto_join"),
+                () -> {
+                    throw new AssertionError("Should not instantiate unloaded mod adapter");
+                }
+        );
 
         ServerExecutor fakeExecutor = new ServerExecutor() {
             @Override
@@ -95,11 +113,37 @@ class BrainBridgeServerTest {
             }
 
             @Override
+            public BridgeState.IdentityUpdateResult updateIdentity(IdentityValidator.ValidatedPatch patch) {
+                currentUsername = patch.username().orElse(currentUsername);
+                currentSkinSource = patch.skinSource().orElse(currentSkinSource);
+                currentSkinModel = patch.model().orElse(currentSkinModel);
+                boolean hasValue = !IdentityValidator.SOURCE_NONE.equals(currentSkinSource);
+                long eventId = eventQueue.publish("identity_updated", Map.of(
+                        "uuid", TEST_UUID,
+                        "username", currentUsername
+                )).id();
+                return new BridgeState.IdentityUpdateResult(
+                        TEST_UUID,
+                        currentUsername,
+                        currentSkinSource,
+                        currentSkinModel,
+                        hasValue,
+                        state.isCompanionOnline(),
+                        eventId
+                );
+            }
+
+            @Override
+            public Map<String, Object> listAdapters() {
+                return adapterRegistry.toResponseMap();
+            }
+
+            @Override
             public WorldStateSerializer.WorldStateData readWorldState() {
                 WorldStateSerializer.CompanionStateData companion = state.isCompanionOnline()
                         ? new WorldStateSerializer.CompanionStateData(
                                 TEST_UUID,
-                                "Muse",
+                                currentUsername,
                                 "minecraft:overworld",
                                 new WorldStateSerializer.Vec3Data(10.5, 64.0, -4.5),
                                 new WorldStateSerializer.RotationData(0.0, 0.0),
@@ -117,9 +161,10 @@ class BrainBridgeServerTest {
                                 List.of()
                         )
                         : null;
-                List<String> players = state.isCompanionOnline() ? List.of("Alice", "Muse") : List.of("Alice");
+                List<String> players = state.isCompanionOnline() ? List.of("Alice", currentUsername) : List.of("Alice");
                 return new WorldStateSerializer.WorldStateData(
                         state.isCompanionOnline(),
+                        state.isWorldPaused(),
                         state.autonomyMode().wireName(),
                         List.of("minecraft:overworld", "minecraft:the_nether"),
                         6000L,
@@ -132,10 +177,10 @@ class BrainBridgeServerTest {
             }
 
             @Override
-            public String broadcastChat(String requestedSender, String message) {
+            public String broadcastChat(String requestedSender, String message, String optionalStatus) {
                 String sender = (requestedSender != null && !requestedSender.isBlank())
                         ? requestedSender
-                        : (state.isCompanionOnline() ? "Muse" : "Aurelia");
+                        : (state.isCompanionOnline() ? currentUsername : "Aurelia");
                 broadcastedChat.add("<" + sender + "> " + message);
                 return sender;
             }
@@ -200,6 +245,75 @@ class BrainBridgeServerTest {
         assertTrue(response.body().contains("/session/join:"));
         assertTrue(response.body().contains("/session/leave:"));
         assertTrue(response.body().contains("/events/wait:"));
+        assertTrue(response.body().contains("/identity:"));
+        assertTrue(response.body().contains("/adapters/list:"));
+    }
+
+    @Test
+    void identityPatchValidatesAndPersistsWithoutChangingUuid() throws Exception {
+        HttpResponse<String> badName = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/identity"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"username\":\"ab\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badName.statusCode());
+
+        HttpResponse<String> ok = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/identity"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .method("PATCH", HttpRequest.BodyPublishers.ofString(
+                                "{\"username\":\"MusePrime\",\"mojang_username\":\"Notch\",\"model\":\"classic\"}"
+                        ))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, ok.statusCode());
+        JsonObject json = JsonParser.parseString(ok.body()).getAsJsonObject();
+        assertTrue(json.get("ok").getAsBoolean());
+        assertEquals(TEST_UUID, json.get("uuid").getAsString());
+        assertEquals("MusePrime", json.get("username").getAsString());
+        assertEquals("mojang_username", json.getAsJsonObject("skin").get("source").getAsString());
+        assertEquals("classic", json.getAsJsonObject("skin").get("model").getAsString());
+    }
+
+    @Test
+    void adaptersListAndWorldPausedReportingWorkOverHttp() throws Exception {
+        HttpResponse<String> adaptersResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/adapters/list"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, adaptersResp.statusCode());
+        JsonObject adaptersJson = JsonParser.parseString(adaptersResp.body()).getAsJsonObject();
+        assertEquals(0, adaptersJson.get("active_count").getAsInt());
+        assertEquals(1, adaptersJson.get("total_count").getAsInt());
+        assertEquals("ftbteams", adaptersJson.getAsJsonArray("adapters").get(0).getAsJsonObject().get("mod_id").getAsString());
+        assertFalse(adaptersJson.getAsJsonArray("adapters").get(0).getAsJsonObject().get("mod_loaded").getAsBoolean());
+
+        state.setWorldPaused(true);
+        HttpResponse<String> pausedState = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/state"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, pausedState.statusCode());
+        assertTrue(JsonParser.parseString(pausedState.body()).getAsJsonObject().get("world_paused").getAsBoolean());
+
+        HttpResponse<String> pausedWait = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/events/wait?since_id=0&timeout=1"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, pausedWait.statusCode());
+        assertTrue(JsonParser.parseString(pausedWait.body()).getAsJsonObject().get("world_paused").getAsBoolean());
     }
 
     @Test

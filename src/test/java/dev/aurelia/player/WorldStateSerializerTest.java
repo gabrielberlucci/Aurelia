@@ -19,6 +19,7 @@ class WorldStateSerializerTest {
     void serializesOfflineWorldStateWithNullCompanion() {
         WorldStateSerializer.WorldStateData offline = new WorldStateSerializer.WorldStateData(
                 false,
+                false,
                 "partner",
                 List.of("minecraft:overworld", "minecraft:the_nether"),
                 1000L,
@@ -31,6 +32,7 @@ class WorldStateSerializerTest {
 
         JsonObject json = JsonParser.parseString(WorldStateSerializer.toJson(offline)).getAsJsonObject();
         assertFalse(json.get("companion_online").getAsBoolean());
+        assertFalse(json.get("world_paused").getAsBoolean());
         assertEquals("partner", json.get("autonomy_mode").getAsString());
         assertEquals("clear", json.get("weather").getAsString());
         assertEquals(1000L, json.get("day_time").getAsLong());
@@ -90,6 +92,7 @@ class WorldStateSerializerTest {
 
         WorldStateSerializer.WorldStateData online = new WorldStateSerializer.WorldStateData(
                 true,
+                true,
                 "assist",
                 List.of("minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"),
                 6000L,
@@ -102,6 +105,7 @@ class WorldStateSerializerTest {
 
         JsonObject root = JsonParser.parseString(WorldStateSerializer.toJson(online)).getAsJsonObject();
         assertTrue(root.get("companion_online").getAsBoolean());
+        assertTrue(root.get("world_paused").getAsBoolean());
         assertEquals("rain", root.get("weather").getAsString());
 
         JsonObject c = root.getAsJsonObject("companion");

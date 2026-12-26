@@ -1,5 +1,6 @@
 package dev.aurelia.bridge;
 
+import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.WorldStateSerializer;
 
 import java.util.LinkedHashMap;
@@ -20,6 +21,7 @@ public final class BridgeState {
     private final AtomicReference<AutonomyMode> autonomyMode;
     private final AtomicBoolean serverRunning = new AtomicBoolean(false);
     private final AtomicBoolean companionOnline = new AtomicBoolean(false);
+    private final AtomicBoolean worldPaused = new AtomicBoolean(false);
     private final AtomicReference<String> bindAddress = new AtomicReference<>("stopped");
 
     public BridgeState(String modVersion, AutonomyMode initialAutonomy, EventQueue eventQueue) {
@@ -73,6 +75,26 @@ public final class BridgeState {
 
     public void setCompanionOnline(boolean online) {
         companionOnline.set(online);
+    }
+
+    /**
+     * Returns whether the Singleplayer integrated server is currently paused
+     * (only {@code true} when {@code client.antiPause} is disabled and a pause screen is active).
+     */
+    public boolean isWorldPaused() {
+        return worldPaused.get();
+    }
+
+    /**
+     * Updates the Singleplayer pause flag and emits a {@code world_pause_changed} event on transition.
+     */
+    public void setWorldPaused(boolean paused) {
+        boolean previous = worldPaused.getAndSet(paused);
+        if (previous != paused) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("world_paused", paused);
+            eventQueue.publish("world_pause_changed", payload);
+        }
     }
 
     public String bindAddress() {
@@ -138,6 +160,17 @@ public final class BridgeState {
     ) {
     }
 
+    public record IdentityUpdateResult(
+            String uuid,
+            String username,
+            String skinSource,
+            String skinModel,
+            boolean hasSkinValue,
+            boolean companionOnline,
+            long eventId
+    ) {
+    }
+
     /**
      * World-touching callbacks invoked via {@link ServerExecutor} on the Minecraft server thread.
      */
@@ -146,8 +179,12 @@ public final class BridgeState {
 
         SessionLeaveResult leaveCompanion();
 
+        IdentityUpdateResult updateIdentity(IdentityValidator.ValidatedPatch patch);
+
+        Map<String, Object> listAdapters();
+
         WorldStateSerializer.WorldStateData readWorldState();
 
-        String broadcastChat(String requestedSender, String message);
+        String broadcastChat(String requestedSender, String message, String optionalStatus);
     }
 }

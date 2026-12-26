@@ -1,21 +1,50 @@
 package dev.aurelia.client;
 
 import dev.aurelia.AureliaMod;
+import dev.aurelia.config.AureliaClientConfig;
+import dev.aurelia.network.AureliaPayloads;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.common.NeoForge;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * Dist-isolated optional client entrypoint for Aurelia.
- * Client-only features (anti-pause, HUD status, ghost preview, vision capture) attach here in later milestones.
+ * Wires client config, custom skin caching, Singleplayer anti-pause, and subtle overhead/HUD status overlays.
  */
 @Mod(value = AureliaMod.MOD_ID, dist = Dist.CLIENT)
 public final class AureliaClientMod {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(AureliaMod.MOD_ID + "-client");
 
-    public AureliaClientMod() {
-        LOGGER.info("Aurelia {} client module initialized", AureliaMod.MOD_VERSION);
+    public AureliaClientMod(IEventBus modEventBus, ModContainer modContainer) {
+        modContainer.registerConfig(ModConfig.Type.CLIENT, AureliaClientConfig.SPEC);
+
+        AureliaPayloads.registerClientHandlers(
+                CompanionSkinCache::applyIdentitySync,
+                payload -> {
+                    AntiPauseHandler.onStatusSync(payload);
+                    CompanionHudOverlay.onStatusSync(payload);
+                }
+        );
+
+        modEventBus.addListener(CompanionHudOverlay::onRegisterGuiLayers);
+
+        NeoForge.EVENT_BUS.addListener(AntiPauseHandler::onClientPauseChangePost);
+        NeoForge.EVENT_BUS.addListener(CompanionHudOverlay::onRenderNameTag);
+        NeoForge.EVENT_BUS.addListener(this::onClientLoggingOut);
+
+        LOGGER.info("Aurelia {} client module initialized (anti-pause, skin cache, status HUD)", AureliaMod.MOD_VERSION);
+    }
+
+    private void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        AntiPauseHandler.onLoggingOut(event);
+        CompanionSkinCache.clear();
+        CompanionHudOverlay.clear();
     }
 }

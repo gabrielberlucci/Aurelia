@@ -95,6 +95,72 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /identity:
+    patch:
+      operationId: updateIdentity
+      summary: Update Muse's display username and/or custom skin
+      description: >
+        Updates Muse's display username (3-16 valid characters) and/or custom skin
+        (64x64 PNG base64 <= 64 KB, image URL, or Mojang username + slim/classic model),
+        persists to config/muse_identity.json, and broadcasts live updates to connected clients
+        without changing her fixed UUID or losing inventory/team state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IdentityPatchRequest"
+      responses:
+        "200":
+          description: Identity persisted and synchronized to clients.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityResponse"
+        "400":
+          description: Invalid username, model, URL, or PNG payload.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Missing or invalid X-Muse-Api-Key header.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Minecraft server is not currently available.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /adapters/list:
+    get:
+      operationId: listAdapters
+      summary: List registered optional mod adapters
+      description: >
+        Returns all registered MuseModAdapter entries, target NeoForge mod IDs, mod loaded state,
+        active status, capabilities, and isolated initialization errors if any.
+      responses:
+        "200":
+          description: Current adapter registry status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdaptersListResponse"
+        "401":
+          description: Missing or invalid X-Muse-Api-Key header.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Minecraft server is not currently available.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /events/wait:
     get:
       operationId: waitForEvents
@@ -165,6 +231,10 @@ paths:
                 sender:
                   type: string
                   description: Optional display prefix override.
+                status:
+                  type: string
+                  maxLength: 64
+                  description: Optional HUD/overhead status indicator label (e.g., idle, thinking..., chatting).
       responses:
         "200":
           description: Message broadcast successfully.
@@ -548,6 +618,7 @@ components:
         - events
         - last_id
         - timed_out
+        - world_paused
       properties:
         events:
           type: array
@@ -558,6 +629,112 @@ components:
           format: int64
         timed_out:
           type: boolean
+        world_paused:
+          type: boolean
+    IdentityPatchRequest:
+      type: object
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 16
+          pattern: "^[A-Za-z0-9_]{3,16}$"
+        model:
+          type: string
+          enum: [slim, classic]
+        png_base64:
+          type: string
+          description: Base64-encoded 64x64 PNG skin image (decoded size <= 64 KB).
+        url:
+          type: string
+          format: uri
+          description: HTTP or HTTPS URL pointing to a 64x64 PNG skin.
+        mojang_username:
+          type: string
+          minLength: 3
+          maxLength: 16
+          pattern: "^[A-Za-z0-9_]{3,16}$"
+        clear_skin:
+          type: boolean
+          description: Clears any custom skin and reverts to the default UUID skin.
+    IdentitySkinSummary:
+      type: object
+      required:
+        - source
+        - model
+        - has_value
+      properties:
+        source:
+          type: string
+          enum: [none, png_base64, url, mojang_username]
+        model:
+          type: string
+          enum: [slim, classic]
+        has_value:
+          type: boolean
+    IdentityResponse:
+      type: object
+      required:
+        - ok
+        - uuid
+        - username
+        - skin
+        - companion_online
+        - event_id
+      properties:
+        ok:
+          type: boolean
+        uuid:
+          type: string
+        username:
+          type: string
+        skin:
+          $ref: "#/components/schemas/IdentitySkinSummary"
+        companion_online:
+          type: boolean
+        event_id:
+          type: integer
+          format: int64
+    AdapterStatus:
+      type: object
+      required:
+        - id
+        - mod_id
+        - mod_loaded
+        - active
+        - capabilities
+        - error
+      properties:
+        id:
+          type: string
+        mod_id:
+          type: string
+        mod_loaded:
+          type: boolean
+        active:
+          type: boolean
+        capabilities:
+          type: array
+          items:
+            type: string
+        error:
+          type: string
+          nullable: true
+    AdaptersListResponse:
+      type: object
+      required:
+        - adapters
+        - active_count
+        - total_count
+      properties:
+        adapters:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdapterStatus"
+        active_count:
+          type: integer
+        total_count:
+          type: integer
     ChatSendResponse:
       type: object
       required:
@@ -598,6 +775,7 @@ components:
       type: object
       required:
         - companion_online
+        - world_paused
         - autonomy_mode
         - dimensions
         - day_time
@@ -608,6 +786,8 @@ components:
         - companion
       properties:
         companion_online:
+          type: boolean
+        world_paused:
           type: boolean
         autonomy_mode:
           type: string

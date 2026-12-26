@@ -26,6 +26,7 @@ public final class WorldStateSerializer {
     public static Map<String, Object> toResponseMap(WorldStateData data) {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("companion_online", data.companionOnline());
+        root.put("world_paused", data.worldPaused());
         root.put("autonomy_mode", data.autonomyMode());
         root.put("dimensions", data.dimensions());
         root.put("day_time", data.dayTime());
@@ -164,6 +165,7 @@ public final class WorldStateSerializer {
 
     public record WorldStateData(
             boolean companionOnline,
+            boolean worldPaused,
             String autonomyMode,
             List<String> dimensions,
             long dayTime,

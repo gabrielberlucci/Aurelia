@@ -1,16 +1,20 @@
 package dev.aurelia;
 
+import dev.aurelia.adapter.AdapterRegistry;
 import dev.aurelia.bridge.BrainBridgeServer;
 import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.bridge.EventQueue;
 import dev.aurelia.bridge.ServerExecutor;
 import dev.aurelia.command.MuseCommands;
 import dev.aurelia.config.AureliaConfig;
+import dev.aurelia.network.AureliaPayloads;
 import dev.aurelia.player.CompanionSessionManager;
 import dev.aurelia.player.IdentityStore;
+import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.player.WorldStateSerializer;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
@@ -21,6 +25,8 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.ServerChatEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -44,26 +50,44 @@ public final class AureliaMod {
     public static final String IDENTITY_FILE_NAME = "muse_identity.json";
     private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
+    private static volatile BridgeState activeBridgeState;
+
     private final BridgeState bridgeState = new BridgeState(
             MOD_VERSION,
             BridgeState.AutonomyMode.PARTNER,
             new EventQueue()
     );
+    private final AdapterRegistry adapterRegistry = new AdapterRegistry();
     private BrainBridgeServer bridgeServer;
     private CompanionSessionManager sessionManager;
 
     public AureliaMod(IEventBus modEventBus, ModContainer modContainer) {
+        activeBridgeState = bridgeState;
         modContainer.registerConfig(ModConfig.Type.COMMON, AureliaConfig.SPEC);
+        modEventBus.addListener(AureliaPayloads::onRegisterPayloadHandlers);
 
         NeoForge.EVENT_BUS.addListener(this::onRegisterCommands);
         NeoForge.EVENT_BUS.addListener(this::onServerStarted);
         NeoForge.EVENT_BUS.addListener(this::onServerStopping);
         NeoForge.EVENT_BUS.addListener(this::onServerTickPost);
         NeoForge.EVENT_BUS.addListener(this::onServerChat);
+        NeoForge.EVENT_BUS.addListener(this::onPlayerLoggedIn);
+        NeoForge.EVENT_BUS.addListener(this::onEntityInteract);
         NeoForge.EVENT_BUS.addListener(this::onLivingDamagePost);
         NeoForge.EVENT_BUS.addListener(this::onLivingDeath);
 
         LOGGER.info("Aurelia {} initialized (server-safe core)", MOD_VERSION);
+    }
+
+    /**
+     * Dist-safe hook invoked by the optional client module in Singleplayer whenever the integrated
+     * server genuinely pauses or resumes (when {@code client.antiPause} is disabled).
+     */
+    public static void onClientPauseStateChanged(boolean paused) {
+        BridgeState state = activeBridgeState;
+        if (state != null) {
+            state.setWorldPaused(paused);
+        }
     }
 
     private void onRegisterCommands(RegisterCommandsEvent event) {
@@ -72,7 +96,9 @@ public final class AureliaMod {
 
     private void onServerStarted(ServerStartedEvent event) {
         MinecraftServer server = event.getServer();
+        bridgeState.setWorldPaused(false);
         bridgeState.setAutonomyMode(AureliaConfig.resolvedAutonomyMode(), "config");
+        adapterRegistry.registerBuiltins();
 
         Path identityPath = FMLPaths.CONFIGDIR.get().resolve(IDENTITY_FILE_NAME);
         IdentityStore identityStore = new IdentityStore(identityPath);
@@ -82,8 +108,10 @@ public final class AureliaMod {
                 server,
                 identityStore,
                 bridgeState,
+                adapterRegistry,
                 AureliaConfig::resolvedMaxChunkRadius,
-                AureliaConfig::resolvedNearbyScanRadius
+                AureliaConfig::resolvedNearbyScanRadius,
+                AureliaConfig::resolvedBedSearchRadius
         );
 
         if (!AureliaConfig.BRIDGE_ENABLED.get()) {
@@ -97,7 +125,7 @@ public final class AureliaMod {
         String apiKey = AureliaConfig.ensureApiKey();
 
         ServerExecutor serverExecutor = ServerExecutor.of(server, timeoutMs);
-        BridgeState.WorldOperations worldOperations = new MinecraftWorldOperations(sessionManager);
+        BridgeState.WorldOperations worldOperations = new MinecraftWorldOperations(sessionManager, adapterRegistry);
 
         bridgeServer = new BrainBridgeServer(host, port, apiKey, bridgeState, serverExecutor, worldOperations);
         try {
@@ -114,6 +142,7 @@ public final class AureliaMod {
     }
 
     private void onServerStopping(ServerStoppingEvent event) {
+        bridgeState.setWorldPaused(false);
         if (sessionManager != null) {
             sessionManager.leave("server_stopping");
             sessionManager = null;
@@ -135,11 +164,26 @@ public final class AureliaMod {
         if (event.getPlayer() instanceof SyntheticPlayer) {
             return;
         }
+        if (sessionManager != null) {
+            sessionManager.onRealPlayerChat(event.getPlayer());
+        }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("player", event.getUsername());
         payload.put("uuid", event.getPlayer().getUUID().toString());
         payload.put("message", event.getRawText());
         bridgeState.eventQueue().publish("player_chat", payload);
+    }
+
+    private void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        if (sessionManager != null && event.getEntity() instanceof ServerPlayer serverPlayer) {
+            sessionManager.onRealPlayerLoggedIn(serverPlayer);
+        }
+    }
+
+    private void onEntityInteract(PlayerInteractEvent.EntityInteract event) {
+        if (sessionManager != null) {
+            sessionManager.onEntityInteract(event);
+        }
     }
 
     private void onLivingDamagePost(LivingDamageEvent.Post event) {
@@ -157,9 +201,11 @@ public final class AureliaMod {
     private static final class MinecraftWorldOperations implements BridgeState.WorldOperations {
 
         private final CompanionSessionManager sessionManager;
+        private final AdapterRegistry adapterRegistry;
 
-        private MinecraftWorldOperations(CompanionSessionManager sessionManager) {
+        private MinecraftWorldOperations(CompanionSessionManager sessionManager, AdapterRegistry adapterRegistry) {
             this.sessionManager = sessionManager;
+            this.adapterRegistry = adapterRegistry;
         }
 
         @Override
@@ -173,13 +219,23 @@ public final class AureliaMod {
         }
 
         @Override
+        public BridgeState.IdentityUpdateResult updateIdentity(IdentityValidator.ValidatedPatch patch) {
+            return sessionManager.updateIdentity(patch);
+        }
+
+        @Override
+        public Map<String, Object> listAdapters() {
+            return adapterRegistry.toResponseMap();
+        }
+
+        @Override
         public WorldStateSerializer.WorldStateData readWorldState() {
             return sessionManager.captureWorldState();
         }
 
         @Override
-        public String broadcastChat(String requestedSender, String message) {
-            return sessionManager.broadcastChat(requestedSender, message);
+        public String broadcastChat(String requestedSender, String message, String optionalStatus) {
+            return sessionManager.broadcastChat(requestedSender, message, optionalStatus);
         }
     }
 }

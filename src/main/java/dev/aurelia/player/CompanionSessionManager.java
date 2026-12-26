@@ -1,8 +1,11 @@
 package dev.aurelia.player;
 
 import com.mojang.authlib.GameProfile;
+import dev.aurelia.adapter.AdapterRegistry;
 import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.bridge.EventQueue;
+import dev.aurelia.network.AureliaPayloads;
+import dev.aurelia.network.IdentitySyncPayload;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -31,6 +34,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.EventHooks;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -67,6 +71,8 @@ public final class CompanionSessionManager {
     private final MinecraftServer server;
     private final IdentityStore identityStore;
     private final BridgeState bridgeState;
+    private final AdapterRegistry adapterRegistry;
+    private final CompanionCoopHandler coopHandler;
     private final IntSupplier maxChunkRadiusSupplier;
     private final IntSupplier nearbyScanRadiusSupplier;
 
@@ -79,14 +85,18 @@ public final class CompanionSessionManager {
             MinecraftServer server,
             IdentityStore identityStore,
             BridgeState bridgeState,
+            AdapterRegistry adapterRegistry,
             IntSupplier maxChunkRadiusSupplier,
-            IntSupplier nearbyScanRadiusSupplier
+            IntSupplier nearbyScanRadiusSupplier,
+            IntSupplier bedSearchRadiusSupplier
     ) {
         this.server = Objects.requireNonNull(server, "server");
         this.identityStore = Objects.requireNonNull(identityStore, "identityStore");
         this.bridgeState = Objects.requireNonNull(bridgeState, "bridgeState");
+        this.adapterRegistry = Objects.requireNonNull(adapterRegistry, "adapterRegistry");
         this.maxChunkRadiusSupplier = Objects.requireNonNull(maxChunkRadiusSupplier, "maxChunkRadiusSupplier");
         this.nearbyScanRadiusSupplier = Objects.requireNonNull(nearbyScanRadiusSupplier, "nearbyScanRadiusSupplier");
+        this.coopHandler = new CompanionCoopHandler(server, Objects.requireNonNull(bedSearchRadiusSupplier, "bedSearchRadiusSupplier"));
     }
 
     public boolean isOnline() {
@@ -105,7 +115,7 @@ public final class CompanionSessionManager {
     public String activeUsername() {
         SyntheticPlayer player = activePlayer();
         if (player != null) {
-            return player.getGameProfile().getName();
+            return player.companionUsername();
         }
         return identityStore.current().username();
     }
@@ -121,7 +131,7 @@ public final class CompanionSessionManager {
                     true,
                     true,
                     existing.getUUID().toString(),
-                    existing.getGameProfile().getName(),
+                    existing.companionUsername(),
                     existing.serverLevel().dimension().location().toString(),
                     round2(existing.getX()),
                     round2(existing.getY()),
@@ -141,6 +151,11 @@ public final class CompanionSessionManager {
         }
 
         bridgeState.setCompanionOnline(true);
+
+        // Sync identity/skin, expressions, HUD status, and optional mod adapters (e.g., FTB Teams)
+        AureliaPayloads.broadcastToRealPlayers(server, IdentitySyncPayload.fromProfile(profile));
+        coopHandler.onCompanionJoined(spawned);
+        adapterRegistry.dispatchCompanionJoin(spawned, server);
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("uuid", profile.uuid().toString());
@@ -207,6 +222,9 @@ public final class CompanionSessionManager {
         activeConnection = null;
         bridgeState.setCompanionOnline(false);
 
+        adapterRegistry.dispatchCompanionLeave(player, server);
+        coopHandler.onCompanionLeft(profile.uuid());
+
         try {
             server.getPlayerList().remove(player);
         } catch (Throwable t) {
@@ -263,6 +281,94 @@ public final class CompanionSessionManager {
             return;
         }
         player.tickSyntheticServer();
+        coopHandler.tick(player);
+    }
+
+    /**
+     * Synchronizes identity/skin and HUD status to a newly logged-in real player and notifies
+     * optional adapters (such as {@code FtbTeamsAdapter}) if Muse is already online.
+     */
+    public void onRealPlayerLoggedIn(ServerPlayer realPlayer) {
+        if (realPlayer == null || realPlayer instanceof SyntheticPlayer) {
+            return;
+        }
+        IdentityStore.IdentityProfile profile = identityStore.current();
+        AureliaPayloads.sendToRealPlayer(realPlayer, IdentitySyncPayload.fromProfile(profile));
+        SyntheticPlayer companion = activePlayer();
+        coopHandler.syncStatusToPlayer(realPlayer, profile.uuid(), companion != null);
+        if (companion != null) {
+            adapterRegistry.dispatchRealPlayerJoin(realPlayer, companion, server);
+        }
+    }
+
+    /**
+     * Reacts to a real player's chat message (turns Muse's head toward them and pulses {@code thinking...}).
+     */
+    public void onRealPlayerChat(ServerPlayer speaker) {
+        SyntheticPlayer companion = activePlayer();
+        if (companion != null && speaker != null && !(speaker instanceof SyntheticPlayer)) {
+            coopHandler.onRealPlayerChat(companion, speaker);
+        }
+    }
+
+    /**
+     * Opens Muse's server-backed handoff inventory UI when a real player right-clicks her.
+     */
+    public void onEntityInteract(PlayerInteractEvent.EntityInteract event) {
+        coopHandler.onEntityInteract(event, activePlayer());
+    }
+
+    /**
+     * Applies a validated {@code PATCH /identity} update, persists it to {@code config/muse_identity.json}
+     * without changing Muse's fixed UUID, refreshes display names live, and syncs connected clients.
+     */
+    public BridgeState.IdentityUpdateResult updateIdentity(IdentityValidator.ValidatedPatch patch) {
+        IdentityStore.IdentityProfile current = identityStore.current();
+        String nextUsername = patch.username().orElse(current.username());
+        String nextSource = patch.skinSource().orElse(current.skin().source());
+        String nextValue = patch.skinValue().orElse(current.skin().value());
+        String nextModel = patch.model().orElse(current.skin().model());
+
+        IdentityStore.IdentityProfile updated = identityStore.updateProfile(
+                nextUsername,
+                new IdentityStore.SkinProfile(nextSource, nextValue, nextModel)
+        );
+
+        SyntheticPlayer companion = activePlayer();
+        if (companion != null && !companion.companionUsername().equals(updated.username())) {
+            companion.updateDisplayUsername(updated.username());
+        }
+
+        AureliaPayloads.broadcastToRealPlayers(server, IdentitySyncPayload.fromProfile(updated));
+
+        boolean hasSkinValue = !IdentityValidator.SOURCE_NONE.equals(updated.skin().source())
+                && !updated.skin().value().isBlank();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("uuid", updated.uuid().toString());
+        payload.put("username", updated.username());
+        payload.put("skin_source", updated.skin().source());
+        payload.put("skin_model", updated.skin().model());
+        payload.put("has_skin_value", hasSkinValue);
+        payload.put("companion_online", companion != null);
+        EventQueue.BridgeEvent event = bridgeState.eventQueue().publish("identity_updated", payload);
+
+        LOGGER.info(
+                "Updated companion identity uuid={} username={} skinSource={} model={}",
+                updated.uuid(),
+                updated.username(),
+                updated.skin().source(),
+                updated.skin().model()
+        );
+
+        return new BridgeState.IdentityUpdateResult(
+                updated.uuid().toString(),
+                updated.username(),
+                updated.skin().source(),
+                updated.skin().model(),
+                hasSkinValue,
+                companion != null,
+                event.id()
+        );
     }
 
     public void onLivingDamage(LivingDamageEvent.Post event) {
@@ -276,7 +382,7 @@ public final class CompanionSessionManager {
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("uuid", player.getUUID().toString());
-        payload.put("username", player.getGameProfile().getName());
+        payload.put("username", player.companionUsername());
         payload.put("amount", round2(damage));
         payload.put("health", round2(player.getHealth()));
         payload.put("max_health", round2(player.getMaxHealth()));
@@ -298,7 +404,7 @@ public final class CompanionSessionManager {
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("uuid", player.getUUID().toString());
-        payload.put("username", player.getGameProfile().getName());
+        payload.put("username", player.companionUsername());
         payload.put("damage_source", event.getSource().getMsgId());
         payload.put("message", player.getCombatTracker().getDeathMessage().getString());
         payload.put("dimension", player.serverLevel().dimension().location().toString());
@@ -393,7 +499,9 @@ public final class CompanionSessionManager {
                 : overworld.isRaining() ? "rain" : "clear";
 
         List<String> onlinePlayers = server.getPlayerList().getPlayers().stream()
-                .map(player -> player.getGameProfile().getName())
+                .map(player -> player instanceof SyntheticPlayer sp
+                        ? sp.companionUsername()
+                        : player.getGameProfile().getName())
                 .toList();
 
         SyntheticPlayer companion = activePlayer();
@@ -403,6 +511,7 @@ public final class CompanionSessionManager {
 
         return new WorldStateSerializer.WorldStateData(
                 companionData != null,
+                bridgeState.isWorldPaused(),
                 bridgeState.autonomyMode().wireName(),
                 dimensions,
                 dayTime,
@@ -415,14 +524,16 @@ public final class CompanionSessionManager {
     }
 
     /**
-     * Broadcasts an in-game chat message attributed to Muse (or the specified sender).
+     * Broadcasts an in-game chat message attributed to Muse (or the specified sender) and updates
+     * her HUD/overhead status label.
      */
-    public String broadcastChat(@Nullable String requestedSender, String message) {
+    public String broadcastChat(@Nullable String requestedSender, String message, @Nullable String optionalStatus) {
         String sender = (requestedSender != null && !requestedSender.isBlank())
                 ? requestedSender.trim()
                 : (isOnline() ? activeUsername() : "Aurelia");
         Component component = Component.literal("<" + sender + "> " + message);
         server.getPlayerList().broadcastSystemMessage(component, false);
+        coopHandler.onCompanionChatSent(activePlayer(), optionalStatus);
         return sender;
     }
 
@@ -502,7 +613,7 @@ public final class CompanionSessionManager {
 
         return new WorldStateSerializer.CompanionStateData(
                 companion.getUUID().toString(),
-                companion.getGameProfile().getName(),
+                companion.companionUsername(),
                 dimension,
                 position,
                 rotation,

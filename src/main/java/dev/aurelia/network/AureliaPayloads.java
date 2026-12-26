@@ -1,0 +1,100 @@
+package dev.aurelia.network;
+
+import dev.aurelia.player.SyntheticPlayer;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.function.Consumer;
+
+/**
+ * Registers Aurelia's optional S2C {@link CustomPacketPayload} channels and provides
+ * dist-safe client handler hooks and server broadcast helpers.
+ */
+public final class AureliaPayloads {
+
+    public static final String PROTOCOL_VERSION = "1";
+    private static final Logger LOGGER = LoggerFactory.getLogger("aurelia-network");
+
+    private static volatile Consumer<IdentitySyncPayload> identityClientHandler;
+    private static volatile Consumer<StatusSyncPayload> statusClientHandler;
+
+    private AureliaPayloads() {
+    }
+
+    /**
+     * Called strictly from the dist-isolated client entrypoint ({@code AureliaClientMod})
+     * so common/server classes never reference client-only types.
+     */
+    public static void registerClientHandlers(
+            Consumer<IdentitySyncPayload> identityHandler,
+            Consumer<StatusSyncPayload> statusHandler
+    ) {
+        identityClientHandler = identityHandler;
+        statusClientHandler = statusHandler;
+    }
+
+    public static void onRegisterPayloadHandlers(RegisterPayloadHandlersEvent event) {
+        PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION).optional();
+        registrar.playToClient(
+                IdentitySyncPayload.TYPE,
+                IdentitySyncPayload.STREAM_CODEC,
+                AureliaPayloads::handleIdentitySync
+        );
+        registrar.playToClient(
+                StatusSyncPayload.TYPE,
+                StatusSyncPayload.STREAM_CODEC,
+                AureliaPayloads::handleStatusSync
+        );
+    }
+
+    private static void handleIdentitySync(IdentitySyncPayload payload, IPayloadContext context) {
+        Consumer<IdentitySyncPayload> handler = identityClientHandler;
+        if (handler == null) {
+            return;
+        }
+        context.enqueueWork(() -> handler.accept(payload));
+    }
+
+    private static void handleStatusSync(StatusSyncPayload payload, IPayloadContext context) {
+        Consumer<StatusSyncPayload> handler = statusClientHandler;
+        if (handler == null) {
+            return;
+        }
+        context.enqueueWork(() -> handler.accept(payload));
+    }
+
+    /**
+     * Sends an optional S2C payload to a single real player if their client supports the channel.
+     */
+    public static void sendToRealPlayer(ServerPlayer player, CustomPacketPayload payload) {
+        if (player == null || player instanceof SyntheticPlayer || player.connection == null) {
+            return;
+        }
+        try {
+            if (player.connection.hasChannel(payload.type())) {
+                PacketDistributor.sendToPlayer(player, payload);
+            }
+        } catch (Throwable t) {
+            LOGGER.debug("Skipping payload {} for player {}: {}", payload.type().id(), player.getGameProfile().getName(), t.getMessage());
+        }
+    }
+
+    /**
+     * Broadcasts an optional S2C payload to all connected real players whose clients support the channel.
+     */
+    public static void broadcastToRealPlayers(MinecraftServer server, CustomPacketPayload payload) {
+        if (server == null || server.getPlayerList() == null) {
+            return;
+        }
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            sendToRealPlayer(player, payload);
+        }
+    }
+}

@@ -24,6 +24,7 @@ public final class AureliaConfig {
     public static final ModConfigSpec.ConfigValue<String> AUTONOMY_DEFAULT_MODE;
     public static final ModConfigSpec.IntValue PLAYER_MAX_CHUNK_RADIUS;
     public static final ModConfigSpec.IntValue PLAYER_NEARBY_SCAN_RADIUS;
+    public static final ModConfigSpec.IntValue COOP_BED_SEARCH_RADIUS;
 
     public static final ModConfigSpec SPEC;
 
@@ -72,6 +73,14 @@ public final class AureliaConfig {
 
         BUILDER.pop();
 
+        BUILDER.push("coop");
+
+        COOP_BED_SEARCH_RADIUS = BUILDER
+                .comment("Radius in blocks to search for a free bed when a real player sleeps while Muse is nearby.")
+                .defineInRange("bedSearchRadius", 16, 2, 64);
+
+        BUILDER.pop();
+
         SPEC = BUILDER.build();
     }
 
@@ -106,5 +115,9 @@ public final class AureliaConfig {
 
     public static int resolvedNearbyScanRadius() {
         return Math.clamp(PLAYER_NEARBY_SCAN_RADIUS.get(), 8, 128);
+    }
+
+    public static int resolvedBedSearchRadius() {
+        return Math.clamp(COOP_BED_SEARCH_RADIUS.get(), 2, 64);
     }
 }

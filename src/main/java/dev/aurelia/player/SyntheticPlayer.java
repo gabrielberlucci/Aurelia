@@ -2,6 +2,8 @@ package dev.aurelia.player;
 
 import com.mojang.authlib.GameProfile;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
@@ -16,6 +18,8 @@ import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.IntSupplier;
 
@@ -29,6 +33,7 @@ public final class SyntheticPlayer extends ServerPlayer {
     public static final int MAX_CHUNK_RADIUS = 10;
 
     private final IntSupplier maxChunkRadiusSupplier;
+    private String displayUsername;
     private boolean pendingRespawn = false;
 
     public SyntheticPlayer(
@@ -40,7 +45,49 @@ public final class SyntheticPlayer extends ServerPlayer {
     ) {
         super(server, level, profile, clientInformation);
         this.maxChunkRadiusSupplier = Objects.requireNonNull(maxChunkRadiusSupplier, "maxChunkRadiusSupplier");
+        this.displayUsername = profile.getName();
         this.setInvulnerable(false);
+    }
+
+    /**
+     * Returns Muse's current live display username (updated immediately on {@code PATCH /identity}
+     * without changing her immutable UUID or forcing a reconnect).
+     */
+    public String companionUsername() {
+        return displayUsername;
+    }
+
+    /**
+     * Updates Muse's display name live across entity nameplates and connected clients' tab lists.
+     */
+    public void updateDisplayUsername(String newUsername) {
+        if (newUsername == null || newUsername.isBlank()) {
+            return;
+        }
+        this.displayUsername = newUsername.trim();
+        this.refreshDisplayName();
+        this.refreshTabListName();
+        if (this.server != null && this.server.getPlayerList() != null) {
+            ClientboundPlayerInfoUpdatePacket packet = new ClientboundPlayerInfoUpdatePacket(
+                    EnumSet.of(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME),
+                    List.of(this)
+            );
+            for (ServerPlayer viewer : this.server.getPlayerList().getPlayers()) {
+                if (!(viewer instanceof SyntheticPlayer) && viewer.connection != null) {
+                    viewer.connection.send(packet);
+                }
+            }
+        }
+    }
+
+    @Override
+    public Component getName() {
+        return Component.literal(this.displayUsername);
+    }
+
+    @Override
+    public Component getTabListDisplayName() {
+        return Component.literal(this.displayUsername);
     }
 
     @Override

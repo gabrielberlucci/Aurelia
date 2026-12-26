@@ -1,0 +1,17 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.aurelia.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "SleepStatusMixin"
+  ],
+  "client": [
+    "client.MinecraftAntiPauseMixin",
+    "client.AbstractClientPlayerSkinMixin",
+    "client.PlayerInfoSkinMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
