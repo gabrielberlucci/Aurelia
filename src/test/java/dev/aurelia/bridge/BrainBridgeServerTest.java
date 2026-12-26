@@ -2,6 +2,7 @@ package dev.aurelia.bridge;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.aurelia.player.WorldStateSerializer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class BrainBridgeServerTest {
 
     private static final String API_KEY = "test-secret-key-123";
+    private static final String TEST_UUID = "11111111-2222-3333-4444-555555555555";
 
     private HttpClient client;
     private EventQueue eventQueue;
@@ -56,19 +58,86 @@ class BrainBridgeServerTest {
 
         BridgeState.WorldOperations fakeWorld = new BridgeState.WorldOperations() {
             @Override
-            public BridgeState.WorldSnapshot readWorldState() {
-                return new BridgeState.WorldSnapshot(
-                        List.of("minecraft:overworld", "minecraft:the_nether"),
-                        6000L,
-                        12345L,
-                        "clear",
-                        List.of("Alice")
+            public BridgeState.SessionJoinResult joinCompanion() {
+                boolean already = state.isCompanionOnline();
+                state.setCompanionOnline(true);
+                long eventId = already
+                        ? eventQueue.latestEventId()
+                        : eventQueue.publish("companion_joined", Map.of("uuid", TEST_UUID, "username", "Muse")).id();
+                return new BridgeState.SessionJoinResult(
+                        true,
+                        already,
+                        TEST_UUID,
+                        "Muse",
+                        "minecraft:overworld",
+                        10.5,
+                        64.0,
+                        -4.5,
+                        false,
+                        eventId
                 );
             }
 
             @Override
-            public void broadcastChat(String sender, String message) {
+            public BridgeState.SessionLeaveResult leaveCompanion() {
+                boolean alreadyOffline = !state.isCompanionOnline();
+                state.setCompanionOnline(false);
+                long eventId = alreadyOffline
+                        ? eventQueue.latestEventId()
+                        : eventQueue.publish("companion_left", Map.of("uuid", TEST_UUID, "username", "Muse")).id();
+                return new BridgeState.SessionLeaveResult(
+                        false,
+                        alreadyOffline,
+                        TEST_UUID,
+                        "Muse",
+                        eventId
+                );
+            }
+
+            @Override
+            public WorldStateSerializer.WorldStateData readWorldState() {
+                WorldStateSerializer.CompanionStateData companion = state.isCompanionOnline()
+                        ? new WorldStateSerializer.CompanionStateData(
+                                TEST_UUID,
+                                "Muse",
+                                "minecraft:overworld",
+                                new WorldStateSerializer.Vec3Data(10.5, 64.0, -4.5),
+                                new WorldStateSerializer.RotationData(0.0, 0.0),
+                                20.0,
+                                20.0,
+                                20,
+                                5.0,
+                                0,
+                                true,
+                                false,
+                                "survival",
+                                new WorldStateSerializer.HeldItemsData(null, null),
+                                new WorldStateSerializer.InventorySummaryData(0, 36, 36, List.of()),
+                                List.of(),
+                                List.of()
+                        )
+                        : null;
+                List<String> players = state.isCompanionOnline() ? List.of("Alice", "Muse") : List.of("Alice");
+                return new WorldStateSerializer.WorldStateData(
+                        state.isCompanionOnline(),
+                        state.autonomyMode().wireName(),
+                        List.of("minecraft:overworld", "minecraft:the_nether"),
+                        6000L,
+                        12345L,
+                        "clear",
+                        players,
+                        eventQueue.latestEventId(),
+                        companion
+                );
+            }
+
+            @Override
+            public String broadcastChat(String requestedSender, String message) {
+                String sender = (requestedSender != null && !requestedSender.isBlank())
+                        ? requestedSender
+                        : (state.isCompanionOnline() ? "Muse" : "Aurelia");
                 broadcastedChat.add("<" + sender + "> " + message);
+                return sender;
             }
         };
 
@@ -95,6 +164,7 @@ class BrainBridgeServerTest {
         assertEquals("ok", json.get("status").getAsString());
         assertEquals("0.1.0", json.get("mod_version").getAsString());
         assertTrue(json.get("server_running").getAsBoolean());
+        assertFalse(json.get("companion_online").getAsBoolean());
     }
 
     @Test
@@ -127,7 +197,80 @@ class BrainBridgeServerTest {
         );
         assertEquals(200, response.statusCode());
         assertTrue(response.body().contains("openapi: 3.0.3"));
+        assertTrue(response.body().contains("/session/join:"));
+        assertTrue(response.body().contains("/session/leave:"));
         assertTrue(response.body().contains("/events/wait:"));
+    }
+
+    @Test
+    void sessionJoinAndLeaveAreIdempotentAndUpdateWorldStateAndChatSender() throws Exception {
+        HttpResponse<String> join1 = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/session/join"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.noBody())
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, join1.statusCode());
+        JsonObject join1Json = JsonParser.parseString(join1.body()).getAsJsonObject();
+        assertTrue(join1Json.get("companion_online").getAsBoolean());
+        assertFalse(join1Json.get("already_online").getAsBoolean());
+        assertEquals("Muse", join1Json.get("username").getAsString());
+
+        HttpResponse<String> join2 = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/session/join"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.noBody())
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, join2.statusCode());
+        assertTrue(JsonParser.parseString(join2.body()).getAsJsonObject().get("already_online").getAsBoolean());
+
+        HttpResponse<String> worldOnline = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/state"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, worldOnline.statusCode());
+        JsonObject worldJson = JsonParser.parseString(worldOnline.body()).getAsJsonObject();
+        assertTrue(worldJson.get("companion_online").getAsBoolean());
+        assertEquals("Muse", worldJson.getAsJsonObject("companion").get("username").getAsString());
+
+        HttpResponse<String> chat = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/chat/send"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"message\":\"Hi from Muse!\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, chat.statusCode());
+        assertEquals("Muse", JsonParser.parseString(chat.body()).getAsJsonObject().get("sender").getAsString());
+        assertEquals(List.of("<Muse> Hi from Muse!"), broadcastedChat);
+
+        HttpResponse<String> leave1 = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/session/leave"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.noBody())
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, leave1.statusCode());
+        JsonObject leave1Json = JsonParser.parseString(leave1.body()).getAsJsonObject();
+        assertFalse(leave1Json.get("companion_online").getAsBoolean());
+        assertFalse(leave1Json.get("already_offline").getAsBoolean());
+
+        HttpResponse<String> leave2 = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/session/leave"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.noBody())
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, leave2.statusCode());
+        assertTrue(JsonParser.parseString(leave2.body()).getAsJsonObject().get("already_offline").getAsBoolean());
     }
 
     @Test
@@ -147,6 +290,7 @@ class BrainBridgeServerTest {
         assertEquals("clear", json.get("weather").getAsString());
         assertEquals(2, json.getAsJsonArray("dimensions").size());
         assertEquals("Alice", json.getAsJsonArray("online_players").get(0).getAsString());
+        assertTrue(json.get("companion").isJsonNull());
     }
 
     @Test

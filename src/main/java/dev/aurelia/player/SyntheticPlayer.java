@@ -1,0 +1,185 @@
+package dev.aurelia.player;
+
+import com.mojang.authlib.GameProfile;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.portal.DimensionTransition;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.Objects;
+import java.util.function.IntSupplier;
+
+/**
+ * Carpet-style synthetic {@link ServerPlayer} registered through vanilla {@code PlayerList#placeNewPlayer}.
+ * Runs full server-side ticks, gravity, collisions, and food/health rules while capping its chunk-loading radius.
+ */
+public final class SyntheticPlayer extends ServerPlayer {
+
+    public static final int MIN_CHUNK_RADIUS = 2;
+    public static final int MAX_CHUNK_RADIUS = 10;
+
+    private final IntSupplier maxChunkRadiusSupplier;
+    private boolean pendingRespawn = false;
+
+    public SyntheticPlayer(
+            MinecraftServer server,
+            ServerLevel level,
+            GameProfile profile,
+            ClientInformation clientInformation,
+            IntSupplier maxChunkRadiusSupplier
+    ) {
+        super(server, level, profile, clientInformation);
+        this.maxChunkRadiusSupplier = Objects.requireNonNull(maxChunkRadiusSupplier, "maxChunkRadiusSupplier");
+        this.setInvulnerable(false);
+    }
+
+    @Override
+    public int requestedViewDistance() {
+        return Mth.clamp(maxChunkRadiusSupplier.getAsInt(), MIN_CHUNK_RADIUS, MAX_CHUNK_RADIUS);
+    }
+
+    @Override
+    public String getIpAddress() {
+        return "127.0.0.1";
+    }
+
+    @Override
+    protected void tickDeath() {
+        this.deathTime++;
+        boolean immediate = this.level().getGameRules().getBoolean(GameRules.RULE_DO_IMMEDIATE_RESPAWN);
+        if (immediate || this.deathTime >= 20) {
+            this.pendingRespawn = true;
+        }
+    }
+
+    /**
+     * Returns {@code true} once if the companion has finished dying and should be respawned by
+     * {@link CompanionSessionManager}.
+     */
+    public boolean consumePendingRespawn() {
+        if (!pendingRespawn) {
+            return false;
+        }
+        pendingRespawn = false;
+        return true;
+    }
+
+    /**
+     * Resets protected death flags and vitals before re-adding this {@link SyntheticPlayer}
+     * into the respawn dimension, avoiding fake leave/join broadcasts.
+     */
+    public void resetAfterDeath() {
+        this.dead = false;
+        this.deathTime = 0;
+        this.hurtTime = 0;
+        this.hurtDuration = 0;
+        this.pendingRespawn = false;
+        this.setHealth(this.getMaxHealth());
+        this.getFoodData().setFoodLevel(20);
+        this.getFoodData().setSaturation(5.0F);
+        this.removeAllEffects();
+        this.clearFire();
+        this.setTicksFrozen(0);
+        this.setAirSupply(this.getMaxAirSupply());
+        this.setDeltaMovement(Vec3.ZERO);
+        this.resetFallDistance();
+        this.setPose(Pose.STANDING);
+    }
+
+    /**
+     * Explicitly drives server-side entity physics, food, health, and chunk tracking once per server tick.
+     * Mirrors the work {@code ServerGamePacketListenerImpl#tick} performs for real players without
+     * snapping the entity back to client-reported coordinates.
+     */
+    public void tickSyntheticServer() {
+        if (this.isRemoved() || this.hasDisconnected()) {
+            return;
+        }
+
+        if (this.isDeadOrDying()) {
+            this.tickDeath();
+            return;
+        }
+
+        this.xo = this.getX();
+        this.yo = this.getY();
+        this.zo = this.getZ();
+
+        this.doTick();
+
+        if (this.isChangingDimension()) {
+            this.hasChangedDimension();
+        }
+
+        if (this.connection != null) {
+            this.connection.resetPosition();
+        }
+        if (this.serverLevel().players().contains(this)) {
+            this.serverLevel().getChunkSource().move(this);
+        }
+    }
+
+    @Override
+    @Nullable
+    public Entity changeDimension(DimensionTransition transition) {
+        Entity result = super.changeDimension(transition);
+        if (result == this) {
+            this.hasChangedDimension();
+            if (this.connection != null) {
+                this.connection.resetPosition();
+            }
+            if (this.serverLevel().players().contains(this)) {
+                this.serverLevel().getChunkSource().move(this);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Safely teleports the synthetic player within the same dimension or across dimensions,
+     * resetting velocity, fall distance, and chunk tracking.
+     */
+    public void teleportSafely(ServerLevel targetLevel, double x, double y, double z, float yRot, float xRot) {
+        this.setCamera(this);
+        this.stopRiding();
+        this.setDeltaMovement(Vec3.ZERO);
+        this.resetFallDistance();
+
+        if (targetLevel == this.serverLevel()) {
+            ChunkPos destChunk = new ChunkPos(BlockPos.containing(x, y, z));
+            targetLevel.getChunkSource().addRegionTicket(TicketType.POST_TELEPORT, destChunk, 1, this.getId());
+            this.absMoveTo(x, y, z, yRot, xRot);
+            this.setYHeadRot(yRot);
+            this.setYBodyRot(yRot);
+            if (this.connection != null) {
+                this.connection.resetPosition();
+            }
+            if (targetLevel.players().contains(this)) {
+                targetLevel.getChunkSource().move(this);
+            }
+        } else {
+            ChunkPos destChunk = new ChunkPos(BlockPos.containing(x, y, z));
+            targetLevel.getChunkSource().addRegionTicket(TicketType.POST_TELEPORT, destChunk, 1, this.getId());
+            this.changeDimension(new DimensionTransition(
+                    targetLevel,
+                    new Vec3(x, y, z),
+                    Vec3.ZERO,
+                    yRot,
+                    xRot,
+                    DimensionTransition.DO_NOTHING
+            ));
+            this.setYHeadRot(yRot);
+            this.setYBodyRot(yRot);
+        }
+    }
+}

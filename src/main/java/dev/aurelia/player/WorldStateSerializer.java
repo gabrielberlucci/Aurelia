@@ -1,0 +1,177 @@
+package dev.aurelia.player;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Pure Java data contract and compact JSON serializer for {@code GET /world/state}.
+ * Free of Minecraft class references so contract compliance can be unit-tested offline.
+ */
+public final class WorldStateSerializer {
+
+    public static final int MAX_NEARBY_ENTITIES = 32;
+    public static final int MAX_NEARBY_PLAYERS = 32;
+    private static final Gson GSON = new GsonBuilder().serializeNulls().create();
+
+    private WorldStateSerializer() {
+    }
+
+    /**
+     * Converts a {@link WorldStateData} snapshot into a wire-contract JSON map suitable for Gson serialization.
+     */
+    public static Map<String, Object> toResponseMap(WorldStateData data) {
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("companion_online", data.companionOnline());
+        root.put("autonomy_mode", data.autonomyMode());
+        root.put("dimensions", data.dimensions());
+        root.put("day_time", data.dayTime());
+        root.put("game_time", data.gameTime());
+        root.put("weather", data.weather());
+        root.put("online_players", data.onlinePlayers());
+        root.put("last_event_id", data.lastEventId());
+        root.put("companion", data.companion() != null ? toCompanionMap(data.companion()) : null);
+        return root;
+    }
+
+    /**
+     * Serializes a {@link WorldStateData} snapshot to compact JSON (preserving explicit {@code null} fields).
+     */
+    public static String toJson(WorldStateData data) {
+        return GSON.toJson(toResponseMap(data));
+    }
+
+    private static Map<String, Object> toCompanionMap(CompanionStateData c) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("uuid", c.uuid());
+        map.put("username", c.username());
+        map.put("dimension", c.dimension());
+        map.put("position", toVec3Map(c.position()));
+        map.put("rotation", toRotationMap(c.rotation()));
+        map.put("health", c.health());
+        map.put("max_health", c.maxHealth());
+        map.put("food_level", c.foodLevel());
+        map.put("saturation", c.saturation());
+        map.put("experience_level", c.experienceLevel());
+        map.put("on_ground", c.onGround());
+        map.put("in_water", c.inWater());
+        map.put("game_mode", c.gameMode());
+
+        Map<String, Object> held = new LinkedHashMap<>();
+        held.put("main_hand", c.heldItems().mainHand() != null ? toItemMap(c.heldItems().mainHand()) : null);
+        held.put("off_hand", c.heldItems().offHand() != null ? toItemMap(c.heldItems().offHand()) : null);
+        map.put("held_items", held);
+
+        Map<String, Object> inv = new LinkedHashMap<>();
+        inv.put("used_slots", c.inventorySummary().usedSlots());
+        inv.put("free_slots", c.inventorySummary().freeSlots());
+        inv.put("total_slots", c.inventorySummary().totalSlots());
+        inv.put("items", c.inventorySummary().items().stream().map(WorldStateSerializer::toItemMap).toList());
+        map.put("inventory_summary", inv);
+
+        map.put("nearby_players", c.nearbyPlayers().stream().map(WorldStateSerializer::toNearbyPlayerMap).toList());
+        map.put("nearby_entities", c.nearbyEntities().stream().map(WorldStateSerializer::toNearbyEntityMap).toList());
+        return map;
+    }
+
+    private static Map<String, Object> toVec3Map(Vec3Data v) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("x", v.x());
+        map.put("y", v.y());
+        map.put("z", v.z());
+        return map;
+    }
+
+    private static Map<String, Object> toRotationMap(RotationData r) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("yaw", r.yaw());
+        map.put("pitch", r.pitch());
+        return map;
+    }
+
+    private static Map<String, Object> toItemMap(ItemStackData item) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", item.id());
+        map.put("count", item.count());
+        map.put("display_name", item.displayName());
+        return map;
+    }
+
+    private static Map<String, Object> toNearbyPlayerMap(NearbyPlayerData p) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("uuid", p.uuid());
+        map.put("name", p.name());
+        map.put("distance", p.distance());
+        map.put("position", toVec3Map(p.position()));
+        return map;
+    }
+
+    private static Map<String, Object> toNearbyEntityMap(NearbyEntityData e) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", e.id());
+        map.put("type", e.type());
+        map.put("name", e.name());
+        map.put("category", e.category());
+        map.put("distance", e.distance());
+        map.put("position", toVec3Map(e.position()));
+        return map;
+    }
+
+    public record Vec3Data(double x, double y, double z) {
+    }
+
+    public record RotationData(double yaw, double pitch) {
+    }
+
+    public record ItemStackData(String id, int count, String displayName) {
+    }
+
+    public record HeldItemsData(ItemStackData mainHand, ItemStackData offHand) {
+    }
+
+    public record InventorySummaryData(int usedSlots, int freeSlots, int totalSlots, List<ItemStackData> items) {
+    }
+
+    public record NearbyPlayerData(String uuid, String name, double distance, Vec3Data position) {
+    }
+
+    public record NearbyEntityData(int id, String type, String name, String category, double distance, Vec3Data position) {
+    }
+
+    public record CompanionStateData(
+            String uuid,
+            String username,
+            String dimension,
+            Vec3Data position,
+            RotationData rotation,
+            double health,
+            double maxHealth,
+            int foodLevel,
+            double saturation,
+            int experienceLevel,
+            boolean onGround,
+            boolean inWater,
+            String gameMode,
+            HeldItemsData heldItems,
+            InventorySummaryData inventorySummary,
+            List<NearbyPlayerData> nearbyPlayers,
+            List<NearbyEntityData> nearbyEntities
+    ) {
+    }
+
+    public record WorldStateData(
+            boolean companionOnline,
+            String autonomyMode,
+            List<String> dimensions,
+            long dayTime,
+            long gameTime,
+            String weather,
+            List<String> onlinePlayers,
+            long lastEventId,
+            CompanionStateData companion
+    ) {
+    }
+}

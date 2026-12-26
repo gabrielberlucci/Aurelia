@@ -1,11 +1,13 @@
 package dev.aurelia.bridge;
 
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import dev.aurelia.player.WorldStateSerializer;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -38,7 +40,7 @@ public final class BrainBridgeServer implements AutoCloseable {
     public static final int MAX_BODY_BYTES = 1024 * 1024;
     private static final String OPENAPI_RESOURCE = "/openapi/aurelia-phase1.yaml";
 
-    private static final Gson GSON = new Gson();
+    private static final Gson GSON = new GsonBuilder().serializeNulls().create();
 
     private final String host;
     private final int port;
@@ -137,6 +139,20 @@ public final class BrainBridgeServer implements AutoCloseable {
                     }
                     sendBytes(exchange, 200, "application/yaml; charset=utf-8", openApiSchemaBytes);
                 }
+                case "/session/join" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleSessionJoin(exchange);
+                }
+                case "/session/leave" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleSessionLeave(exchange);
+                }
                 case "/events/wait" -> {
                     if (!"GET".equals(method)) {
                         sendError(exchange, 405, "Method not allowed", "method_not_allowed");
@@ -186,7 +202,42 @@ public final class BrainBridgeServer implements AutoCloseable {
         body.put("status", "ok");
         body.put("mod_version", state.modVersion());
         body.put("server_running", state.isServerRunning());
+        body.put("companion_online", state.isCompanionOnline());
         body.put("last_event_id", state.eventQueue().latestEventId());
+        sendJson(exchange, 200, body);
+    }
+
+    private void handleSessionJoin(HttpExchange exchange) throws IOException {
+        BridgeState.SessionJoinResult result = executeOnServer(worldOperations::joinCompanion);
+
+        Map<String, Object> position = new LinkedHashMap<>();
+        position.put("x", result.x());
+        position.put("y", result.y());
+        position.put("z", result.z());
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("companion_online", result.companionOnline());
+        body.put("already_online", result.alreadyOnline());
+        body.put("uuid", result.uuid());
+        body.put("username", result.username());
+        body.put("dimension", result.dimension());
+        body.put("position", position);
+        body.put("restored_from_save", result.restoredFromSave());
+        body.put("event_id", result.eventId());
+        sendJson(exchange, 200, body);
+    }
+
+    private void handleSessionLeave(HttpExchange exchange) throws IOException {
+        BridgeState.SessionLeaveResult result = executeOnServer(worldOperations::leaveCompanion);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("companion_online", result.companionOnline());
+        body.put("already_offline", result.alreadyOffline());
+        body.put("uuid", result.uuid());
+        body.put("username", result.username());
+        body.put("event_id", result.eventId());
         sendJson(exchange, 200, body);
     }
 
@@ -219,24 +270,21 @@ public final class BrainBridgeServer implements AutoCloseable {
         if (message.isEmpty()) {
             throw new BadRequestException("message must be a non-empty string");
         }
-        String sender = getOptionalString(json, "sender")
+        String requestedSender = getOptionalString(json, "sender")
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
-                .orElse("Aurelia");
+                .orElse(null);
 
-        executeOnServer(() -> {
-            worldOperations.broadcastChat(sender, message);
-            return Boolean.TRUE;
-        });
+        String resolvedSender = executeOnServer(() -> worldOperations.broadcastChat(requestedSender, message));
 
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("sender", sender);
+        payload.put("sender", resolvedSender);
         payload.put("message", message);
         EventQueue.BridgeEvent event = state.eventQueue().publish("companion_chat", payload);
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", true);
-        body.put("sender", sender);
+        body.put("sender", resolvedSender);
         body.put("message", message);
         body.put("event_id", event.id());
         sendJson(exchange, 200, body);
@@ -258,18 +306,8 @@ public final class BrainBridgeServer implements AutoCloseable {
     }
 
     private void handleWorldState(HttpExchange exchange) throws IOException {
-        BridgeState.WorldSnapshot snapshot = executeOnServer(worldOperations::readWorldState);
-
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("companion_online", state.isCompanionOnline());
-        body.put("autonomy_mode", state.autonomyMode().wireName());
-        body.put("dimensions", snapshot.dimensions());
-        body.put("day_time", snapshot.dayTime());
-        body.put("game_time", snapshot.gameTime());
-        body.put("weather", snapshot.weather());
-        body.put("online_players", snapshot.onlinePlayers());
-        body.put("last_event_id", state.eventQueue().latestEventId());
-        sendJson(exchange, 200, body);
+        WorldStateSerializer.WorldStateData snapshot = executeOnServer(worldOperations::readWorldState);
+        sendJson(exchange, 200, WorldStateSerializer.toResponseMap(snapshot));
     }
 
     private <T> T executeOnServer(Supplier<T> task) {

@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: Aurelia BrainBridge API (Phase 1 Scaffold)
+  title: Aurelia BrainBridge API (Phase 1)
   version: 0.1.0
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
@@ -16,7 +16,7 @@ paths:
     get:
       operationId: getHealth
       summary: Check bridge liveness
-      description: Unauthenticated health check returning mod version and server running status.
+      description: Unauthenticated health check returning mod version, server status, and companion online status.
       security: []
       responses:
         "200":
@@ -43,6 +43,58 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /session/join:
+    post:
+      operationId: joinWorld
+      summary: Spawn or connect Muse into the active world
+      description: >
+        Spawns the synthetic ServerPlayer backed by Muse's persisted fixed UUID and vanilla .dat
+        player data. Idempotent if Muse is already online. Emits companion_joined on transition.
+      responses:
+        "200":
+          description: Companion is online in the world.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionJoinResponse"
+        "401":
+          description: Missing or invalid X-Muse-Api-Key header.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Minecraft server is not currently available.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /session/leave:
+    post:
+      operationId: leaveWorld
+      summary: Save and disconnect Muse from the world
+      description: >
+        Saves Muse's vanilla .dat player data (inventory, XP, health, hunger, position, dimension)
+        and removes her from the world. Idempotent if Muse is already offline. Emits companion_left on transition.
+      responses:
+        "200":
+          description: Companion saved and disconnected.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionLeaveResponse"
+        "401":
+          description: Missing or invalid X-Muse-Api-Key header.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Minecraft server is not currently available.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /events/wait:
     get:
       operationId: waitForEvents
@@ -50,7 +102,8 @@ paths:
       description: >
         Waits up to `timeout` seconds (1-25, default 25) for events with ID strictly greater
         than `since_id`. Returns immediately if matching events are already queued or when a
-        new event arrives.
+        new event arrives (player_chat, companion_joined, companion_left, companion_damaged,
+        companion_died, companion_chat, autonomy_changed).
       parameters:
         - name: since_id
           in: query
@@ -93,6 +146,9 @@ paths:
     post:
       operationId: sendChat
       summary: Broadcast a chat message on the server thread
+      description: >
+        Broadcasts an in-game chat message. When `sender` is omitted, defaults to Muse's active
+        username while online (or "Aurelia" when offline).
       requestBody:
         required: true
         content:
@@ -108,7 +164,7 @@ paths:
                   description: Message text to broadcast to online players.
                 sender:
                   type: string
-                  description: Optional display prefix (defaults to Aurelia).
+                  description: Optional display prefix override.
       responses:
         "200":
           description: Message broadcast successfully.
@@ -173,13 +229,14 @@ paths:
   /world/state:
     get:
       operationId: getWorldState
-      summary: Retrieve server and world metadata
+      summary: Retrieve live companion and world perception snapshot
       description: >
-        Returns dimensions, overworld time and weather, online players, active autonomy mode,
-        and companion_online (false until m02-synthetic-player).
+        Returns server dimensions, overworld time and weather, online players, active autonomy mode,
+        and when Muse is online, her full companion snapshot (position, dimension, rotation, health,
+        food/saturation, held items, inventory summary, and bounded nearby players/entities).
       responses:
         "200":
-          description: Current world state snapshot.
+          description: Current world and companion state snapshot.
           content:
             application/json:
               schema:
@@ -213,12 +270,189 @@ components:
           type: string
         code:
           type: string
+    Vec3:
+      type: object
+      required:
+        - x
+        - y
+        - z
+      properties:
+        x:
+          type: number
+          format: double
+        y:
+          type: number
+          format: double
+        z:
+          type: number
+          format: double
+    Rotation:
+      type: object
+      required:
+        - yaw
+        - pitch
+      properties:
+        yaw:
+          type: number
+          format: double
+        pitch:
+          type: number
+          format: double
+    ItemStackSummary:
+      type: object
+      required:
+        - id
+        - count
+        - display_name
+      properties:
+        id:
+          type: string
+          example: minecraft:diamond_sword
+        count:
+          type: integer
+        display_name:
+          type: string
+    HeldItems:
+      type: object
+      required:
+        - main_hand
+        - off_hand
+      properties:
+        main_hand:
+          allOf:
+            - $ref: "#/components/schemas/ItemStackSummary"
+          nullable: true
+        off_hand:
+          allOf:
+            - $ref: "#/components/schemas/ItemStackSummary"
+          nullable: true
+    InventorySummary:
+      type: object
+      required:
+        - used_slots
+        - free_slots
+        - total_slots
+        - items
+      properties:
+        used_slots:
+          type: integer
+        free_slots:
+          type: integer
+        total_slots:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ItemStackSummary"
+    NearbyPlayer:
+      type: object
+      required:
+        - uuid
+        - name
+        - distance
+        - position
+      properties:
+        uuid:
+          type: string
+        name:
+          type: string
+        distance:
+          type: number
+          format: double
+        position:
+          $ref: "#/components/schemas/Vec3"
+    NearbyEntity:
+      type: object
+      required:
+        - id
+        - type
+        - name
+        - category
+        - distance
+        - position
+      properties:
+        id:
+          type: integer
+        type:
+          type: string
+        name:
+          type: string
+        category:
+          type: string
+        distance:
+          type: number
+          format: double
+        position:
+          $ref: "#/components/schemas/Vec3"
+    CompanionState:
+      type: object
+      required:
+        - uuid
+        - username
+        - dimension
+        - position
+        - rotation
+        - health
+        - max_health
+        - food_level
+        - saturation
+        - experience_level
+        - on_ground
+        - in_water
+        - game_mode
+        - held_items
+        - inventory_summary
+        - nearby_players
+        - nearby_entities
+      properties:
+        uuid:
+          type: string
+        username:
+          type: string
+        dimension:
+          type: string
+        position:
+          $ref: "#/components/schemas/Vec3"
+        rotation:
+          $ref: "#/components/schemas/Rotation"
+        health:
+          type: number
+          format: double
+        max_health:
+          type: number
+          format: double
+        food_level:
+          type: integer
+        saturation:
+          type: number
+          format: double
+        experience_level:
+          type: integer
+        on_ground:
+          type: boolean
+        in_water:
+          type: boolean
+        game_mode:
+          type: string
+        held_items:
+          $ref: "#/components/schemas/HeldItems"
+        inventory_summary:
+          $ref: "#/components/schemas/InventorySummary"
+        nearby_players:
+          type: array
+          items:
+            $ref: "#/components/schemas/NearbyPlayer"
+        nearby_entities:
+          type: array
+          items:
+            $ref: "#/components/schemas/NearbyEntity"
     HealthResponse:
       type: object
       required:
         - status
         - mod_version
         - server_running
+        - companion_online
         - last_event_id
       properties:
         status:
@@ -229,7 +463,64 @@ components:
           example: 0.1.0
         server_running:
           type: boolean
+        companion_online:
+          type: boolean
         last_event_id:
+          type: integer
+          format: int64
+    SessionJoinResponse:
+      type: object
+      required:
+        - ok
+        - companion_online
+        - already_online
+        - uuid
+        - username
+        - dimension
+        - position
+        - restored_from_save
+        - event_id
+      properties:
+        ok:
+          type: boolean
+        companion_online:
+          type: boolean
+        already_online:
+          type: boolean
+        uuid:
+          type: string
+        username:
+          type: string
+        dimension:
+          type: string
+        position:
+          $ref: "#/components/schemas/Vec3"
+        restored_from_save:
+          type: boolean
+        event_id:
+          type: integer
+          format: int64
+    SessionLeaveResponse:
+      type: object
+      required:
+        - ok
+        - companion_online
+        - already_offline
+        - uuid
+        - username
+        - event_id
+      properties:
+        ok:
+          type: boolean
+        companion_online:
+          type: boolean
+        already_offline:
+          type: boolean
+        uuid:
+          type: string
+        username:
+          type: string
+        event_id:
           type: integer
           format: int64
     BridgeEvent:
@@ -314,6 +605,7 @@ components:
         - weather
         - online_players
         - last_event_id
+        - companion
       properties:
         companion_online:
           type: boolean
@@ -340,3 +632,7 @@ components:
         last_event_id:
           type: integer
           format: int64
+        companion:
+          allOf:
+            - $ref: "#/components/schemas/CompanionState"
+          nullable: true

@@ -1,0 +1,855 @@
+package dev.aurelia.player;
+
+import com.mojang.authlib.GameProfile;
+import dev.aurelia.bridge.BridgeState;
+import dev.aurelia.bridge.EventQueue;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.player.ChatVisiblity;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.portal.DimensionTransition;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.event.EventHooks;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.network.connection.ConnectionType;
+import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.IntSupplier;
+
+/**
+ * Manages the single Muse synthetic companion lifecycle on a running {@link MinecraftServer}:
+ * join/leave with vanilla {@code .dat} persistence, tick driving, damage/death alerts, safe respawn,
+ * teleportation, world-state capture, and {@code /muse unstuck} safe-spot relocation.
+ */
+public final class CompanionSessionManager {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger("aurelia-session");
+    private static final int UNSTUCK_HORIZONTAL_RADIUS = 8;
+    private static final int UNSTUCK_MIN_DY = -2;
+    private static final int UNSTUCK_MAX_DY = 8;
+    private static final int SPAWN_NEAR_HORIZONTAL_RADIUS = 4;
+    private static final int SPAWN_NEAR_MIN_DY = -2;
+    private static final int SPAWN_NEAR_MAX_DY = 4;
+
+    private final MinecraftServer server;
+    private final IdentityStore identityStore;
+    private final BridgeState bridgeState;
+    private final IntSupplier maxChunkRadiusSupplier;
+    private final IntSupplier nearbyScanRadiusSupplier;
+
+    @Nullable
+    private SyntheticPlayer activePlayer;
+    @Nullable
+    private SyntheticConnection activeConnection;
+
+    public CompanionSessionManager(
+            MinecraftServer server,
+            IdentityStore identityStore,
+            BridgeState bridgeState,
+            IntSupplier maxChunkRadiusSupplier,
+            IntSupplier nearbyScanRadiusSupplier
+    ) {
+        this.server = Objects.requireNonNull(server, "server");
+        this.identityStore = Objects.requireNonNull(identityStore, "identityStore");
+        this.bridgeState = Objects.requireNonNull(bridgeState, "bridgeState");
+        this.maxChunkRadiusSupplier = Objects.requireNonNull(maxChunkRadiusSupplier, "maxChunkRadiusSupplier");
+        this.nearbyScanRadiusSupplier = Objects.requireNonNull(nearbyScanRadiusSupplier, "nearbyScanRadiusSupplier");
+    }
+
+    public boolean isOnline() {
+        return activePlayer != null && !activePlayer.isRemoved() && !activePlayer.hasDisconnected();
+    }
+
+    @Nullable
+    public SyntheticPlayer activePlayer() {
+        return isOnline() ? activePlayer : null;
+    }
+
+    public IdentityStore identityStore() {
+        return identityStore;
+    }
+
+    public String activeUsername() {
+        SyntheticPlayer player = activePlayer();
+        if (player != null) {
+            return player.getGameProfile().getName();
+        }
+        return identityStore.current().username();
+    }
+
+    /**
+     * Spawns Muse into the world if offline, loading her persisted {@code .dat} file if present,
+     * or spawning her near the host player on first join. Idempotent if already online.
+     */
+    public BridgeState.SessionJoinResult join(String reason) {
+        SyntheticPlayer existing = activePlayer();
+        if (existing != null) {
+            return new BridgeState.SessionJoinResult(
+                    true,
+                    true,
+                    existing.getUUID().toString(),
+                    existing.getGameProfile().getName(),
+                    existing.serverLevel().dimension().location().toString(),
+                    round2(existing.getX()),
+                    round2(existing.getY()),
+                    round2(existing.getZ()),
+                    false,
+                    bridgeState.eventQueue().latestEventId()
+            );
+        }
+
+        IdentityStore.IdentityProfile profile = identityStore.loadOrCreate();
+        boolean hasSavedData = hasExistingPlayerData(profile.uuid());
+
+        SyntheticPlayer spawned = spawnIntoServer(profile);
+
+        if (!hasSavedData) {
+            relocateFirstJoin(spawned);
+        }
+
+        bridgeState.setCompanionOnline(true);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("uuid", profile.uuid().toString());
+        payload.put("username", profile.username());
+        payload.put("dimension", spawned.serverLevel().dimension().location().toString());
+        payload.put("x", round2(spawned.getX()));
+        payload.put("y", round2(spawned.getY()));
+        payload.put("z", round2(spawned.getZ()));
+        payload.put("restored_from_save", hasSavedData);
+        payload.put("reason", reason == null ? "unknown" : reason);
+        EventQueue.BridgeEvent event = bridgeState.eventQueue().publish("companion_joined", payload);
+
+        LOGGER.info(
+                "Companion {} ({}) joined in {} at ({}, {}, {}) restoredFromSave={}",
+                profile.username(),
+                profile.uuid(),
+                spawned.serverLevel().dimension().location(),
+                round2(spawned.getX()),
+                round2(spawned.getY()),
+                round2(spawned.getZ()),
+                hasSavedData
+        );
+
+        return new BridgeState.SessionJoinResult(
+                true,
+                false,
+                profile.uuid().toString(),
+                profile.username(),
+                spawned.serverLevel().dimension().location().toString(),
+                round2(spawned.getX()),
+                round2(spawned.getY()),
+                round2(spawned.getZ()),
+                hasSavedData,
+                event.id()
+        );
+    }
+
+    /**
+     * Cleanly saves Muse's vanilla {@code .dat} data and disconnects her from the server.
+     * Idempotent if already offline.
+     */
+    public BridgeState.SessionLeaveResult leave(String reason) {
+        SyntheticPlayer player = activePlayer;
+        SyntheticConnection connection = activeConnection;
+        IdentityStore.IdentityProfile profile = identityStore.current();
+
+        if (player == null) {
+            bridgeState.setCompanionOnline(false);
+            return new BridgeState.SessionLeaveResult(
+                    false,
+                    true,
+                    profile.uuid().toString(),
+                    profile.username(),
+                    bridgeState.eventQueue().latestEventId()
+            );
+        }
+
+        String dimension = player.serverLevel().dimension().location().toString();
+        double x = round2(player.getX());
+        double y = round2(player.getY());
+        double z = round2(player.getZ());
+
+        activePlayer = null;
+        activeConnection = null;
+        bridgeState.setCompanionOnline(false);
+
+        try {
+            server.getPlayerList().remove(player);
+        } catch (Throwable t) {
+            LOGGER.error("Error removing synthetic player {} during leave", profile.username(), t);
+        } finally {
+            if (connection != null) {
+                connection.closeSynthetic();
+            }
+        }
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("uuid", profile.uuid().toString());
+        payload.put("username", profile.username());
+        payload.put("dimension", dimension);
+        payload.put("x", x);
+        payload.put("y", y);
+        payload.put("z", z);
+        payload.put("reason", reason == null ? "unknown" : reason);
+        EventQueue.BridgeEvent event = bridgeState.eventQueue().publish("companion_left", payload);
+
+        LOGGER.info(
+                "Companion {} ({}) left from {} at ({}, {}, {}) reason={}",
+                profile.username(),
+                profile.uuid(),
+                dimension,
+                x,
+                y,
+                z,
+                reason
+        );
+
+        return new BridgeState.SessionLeaveResult(
+                false,
+                false,
+                profile.uuid().toString(),
+                profile.username(),
+                event.id()
+        );
+    }
+
+    /**
+     * Drives synthetic server ticking and safe death respawn on each server tick.
+     */
+    public void onServerTick() {
+        SyntheticPlayer player = activePlayer;
+        if (player == null) {
+            return;
+        }
+        if (player.consumePendingRespawn()) {
+            respawnCompanion(player);
+            return;
+        }
+        if (player.isRemoved() || player.hasDisconnected()) {
+            return;
+        }
+        player.tickSyntheticServer();
+    }
+
+    public void onLivingDamage(LivingDamageEvent.Post event) {
+        SyntheticPlayer player = activePlayer();
+        if (player == null || event.getEntity() != player) {
+            return;
+        }
+        float damage = event.getNewDamage();
+        if (damage <= 0.0f) {
+            return;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("uuid", player.getUUID().toString());
+        payload.put("username", player.getGameProfile().getName());
+        payload.put("amount", round2(damage));
+        payload.put("health", round2(player.getHealth()));
+        payload.put("max_health", round2(player.getMaxHealth()));
+        payload.put("damage_source", event.getSource().getMsgId());
+        if (event.getSource().getEntity() != null) {
+            payload.put("attacker", event.getSource().getEntity().getName().getString());
+        }
+        payload.put("dimension", player.serverLevel().dimension().location().toString());
+        payload.put("x", round2(player.getX()));
+        payload.put("y", round2(player.getY()));
+        payload.put("z", round2(player.getZ()));
+        bridgeState.eventQueue().publish("companion_damaged", payload);
+    }
+
+    public void onLivingDeath(LivingDeathEvent event) {
+        SyntheticPlayer player = activePlayer;
+        if (player == null || event.getEntity() != player) {
+            return;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("uuid", player.getUUID().toString());
+        payload.put("username", player.getGameProfile().getName());
+        payload.put("damage_source", event.getSource().getMsgId());
+        payload.put("message", player.getCombatTracker().getDeathMessage().getString());
+        payload.put("dimension", player.serverLevel().dimension().location().toString());
+        payload.put("x", round2(player.getX()));
+        payload.put("y", round2(player.getY()));
+        payload.put("z", round2(player.getZ()));
+        bridgeState.eventQueue().publish("companion_died", payload);
+    }
+
+    /**
+     * Teleports Muse safely to the given level and coordinates (supporting cross-dimension teleport).
+     */
+    public Optional<TeleportResult> teleportTo(ServerLevel targetLevel, double x, double y, double z, float yRot, float xRot) {
+        SyntheticPlayer player = activePlayer();
+        if (player == null) {
+            return Optional.empty();
+        }
+        BlockPos requested = BlockPos.containing(x, y, z);
+        Vec3 targetPos = isSafeStandingSpot(targetLevel, requested.getX(), requested.getY(), requested.getZ())
+                ? new Vec3(x, y, z)
+                : findSafeStandingPos(targetLevel, requested, SPAWN_NEAR_HORIZONTAL_RADIUS, SPAWN_NEAR_MIN_DY, SPAWN_NEAR_MAX_DY, false)
+                        .map(pos -> new Vec3(pos.x() + 0.5, pos.y(), pos.z() + 0.5))
+                        .orElse(new Vec3(x, y, z));
+
+        player.teleportSafely(targetLevel, targetPos.x, targetPos.y, targetPos.z, yRot, xRot);
+        return Optional.of(new TeleportResult(
+                targetLevel.dimension().location().toString(),
+                round2(targetPos.x),
+                round2(targetPos.y),
+                round2(targetPos.z)
+        ));
+    }
+
+    /**
+     * Relocates Muse out of tight spaces, holes, or hazards to a nearby open safe standing block.
+     */
+    public Optional<TeleportResult> unstuck() {
+        SyntheticPlayer player = activePlayer();
+        if (player == null) {
+            return Optional.empty();
+        }
+        ServerLevel level = player.serverLevel();
+        BlockPos origin = player.blockPosition();
+
+        Optional<SafeSpotFinder.BlockPos3> safe = findSafeStandingPos(
+                level,
+                origin,
+                UNSTUCK_HORIZONTAL_RADIUS,
+                UNSTUCK_MIN_DY,
+                UNSTUCK_MAX_DY,
+                true
+        );
+
+        if (safe.isEmpty()) {
+            int surfaceY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, origin.getX(), origin.getZ());
+            if (surfaceY > origin.getY() && isSafeStandingSpot(level, origin.getX(), surfaceY, origin.getZ())) {
+                safe = Optional.of(new SafeSpotFinder.BlockPos3(origin.getX(), surfaceY, origin.getZ()));
+            }
+        }
+
+        if (safe.isEmpty()) {
+            return Optional.empty();
+        }
+
+        SafeSpotFinder.BlockPos3 dest = safe.get();
+        double tx = dest.x() + 0.5;
+        double ty = dest.y();
+        double tz = dest.z() + 0.5;
+        player.teleportSafely(level, tx, ty, tz, player.getYRot(), player.getXRot());
+        return Optional.of(new TeleportResult(
+                level.dimension().location().toString(),
+                round2(tx),
+                round2(ty),
+                round2(tz)
+        ));
+    }
+
+    /**
+     * Captures the full {@code GET /world/state} snapshot on the server thread.
+     */
+    public WorldStateSerializer.WorldStateData captureWorldState() {
+        List<String> dimensions = new ArrayList<>();
+        for (ServerLevel level : server.getAllLevels()) {
+            dimensions.add(level.dimension().location().toString());
+        }
+
+        ServerLevel overworld = server.overworld();
+        long dayTime = overworld.getDayTime();
+        long gameTime = overworld.getGameTime();
+        String weather = overworld.isThundering()
+                ? "thunder"
+                : overworld.isRaining() ? "rain" : "clear";
+
+        List<String> onlinePlayers = server.getPlayerList().getPlayers().stream()
+                .map(player -> player.getGameProfile().getName())
+                .toList();
+
+        SyntheticPlayer companion = activePlayer();
+        WorldStateSerializer.CompanionStateData companionData = companion != null
+                ? captureCompanionState(companion, nearbyScanRadiusSupplier.getAsInt())
+                : null;
+
+        return new WorldStateSerializer.WorldStateData(
+                companionData != null,
+                bridgeState.autonomyMode().wireName(),
+                dimensions,
+                dayTime,
+                gameTime,
+                weather,
+                onlinePlayers,
+                bridgeState.eventQueue().latestEventId(),
+                companionData
+        );
+    }
+
+    /**
+     * Broadcasts an in-game chat message attributed to Muse (or the specified sender).
+     */
+    public String broadcastChat(@Nullable String requestedSender, String message) {
+        String sender = (requestedSender != null && !requestedSender.isBlank())
+                ? requestedSender.trim()
+                : (isOnline() ? activeUsername() : "Aurelia");
+        Component component = Component.literal("<" + sender + "> " + message);
+        server.getPlayerList().broadcastSystemMessage(component, false);
+        return sender;
+    }
+
+    private static WorldStateSerializer.CompanionStateData captureCompanionState(
+            SyntheticPlayer companion,
+            int nearbyScanRadius
+    ) {
+        ServerLevel level = companion.serverLevel();
+        String dimension = level.dimension().location().toString();
+        WorldStateSerializer.Vec3Data position = new WorldStateSerializer.Vec3Data(
+                round2(companion.getX()),
+                round2(companion.getY()),
+                round2(companion.getZ())
+        );
+        WorldStateSerializer.RotationData rotation = new WorldStateSerializer.RotationData(
+                round2(companion.getYRot()),
+                round2(companion.getXRot())
+        );
+
+        WorldStateSerializer.HeldItemsData heldItems = new WorldStateSerializer.HeldItemsData(
+                toItemStackData(companion.getMainHandItem()),
+                toItemStackData(companion.getOffhandItem())
+        );
+        WorldStateSerializer.InventorySummaryData inventorySummary = summarizeInventory(companion.getInventory());
+
+        double radius = Math.max(1.0, nearbyScanRadius);
+        double radiusSq = radius * radius;
+        AABB searchBox = companion.getBoundingBox().inflate(radius);
+
+        List<WorldStateSerializer.NearbyPlayerData> nearbyPlayers = new ArrayList<>();
+        for (ServerPlayer other : level.players()) {
+            if (other == companion || other.isSpectator()) {
+                continue;
+            }
+            double distSq = companion.distanceToSqr(other);
+            if (distSq <= radiusSq) {
+                nearbyPlayers.add(new WorldStateSerializer.NearbyPlayerData(
+                        other.getUUID().toString(),
+                        other.getGameProfile().getName(),
+                        round2(Math.sqrt(distSq)),
+                        new WorldStateSerializer.Vec3Data(
+                                round2(other.getX()),
+                                round2(other.getY()),
+                                round2(other.getZ())
+                        )
+                ));
+            }
+        }
+        nearbyPlayers.sort(Comparator.comparingDouble(WorldStateSerializer.NearbyPlayerData::distance));
+        if (nearbyPlayers.size() > WorldStateSerializer.MAX_NEARBY_PLAYERS) {
+            nearbyPlayers = new ArrayList<>(nearbyPlayers.subList(0, WorldStateSerializer.MAX_NEARBY_PLAYERS));
+        }
+
+        List<WorldStateSerializer.NearbyEntityData> nearbyEntities = new ArrayList<>();
+        for (Entity entity : level.getEntities(companion, searchBox, e -> !(e instanceof ServerPlayer) && !e.isSpectator())) {
+            double distSq = companion.distanceToSqr(entity);
+            if (distSq <= radiusSq) {
+                ResourceLocation typeKey = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+                nearbyEntities.add(new WorldStateSerializer.NearbyEntityData(
+                        entity.getId(),
+                        typeKey.toString(),
+                        entity.getName().getString(),
+                        entity.getType().getCategory().getName().toLowerCase(Locale.ROOT),
+                        round2(Math.sqrt(distSq)),
+                        new WorldStateSerializer.Vec3Data(
+                                round2(entity.getX()),
+                                round2(entity.getY()),
+                                round2(entity.getZ())
+                        )
+                ));
+            }
+        }
+        nearbyEntities.sort(Comparator.comparingDouble(WorldStateSerializer.NearbyEntityData::distance));
+        if (nearbyEntities.size() > WorldStateSerializer.MAX_NEARBY_ENTITIES) {
+            nearbyEntities = new ArrayList<>(nearbyEntities.subList(0, WorldStateSerializer.MAX_NEARBY_ENTITIES));
+        }
+
+        return new WorldStateSerializer.CompanionStateData(
+                companion.getUUID().toString(),
+                companion.getGameProfile().getName(),
+                dimension,
+                position,
+                rotation,
+                round2(companion.getHealth()),
+                round2(companion.getMaxHealth()),
+                companion.getFoodData().getFoodLevel(),
+                round2(companion.getFoodData().getSaturationLevel()),
+                companion.experienceLevel,
+                companion.onGround(),
+                companion.isInWater(),
+                companion.gameMode.getGameModeForPlayer().getName(),
+                heldItems,
+                inventorySummary,
+                nearbyPlayers,
+                nearbyEntities
+        );
+    }
+
+    private static WorldStateSerializer.InventorySummaryData summarizeInventory(Inventory inventory) {
+        int totalSlots = inventory.items.size();
+        int usedSlots = 0;
+        Map<String, ItemAggregate> aggregated = new LinkedHashMap<>();
+
+        for (int i = 0; i < totalSlots; i++) {
+            ItemStack stack = inventory.items.get(i);
+            if (stack.isEmpty()) {
+                continue;
+            }
+            usedSlots++;
+            String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+            String displayName = stack.getHoverName().getString();
+            aggregated.compute(id, (key, existing) -> existing == null
+                    ? new ItemAggregate(id, stack.getCount(), displayName)
+                    : new ItemAggregate(id, existing.count + stack.getCount(), existing.displayName));
+        }
+
+        List<WorldStateSerializer.ItemStackData> items = new ArrayList<>(aggregated.size());
+        for (ItemAggregate agg : aggregated.values()) {
+            items.add(new WorldStateSerializer.ItemStackData(agg.id, agg.count, agg.displayName));
+        }
+
+        return new WorldStateSerializer.InventorySummaryData(usedSlots, totalSlots - usedSlots, totalSlots, items);
+    }
+
+    @Nullable
+    private static WorldStateSerializer.ItemStackData toItemStackData(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return null;
+        }
+        String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+        return new WorldStateSerializer.ItemStackData(id, stack.getCount(), stack.getHoverName().getString());
+    }
+
+    private SyntheticPlayer spawnIntoServer(IdentityStore.IdentityProfile profile) {
+        int chunkRadius = Mth.clamp(
+                maxChunkRadiusSupplier.getAsInt(),
+                SyntheticPlayer.MIN_CHUNK_RADIUS,
+                SyntheticPlayer.MAX_CHUNK_RADIUS
+        );
+        GameProfile gameProfile = new GameProfile(profile.uuid(), profile.username());
+        ClientInformation clientInfo = new ClientInformation(
+                "en_us",
+                chunkRadius,
+                ChatVisiblity.FULL,
+                true,
+                0x7F,
+                HumanoidArm.RIGHT,
+                false,
+                true
+        );
+        CommonListenerCookie cookie = new CommonListenerCookie(
+                gameProfile,
+                0,
+                clientInfo,
+                false,
+                ConnectionType.NEOFORGE
+        );
+
+        SyntheticConnection connection = new SyntheticConnection();
+        SyntheticPlayer player = new SyntheticPlayer(
+                server,
+                server.overworld(),
+                gameProfile,
+                clientInfo,
+                maxChunkRadiusSupplier
+        );
+
+        server.getPlayerList().placeNewPlayer(connection, player, cookie);
+
+        SyntheticPacketListener listener = new SyntheticPacketListener(server, connection, player, cookie);
+        connection.setSyntheticListener(listener);
+        listener.resetPosition();
+
+        this.activeConnection = connection;
+        this.activePlayer = player;
+        return player;
+    }
+
+    private void respawnCompanion(SyntheticPlayer deadPlayer) {
+        IdentityStore.IdentityProfile profile = identityStore.current();
+        ServerLevel oldLevel = deadPlayer.serverLevel();
+        oldLevel.removePlayerImmediately(deadPlayer, Entity.RemovalReason.KILLED);
+
+        DimensionTransition transition = deadPlayer.findRespawnPositionAndUseSpawnBlock(false, DimensionTransition.DO_NOTHING);
+        var respawnPosEvent = EventHooks.firePlayerRespawnPositionEvent(deadPlayer, transition, false);
+        transition = respawnPosEvent.getDimensionTransition();
+
+        ServerLevel respawnLevel = transition.newLevel();
+        Vec3 respawnPos = transition.pos();
+        float respawnYaw = transition.yRot();
+        float respawnPitch = transition.xRot();
+
+        boolean keepInventory = server.getGameRules().getBoolean(GameRules.RULE_KEEPINVENTORY);
+        if (!keepInventory) {
+            deadPlayer.getInventory().clearContent();
+            deadPlayer.experienceLevel = 0;
+            deadPlayer.experienceProgress = 0.0F;
+            deadPlayer.totalExperience = 0;
+        }
+
+        deadPlayer.revive();
+        deadPlayer.resetAfterDeath();
+        deadPlayer.setServerLevel(respawnLevel);
+
+        ChunkPos respawnChunk = new ChunkPos(BlockPos.containing(respawnPos.x, respawnPos.y, respawnPos.z));
+        respawnLevel.getChunkSource().addRegionTicket(TicketType.POST_TELEPORT, respawnChunk, 1, deadPlayer.getId());
+
+        deadPlayer.moveTo(respawnPos.x, respawnPos.y, respawnPos.z, respawnYaw, respawnPitch);
+        deadPlayer.setYHeadRot(respawnYaw);
+        deadPlayer.setYBodyRot(respawnYaw);
+        if (deadPlayer.connection != null) {
+            deadPlayer.connection.resetPosition();
+        }
+
+        respawnLevel.addRespawnedPlayer(deadPlayer);
+        deadPlayer.initInventoryMenu();
+        EventHooks.firePlayerRespawnEvent(deadPlayer, false);
+
+        LOGGER.info(
+                "Respawned companion {} in {} at ({}, {}, {})",
+                profile.username(),
+                respawnLevel.dimension().location(),
+                round2(respawnPos.x),
+                round2(respawnPos.y),
+                round2(respawnPos.z)
+        );
+    }
+
+    private void relocateFirstJoin(SyntheticPlayer spawned) {
+        ServerPlayer host = findHostPlayer(spawned);
+        if (host != null) {
+            ServerLevel hostLevel = host.serverLevel();
+            BlockPos hostPos = host.blockPosition();
+            Optional<SafeSpotFinder.BlockPos3> nearSpot = findSafeStandingPos(
+                    hostLevel,
+                    hostPos,
+                    SPAWN_NEAR_HORIZONTAL_RADIUS,
+                    SPAWN_NEAR_MIN_DY,
+                    SPAWN_NEAR_MAX_DY,
+                    true
+            );
+            if (nearSpot.isPresent()) {
+                SafeSpotFinder.BlockPos3 p = nearSpot.get();
+                spawned.teleportSafely(hostLevel, p.x() + 0.5, p.y(), p.z() + 0.5, host.getYRot(), 0.0F);
+            } else {
+                spawned.teleportSafely(hostLevel, host.getX(), host.getY(), host.getZ(), host.getYRot(), 0.0F);
+            }
+            return;
+        }
+
+        ServerLevel level = spawned.serverLevel();
+        BlockPos current = spawned.blockPosition();
+        if (!isSafeStandingSpot(level, current.getX(), current.getY(), current.getZ())) {
+            findSafeStandingPos(level, current, SPAWN_NEAR_HORIZONTAL_RADIUS, SPAWN_NEAR_MIN_DY, SPAWN_NEAR_MAX_DY, false)
+                    .ifPresent(p -> spawned.teleportSafely(level, p.x() + 0.5, p.y(), p.z() + 0.5, spawned.getYRot(), 0.0F));
+        }
+    }
+
+    @Nullable
+    private ServerPlayer findHostPlayer(SyntheticPlayer self) {
+        for (ServerPlayer candidate : server.getPlayerList().getPlayers()) {
+            if (candidate != self && !(candidate instanceof SyntheticPlayer)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private boolean hasExistingPlayerData(UUID uuid) {
+        Path playerDataDir = server.getWorldPath(LevelResource.PLAYER_DATA_DIR);
+        return Files.exists(playerDataDir.resolve(uuid + ".dat"));
+    }
+
+    private static Optional<SafeSpotFinder.BlockPos3> findSafeStandingPos(
+            ServerLevel level,
+            BlockPos origin,
+            int horizontalRadius,
+            int minDy,
+            int maxDy,
+            boolean preferEscapeFromOrigin
+    ) {
+        return SafeSpotFinder.findSafeStandingSpot(
+                new SafeSpotFinder.BlockPos3(origin.getX(), origin.getY(), origin.getZ()),
+                horizontalRadius,
+                minDy,
+                maxDy,
+                preferEscapeFromOrigin,
+                (x, y, z) -> isSafeStandingSpot(level, x, y, z),
+                (x, y, z) -> isPassableClearSpace(level, x, y, z)
+        );
+    }
+
+    private static boolean isSafeStandingSpot(ServerLevel level, int x, int y, int z) {
+        if (y <= level.getMinBuildHeight() || y + 1 >= level.getMaxBuildHeight()) {
+            return false;
+        }
+        BlockPos floorPos = new BlockPos(x, y - 1, z);
+        BlockState floorState = level.getBlockState(floorPos);
+        if (floorState.getCollisionShape(level, floorPos).isEmpty() || isHazardousBlock(floorState)) {
+            return false;
+        }
+        return isPassableClearSpace(level, x, y, z) && isPassableClearSpace(level, x, y + 1, z);
+    }
+
+    private static boolean isPassableClearSpace(ServerLevel level, int x, int y, int z) {
+        if (y < level.getMinBuildHeight() || y >= level.getMaxBuildHeight()) {
+            return false;
+        }
+        BlockPos pos = new BlockPos(x, y, z);
+        BlockState state = level.getBlockState(pos);
+        if (!state.getFluidState().isEmpty() || isHazardousBlock(state)) {
+            return false;
+        }
+        return state.getCollisionShape(level, pos).isEmpty();
+    }
+
+    private static boolean isHazardousBlock(BlockState state) {
+        return state.is(Blocks.LAVA)
+                || state.is(Blocks.FIRE)
+                || state.is(Blocks.SOUL_FIRE)
+                || state.is(Blocks.MAGMA_BLOCK)
+                || state.is(Blocks.CACTUS)
+                || state.is(Blocks.SWEET_BERRY_BUSH)
+                || state.is(Blocks.POWDER_SNOW)
+                || state.is(Blocks.CAMPFIRE)
+                || state.is(Blocks.SOUL_CAMPFIRE)
+                || state.is(Blocks.WITHER_ROSE)
+                || state.is(Blocks.NETHER_PORTAL)
+                || state.is(Blocks.END_PORTAL);
+    }
+
+    private static double round2(double value) {
+        return Math.round(value * 100.0) / 100.0;
+    }
+
+    private record ItemAggregate(String id, int count, String displayName) {
+    }
+
+    public record TeleportResult(
+            String dimension,
+            double x,
+            double y,
+            double z
+    ) {
+    }
+
+    /**
+     * Pure Java safe-spot selection helper compiled as an independent class so it can be unit-tested offline.
+     */
+    public static final class SafeSpotFinder {
+
+        private SafeSpotFinder() {
+        }
+
+        /**
+         * Searches around {@code origin} for a safe standing block.
+         *
+         * <p>When {@code preferEscapeFromOrigin} is {@code true}, the exact origin cell is excluded and
+         * open spots (those with at least one passable horizontal exit at feet+head level) are preferred
+         * over enclosed 1x2 pits.
+         */
+        public static Optional<BlockPos3> findSafeStandingSpot(
+                BlockPos3 origin,
+                int horizontalRadius,
+                int minDy,
+                int maxDy,
+                boolean preferEscapeFromOrigin,
+                SpotPredicate safeSpotCheck,
+                SpotPredicate passableCheck
+        ) {
+            List<BlockPos3> candidates = new ArrayList<>();
+            for (int dx = -horizontalRadius; dx <= horizontalRadius; dx++) {
+                for (int dz = -horizontalRadius; dz <= horizontalRadius; dz++) {
+                    if (dx * dx + dz * dz > horizontalRadius * horizontalRadius) {
+                        continue;
+                    }
+                    for (int dy = minDy; dy <= maxDy; dy++) {
+                        if (preferEscapeFromOrigin && dx == 0 && dy == 0 && dz == 0) {
+                            continue;
+                        }
+                        candidates.add(new BlockPos3(origin.x() + dx, origin.y() + dy, origin.z() + dz));
+                    }
+                }
+            }
+
+            candidates.sort(Comparator.comparingInt(pos -> scoreCandidate(origin, pos)));
+
+            BlockPos3 fallbackSafe = null;
+            for (BlockPos3 candidate : candidates) {
+                if (!safeSpotCheck.test(candidate.x(), candidate.y(), candidate.z())) {
+                    continue;
+                }
+                if (!preferEscapeFromOrigin || hasHorizontalExit(candidate, passableCheck)) {
+                    return Optional.of(candidate);
+                }
+                if (fallbackSafe == null) {
+                    fallbackSafe = candidate;
+                }
+            }
+            return Optional.ofNullable(fallbackSafe);
+        }
+
+        private static int scoreCandidate(BlockPos3 origin, BlockPos3 pos) {
+            int dx = pos.x() - origin.x();
+            int dy = pos.y() - origin.y();
+            int dz = pos.z() - origin.z();
+            return (dx * dx + dz * dz) * 4 + Math.abs(dy) * 3 + (dy < 0 ? 2 : 0);
+        }
+
+        private static boolean hasHorizontalExit(BlockPos3 pos, SpotPredicate passableCheck) {
+            int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+            for (int[] d : dirs) {
+                int nx = pos.x() + d[0];
+                int nz = pos.z() + d[1];
+                if (passableCheck.test(nx, pos.y(), nz) && passableCheck.test(nx, pos.y() + 1, nz)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        @FunctionalInterface
+        public interface SpotPredicate {
+            boolean test(int x, int y, int z);
+        }
+
+        public record BlockPos3(int x, int y, int z) {
+        }
+    }
+}

@@ -22,6 +22,8 @@ public final class AureliaConfig {
     public static final ModConfigSpec.ConfigValue<String> BRIDGE_API_KEY;
     public static final ModConfigSpec.LongValue BRIDGE_REQUEST_TIMEOUT_MS;
     public static final ModConfigSpec.ConfigValue<String> AUTONOMY_DEFAULT_MODE;
+    public static final ModConfigSpec.IntValue PLAYER_MAX_CHUNK_RADIUS;
+    public static final ModConfigSpec.IntValue PLAYER_NEARBY_SCAN_RADIUS;
 
     public static final ModConfigSpec SPEC;
 
@@ -58,6 +60,18 @@ public final class AureliaConfig {
 
         BUILDER.pop();
 
+        BUILDER.push("player");
+
+        PLAYER_MAX_CHUNK_RADIUS = BUILDER
+                .comment("Maximum chunk tracking/loading radius maintained around the synthetic companion (2 to 10).")
+                .defineInRange("maxChunkRadius", 4, 2, 10);
+
+        PLAYER_NEARBY_SCAN_RADIUS = BUILDER
+                .comment("Radius in blocks for nearby players and entities reported in GET /world/state snapshots.")
+                .defineInRange("nearbyScanRadius", 32, 8, 128);
+
+        BUILDER.pop();
+
         SPEC = BUILDER.build();
     }
 
@@ -84,5 +98,13 @@ public final class AureliaConfig {
     public static BridgeState.AutonomyMode resolvedAutonomyMode() {
         return BridgeState.AutonomyMode.fromWire(AUTONOMY_DEFAULT_MODE.get())
                 .orElse(BridgeState.AutonomyMode.PARTNER);
+    }
+
+    public static int resolvedMaxChunkRadius() {
+        return Math.clamp(PLAYER_MAX_CHUNK_RADIUS.get(), 2, 10);
+    }
+
+    public static int resolvedNearbyScanRadius() {
+        return Math.clamp(PLAYER_NEARBY_SCAN_RADIUS.get(), 8, 128);
     }
 }
