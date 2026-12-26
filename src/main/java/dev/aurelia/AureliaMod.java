@@ -121,7 +121,13 @@ public final class AureliaMod {
                 AureliaConfig::resolvedConfirmationTimeoutSeconds,
                 AureliaConfig::resolvedRareItems,
                 AureliaConfig::resolvedMaxPathNodes,
-                AureliaConfig::resolvedMaxScanRadius
+                AureliaConfig::resolvedMaxScanRadius,
+                AureliaConfig::resolvedSurvivalEnabled,
+                AureliaConfig::resolvedSurvivalAutoCombat,
+                AureliaConfig::resolvedEatHungerThreshold,
+                AureliaConfig::resolvedRetreatHealthRatio,
+                AureliaConfig::resolvedCombatRadius,
+                AureliaConfig::resolvedPreferNewFoods
         );
 
         if (!AureliaConfig.BRIDGE_ENABLED.get()) {
@@ -295,6 +301,26 @@ public final class AureliaMod {
         @Override
         public Map<String, Object> startInteractAction(BridgeState.InteractActionRequest request) {
             return sessionManager.startInteractAction(request);
+        }
+
+        @Override
+        public Map<String, Object> equipAction(BridgeState.EquipActionRequest request) {
+            return sessionManager.equipAction(request);
+        }
+
+        @Override
+        public Map<String, Object> castSpell(BridgeState.CastSpellRequest request) {
+            return sessionManager.castSpell(request);
+        }
+
+        @Override
+        public Map<String, Object> startCraftAction(BridgeState.CraftActionRequest request) {
+            return sessionManager.startCraftAction(request);
+        }
+
+        @Override
+        public Map<String, Object> startTradeAction(BridgeState.TradeActionRequest request) {
+            return sessionManager.startTradeAction(request);
         }
 
         @Override

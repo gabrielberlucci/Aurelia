@@ -1,12 +1,14 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 0.2.0
+  version: 0.3.0
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Funnel,
     and authenticates requests with X-Muse-Api-Key. Includes Phase 1 session/identity/co-op
-    endpoints and Phase 2 (m04) SafetyGuard, bounded 3D world scan, and 20 TPS locomotion/action endpoints.
+    endpoints, Phase 2 (m04) SafetyGuard/scan/locomotion endpoints, and Phase 2 (m05)
+    survival reflexes, attribute combat, SpellProvider hook, equip, craft/smelt/enchant/anvil,
+    and villager trading endpoints.
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -134,7 +136,8 @@ paths:
         Event types include: player_chat, companion_joined, companion_left, companion_damaged, companion_died,
         companion_chat, identity_updated, autonomy_changed, trust_mode_changed, world_pause_changed,
         safety_confirmation_requested, safety_confirmation_resolved, action_started, action_completed,
-        action_failed, and action_cancelled.
+        action_failed, action_cancelled, survival_alert, survival_ate, survival_retreat, combat_engaged,
+        combat_resolved, and spell_cast.
       parameters:
         - name: since_id
           in: query
@@ -448,6 +451,124 @@ paths:
           $ref: "#/components/responses/CompanionOffline"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /action/equip:
+    post:
+      operationId: actionEquip
+      summary: Equip an item by preset, item_id, or inventory_slot
+      description: >
+        Equips optimal gear using real attribute modifiers and enchantments (GearEvaluator)
+        via presets (`best_weapon`, `best_ranged`, `best_armor`, `shield`, `offhand`), or equips
+        an explicit `item_id` or `inventory_slot`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EquipActionRequest"
+      responses:
+        "200":
+          description: Equipment update result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EquipActionResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /action/cast_spell:
+    post:
+      operationId: actionCastSpell
+      summary: List or cast a spell through registered SpellProvider adapters
+      description: >
+        Dispatches spell listing (`mode: "list"`) or casting (`mode: "cast"`, default) via
+        SpellRegistry. Returns a clean structured `no_spell_provider` response when no Wave 2
+        magic adapter is loaded.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CastSpellRequest"
+      responses:
+        "200":
+          description: Structured spell cast/list result (including no_spell_provider fallback).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CastSpellResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /action/craft:
+    post:
+      operationId: actionCraft
+      summary: Craft, smelt, enchant, or use an Anvil via authentic vanilla menus and RecipeManager
+      description: >
+        Supports `station: "crafting"` (2x2 hand or 3x3 Crafting Table via RecipeManager),
+        `"smelting"` (Furnace / Blast Furnace / Smoker), `"enchanting"` (EnchantmentMenu list/apply),
+        and `"anvil"` (AnvilMenu preview/apply). Navigates within survival reach when required and
+        honors SafetyGuard rare-item locks and foreign-claim protection.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CraftActionRequest"
+      responses:
+        "200":
+          description: Craft/station action accepted and started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionStartResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /action/trade:
+    post:
+      operationId: actionTrade
+      summary: List or execute Villager / Wandering Trader MerchantMenu offers
+      description: >
+        Navigates within survival reach of a target Villager or Wandering Trader (`entity_id`
+        or nearest matching `profession` / `item_id` within `radius`), opens MerchantMenu, and
+        either lists indexed offers (`mode: "list"`) or executes authentic trades (`mode: "buy"`)
+        while respecting stock, inventory, and SafetyGuard rare-item locks.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TradeActionRequest"
+      responses:
+        "200":
+          description: Trade action accepted and started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionStartResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /action/stop:
     post:
       operationId: actionStop
@@ -696,6 +817,71 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/NearbyEntity"
+        survival:
+          oneOf:
+            - $ref: "#/components/schemas/SurvivalStatus"
+            - type: "null"
+        last_death:
+          oneOf:
+            - $ref: "#/components/schemas/LastDeath"
+            - type: "null"
+    SurvivalStatus:
+      type: object
+      properties:
+        active_reflex:
+          type: string
+        retreating:
+          type: boolean
+        eating:
+          type: boolean
+        drinking_potion:
+          type: boolean
+        combat_active:
+          type: boolean
+        combat_target_id:
+          type: ["integer", "null"]
+        combat_target_name:
+          type: ["string", "null"]
+        in_lava:
+          type: boolean
+        on_fire:
+          type: boolean
+        air_supply:
+          type: integer
+        max_air_supply:
+          type: integer
+        eaten_unique_foods:
+          type: integer
+        spell_providers:
+          type: array
+          items:
+            type: string
+    LastDeath:
+      type: object
+      required:
+        - dimension
+        - x
+        - y
+        - z
+        - cause
+        - timestamp
+      properties:
+        dimension:
+          type: string
+        x:
+          type: number
+          format: double
+        y:
+          type: number
+          format: double
+        z:
+          type: number
+          format: double
+        cause:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
     HealthResponse:
       type: object
       required:
@@ -1266,6 +1452,235 @@ components:
           default: false
         confirmation_id:
           type: string
+    EquipActionRequest:
+      type: object
+      properties:
+        preset:
+          type: string
+          enum: [best_weapon, best_ranged, best_armor, shield, offhand]
+        item_id:
+          type: string
+        inventory_slot:
+          type: integer
+          minimum: 0
+          maximum: 35
+        slot:
+          type: string
+          enum: [mainhand, offhand, head, chest, legs, feet]
+    EquipActionResponse:
+      type: object
+      required:
+        - ok
+        - status
+        - preset
+        - equipped
+        - message
+      properties:
+        ok:
+          type: boolean
+        status:
+          type: string
+        preset:
+          type: ["string", "null"]
+        equipped:
+          type: array
+          items:
+            type: object
+            properties:
+              slot:
+                type: string
+              item_id:
+                type: string
+              score:
+                type: number
+                format: double
+        message:
+          type: string
+    CastSpellRequest:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum: [cast, list]
+          default: cast
+        spell_id:
+          type: string
+        target_entity_id:
+          type: integer
+        provider:
+          type: string
+    CastSpellResponse:
+      type: object
+      required:
+        - ok
+        - code
+      properties:
+        ok:
+          type: boolean
+        code:
+          type: string
+          description: cast, ok, no_spell_provider, spell_unavailable, or provider_error.
+        message:
+          type: string
+        provider_id:
+          type: ["string", "null"]
+        spell_id:
+          type: ["string", "null"]
+        details:
+          type: object
+          additionalProperties: true
+        providers:
+          type: array
+          items:
+            type: string
+        spells:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    CraftActionRequest:
+      type: object
+      properties:
+        station:
+          type: string
+          enum: [crafting, smelting, enchanting, anvil]
+          default: crafting
+        mode:
+          type: string
+          description: "smelting: smelt|collect|status; enchanting: list|apply; anvil: preview|apply"
+        recipe_id:
+          type: string
+        item_id:
+          type: string
+        fuel_item:
+          type: string
+        count:
+          type: integer
+          minimum: 1
+          maximum: 64
+          default: 1
+        collect:
+          type: boolean
+          default: false
+        station_pos:
+          $ref: "#/components/schemas/BlockPos"
+        inventory_slot:
+          type: integer
+          minimum: 0
+          maximum: 35
+        option_index:
+          type: integer
+          minimum: 0
+          maximum: 2
+        left_slot:
+          type: integer
+          minimum: 0
+          maximum: 35
+        right_slot:
+          type: integer
+          minimum: 0
+          maximum: 35
+        rename_text:
+          type: string
+          maxLength: 50
+        confirmation_id:
+          type: string
+    TradeActionRequest:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum: [list, buy]
+          default: list
+        entity_id:
+          type: integer
+        profession:
+          type: string
+        item_id:
+          type: string
+        radius:
+          type: number
+          format: double
+          minimum: 1.0
+          maximum: 48.0
+          default: 16.0
+        offer_index:
+          type: integer
+          minimum: 0
+        count:
+          type: integer
+          minimum: 1
+          maximum: 64
+          default: 1
+        confirmation_id:
+          type: string
+    SurvivalAlertEventPayload:
+      type: object
+      properties:
+        username:
+          type: string
+        dimension:
+          type: string
+        position:
+          $ref: "#/components/schemas/Vec3"
+        health:
+          type: number
+          format: double
+        max_health:
+          type: number
+          format: double
+        food_level:
+          type: integer
+        hazard:
+          type: string
+          description: lava, fire, drowning, suffocation, totem_equipped, or potion_consumed.
+        reason:
+          type: string
+    SurvivalAteEventPayload:
+      type: object
+      properties:
+        item_id:
+          type: string
+        was_new_food:
+          type: boolean
+        nutrition:
+          type: integer
+        food_level:
+          type: integer
+        saturation:
+          type: number
+          format: double
+        health:
+          type: number
+          format: double
+        eaten_unique_foods:
+          type: integer
+    CombatEventPayload:
+      type: object
+      properties:
+        target_id:
+          type: integer
+        target_type:
+          type: string
+        target_name:
+          type: string
+        hostile_count:
+          type: integer
+        duration_ticks:
+          type: integer
+          format: int64
+        reason:
+          type: string
+        dimension:
+          type: string
+        position:
+          $ref: "#/components/schemas/Vec3"
+        health:
+          type: number
+          format: double
+        max_health:
+          type: number
+          format: double
     ActionStartResponse:
       type: object
       required:
@@ -1282,7 +1697,7 @@ components:
           type: string
         type:
           type: string
-          enum: [move, follow, board_vehicle, mine, interact]
+          enum: [move, follow, board_vehicle, mine, interact, craft, trade]
         status:
           type: string
         replaced_action_id:

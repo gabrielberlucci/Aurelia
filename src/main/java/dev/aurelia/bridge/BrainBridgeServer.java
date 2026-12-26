@@ -49,6 +49,10 @@ public final class BrainBridgeServer implements AutoCloseable {
     private static final Set<String> VALID_VEHICLE_TYPES = Set.of("boat", "minecart", "mount", "any");
     private static final Set<String> VALID_FACES = Set.of("up", "down", "north", "south", "east", "west");
     private static final Set<String> VALID_HANDS = Set.of("main", "off");
+    private static final Set<String> VALID_EQUIP_PRESETS = Set.of("best_weapon", "best_ranged", "best_armor", "shield", "offhand");
+    private static final Set<String> VALID_CRAFT_STATIONS = Set.of("crafting", "smelting", "enchanting", "anvil");
+    private static final Set<String> VALID_TRADE_MODES = Set.of("list", "buy");
+    private static final Set<String> VALID_SPELL_MODES = Set.of("cast", "list");
 
     private static final Gson GSON = new GsonBuilder().serializeNulls().create();
 
@@ -253,6 +257,34 @@ public final class BrainBridgeServer implements AutoCloseable {
                         return;
                     }
                     handleActionInteract(exchange);
+                }
+                case "/action/equip" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionEquip(exchange);
+                }
+                case "/action/cast_spell" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionCastSpell(exchange);
+                }
+                case "/action/craft" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionCraft(exchange);
+                }
+                case "/action/trade" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionTrade(exchange);
                 }
                 case "/action/stop" -> {
                     if (!"POST".equals(method)) {
@@ -661,6 +693,176 @@ public final class BrainBridgeServer implements AutoCloseable {
                 block, face, entityId, hand, sneak, confirmationId
         );
         Map<String, Object> result = executeOnServer(() -> worldOperations.startInteractAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionEquip(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String preset = getOptionalString(json, "preset")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        String itemId = getOptionalString(json, "item_id")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        Integer inventorySlot = getOptionalInt(json, "inventory_slot").orElse(null);
+        String targetSlot = getOptionalString(json, "slot")
+                .or(() -> getOptionalString(json, "target_slot"))
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+
+        if (preset == null && itemId == null && inventorySlot == null) {
+            throw new BadRequestException("One of preset, item_id, or inventory_slot must be provided");
+        }
+        if (preset != null && !VALID_EQUIP_PRESETS.contains(preset)) {
+            throw new BadRequestException("preset must be one of: best_weapon, best_ranged, best_armor, shield, offhand");
+        }
+        if (inventorySlot != null && (inventorySlot < 0 || inventorySlot > 35)) {
+            throw new BadRequestException("inventory_slot must be between 0 and 35");
+        }
+
+        BridgeState.EquipActionRequest req = new BridgeState.EquipActionRequest(preset, itemId, inventorySlot, targetSlot);
+        Map<String, Object> result = executeOnServer(() -> worldOperations.equipAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionCastSpell(HttpExchange exchange) throws IOException {
+        JsonObject json = readOptionalJsonObject(exchange);
+        String mode = getOptionalString(json, "mode")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .orElse("cast");
+        if (!VALID_SPELL_MODES.contains(mode)) {
+            throw new BadRequestException("mode must be one of: cast, list");
+        }
+        String spellId = getOptionalString(json, "spell_id")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        if ("cast".equals(mode) && spellId == null) {
+            throw new BadRequestException("spell_id must be provided when mode=cast");
+        }
+        Integer targetEntityId = getOptionalInt(json, "target_entity_id").orElse(null);
+        String provider = getOptionalString(json, "provider")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+
+        BridgeState.CastSpellRequest req = new BridgeState.CastSpellRequest(mode, spellId, targetEntityId, provider);
+        Map<String, Object> result = executeOnServer(() -> worldOperations.castSpell(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionCraft(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String station = getOptionalString(json, "station")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .orElse("crafting");
+        if (!VALID_CRAFT_STATIONS.contains(station)) {
+            throw new BadRequestException("station must be one of: crafting, smelting, enchanting, anvil");
+        }
+        String mode = getOptionalString(json, "mode")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        String recipeId = getOptionalString(json, "recipe_id")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        String itemId = getOptionalString(json, "item_id")
+                .or(() -> getOptionalString(json, "input_item"))
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        String fuelItem = getOptionalString(json, "fuel_item")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        int count = getOptionalInt(json, "count").orElse(1);
+        if (count < 1 || count > 64) {
+            throw new BadRequestException("count must be between 1 and 64");
+        }
+        boolean collect = getOptionalBoolean(json, "collect").orElse(false);
+        BridgeState.BlockPosInput stationPos = null;
+        if (json.has("station_pos") && !json.get("station_pos").isJsonNull()) {
+            if (!json.get("station_pos").isJsonObject()) {
+                throw new BadRequestException("station_pos must be a JSON object with x, y, z");
+            }
+            stationPos = parseBlockPos(json.getAsJsonObject("station_pos"));
+        }
+        Integer inventorySlot = getOptionalInt(json, "inventory_slot").orElse(null);
+        Integer optionIndex = getOptionalInt(json, "option_index").orElse(null);
+        if (optionIndex != null && (optionIndex < 0 || optionIndex > 2)) {
+            throw new BadRequestException("option_index must be between 0 and 2");
+        }
+        Integer leftSlot = getOptionalInt(json, "left_slot").orElse(null);
+        Integer rightSlot = getOptionalInt(json, "right_slot").orElse(null);
+        if (leftSlot != null && (leftSlot < 0 || leftSlot > 35)) {
+            throw new BadRequestException("left_slot must be between 0 and 35");
+        }
+        if (rightSlot != null && (rightSlot < 0 || rightSlot > 35)) {
+            throw new BadRequestException("right_slot must be between 0 and 35");
+        }
+        String renameText = getOptionalString(json, "rename_text").orElse(null);
+        if (renameText != null && renameText.length() > 50) {
+            throw new BadRequestException("rename_text must be at most 50 characters");
+        }
+        String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
+
+        if ("crafting".equals(station) && recipeId == null && itemId == null) {
+            throw new BadRequestException("Either recipe_id or item_id is required for station=crafting");
+        }
+        if ("enchanting".equals(station) && inventorySlot == null && itemId == null) {
+            throw new BadRequestException("Either inventory_slot or item_id is required for station=enchanting");
+        }
+        if ("anvil".equals(station) && leftSlot == null && itemId == null) {
+            throw new BadRequestException("Either left_slot or item_id is required for station=anvil");
+        }
+
+        BridgeState.CraftActionRequest req = new BridgeState.CraftActionRequest(
+                station, mode, recipeId, itemId, fuelItem, count, collect, stationPos,
+                inventorySlot, optionIndex, leftSlot, rightSlot, renameText, confirmationId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.startCraftAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionTrade(HttpExchange exchange) throws IOException {
+        JsonObject json = readOptionalJsonObject(exchange);
+        String mode = getOptionalString(json, "mode")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .orElse("list");
+        if (!VALID_TRADE_MODES.contains(mode)) {
+            throw new BadRequestException("mode must be one of: list, buy");
+        }
+        Integer entityId = getOptionalInt(json, "entity_id").orElse(null);
+        String profession = getOptionalString(json, "profession")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        String itemId = getOptionalString(json, "item_id")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        double radius = getOptionalDouble(json, "radius").orElse(16.0);
+        if (radius < 1.0 || radius > 48.0) {
+            throw new BadRequestException("radius must be between 1.0 and 48.0");
+        }
+        Integer offerIndex = getOptionalInt(json, "offer_index").orElse(null);
+        if ("buy".equals(mode) && (offerIndex == null || offerIndex < 0)) {
+            throw new BadRequestException("offer_index >= 0 is required when mode=buy");
+        }
+        int count = getOptionalInt(json, "count").orElse(1);
+        if (count < 1 || count > 64) {
+            throw new BadRequestException("count must be between 1 and 64");
+        }
+        String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
+
+        BridgeState.TradeActionRequest req = new BridgeState.TradeActionRequest(
+                mode, entityId, profession, itemId, radius, offerIndex, count, confirmationId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.startTradeAction(req));
         sendJson(exchange, 200, result);
     }
 

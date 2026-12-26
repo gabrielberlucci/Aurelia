@@ -3,21 +3,28 @@ package dev.aurelia.player;
 import com.mojang.authlib.GameProfile;
 import dev.aurelia.action.ActionRunner;
 import dev.aurelia.action.BoardVehicleAction;
+import dev.aurelia.action.CraftAction;
+import dev.aurelia.action.EquipAction;
 import dev.aurelia.action.FollowAction;
 import dev.aurelia.action.InteractAction;
 import dev.aurelia.action.MineAction;
 import dev.aurelia.action.MoveAction;
+import dev.aurelia.action.TradeAction;
 import dev.aurelia.adapter.AdapterRegistry;
 import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.bridge.EventQueue;
+import dev.aurelia.combat.CombatController;
 import dev.aurelia.locomotion.LocomotionController;
 import dev.aurelia.locomotion.WorldScanner;
 import dev.aurelia.network.AureliaPayloads;
 import dev.aurelia.network.IdentitySyncPayload;
 import dev.aurelia.provider.FlightHierarchy;
+import dev.aurelia.provider.SpellProvider;
+import dev.aurelia.provider.SpellRegistry;
 import dev.aurelia.safety.ConfirmationManager;
 import dev.aurelia.safety.PlayerBlockTracker;
 import dev.aurelia.safety.SafetyGuard;
+import dev.aurelia.survival.SurvivalReflexController;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -56,6 +63,7 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -67,6 +75,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.DoubleSupplier;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
@@ -93,8 +102,11 @@ public final class CompanionSessionManager {
     private final ConfirmationManager confirmationManager;
     private final SafetyGuard safetyGuard;
     private final FlightHierarchy flightHierarchy;
+    private final SpellRegistry spellRegistry;
     private final LocomotionController locomotionController;
     private final ActionRunner actionRunner;
+    private final SurvivalReflexController survivalReflexController;
+    private final CombatController combatController;
     private final IntSupplier maxChunkRadiusSupplier;
     private final IntSupplier nearbyScanRadiusSupplier;
     private final BooleanSupplier destructiveDefaultSupplier;
@@ -104,6 +116,8 @@ public final class CompanionSessionManager {
     private SyntheticPlayer activePlayer;
     @Nullable
     private SyntheticConnection activeConnection;
+    @Nullable
+    private volatile WorldStateSerializer.LastDeathData lastDeath;
 
     public CompanionSessionManager(
             MinecraftServer server,
@@ -117,7 +131,13 @@ public final class CompanionSessionManager {
             IntSupplier confirmationTimeoutSupplier,
             Supplier<Set<String>> rareItemsSupplier,
             IntSupplier maxPathNodesSupplier,
-            IntSupplier maxScanRadiusSupplier
+            IntSupplier maxScanRadiusSupplier,
+            BooleanSupplier survivalEnabledSupplier,
+            BooleanSupplier autoCombatSupplier,
+            IntSupplier eatHungerThresholdSupplier,
+            DoubleSupplier retreatHealthRatioSupplier,
+            DoubleSupplier combatRadiusSupplier,
+            BooleanSupplier preferNewFoodsSupplier
     ) {
         this.server = Objects.requireNonNull(server, "server");
         this.identityStore = Objects.requireNonNull(identityStore, "identityStore");
@@ -140,6 +160,7 @@ public final class CompanionSessionManager {
                 this::isPlayerPlacedBlock
         );
         this.flightHierarchy = FlightHierarchy.createDefault(this.safetyGuard);
+        this.spellRegistry = new SpellRegistry();
         this.locomotionController = new LocomotionController(
                 this.safetyGuard,
                 this.flightHierarchy,
@@ -152,6 +173,21 @@ public final class CompanionSessionManager {
                 this.locomotionController,
                 this.flightHierarchy,
                 this.coopHandler
+        );
+        this.survivalReflexController = new SurvivalReflexController(
+                bridgeState,
+                Objects.requireNonNull(survivalEnabledSupplier, "survivalEnabledSupplier"),
+                Objects.requireNonNull(eatHungerThresholdSupplier, "eatHungerThresholdSupplier"),
+                Objects.requireNonNull(retreatHealthRatioSupplier, "retreatHealthRatioSupplier"),
+                Objects.requireNonNull(preferNewFoodsSupplier, "preferNewFoodsSupplier")
+        );
+        this.combatController = new CombatController(
+                bridgeState,
+                this.spellRegistry,
+                survivalEnabledSupplier,
+                Objects.requireNonNull(autoCombatSupplier, "autoCombatSupplier"),
+                Objects.requireNonNull(combatRadiusSupplier, "combatRadiusSupplier"),
+                retreatHealthRatioSupplier
         );
     }
 
@@ -278,6 +314,8 @@ public final class CompanionSessionManager {
         activeConnection = null;
         bridgeState.setCompanionOnline(false);
 
+        survivalReflexController.reset(player);
+        combatController.reset(player);
         actionRunner.stop(player, "companion_left");
         adapterRegistry.dispatchCompanionLeave(player, server);
         coopHandler.onCompanionLeft(profile.uuid());
@@ -339,7 +377,29 @@ public final class CompanionSessionManager {
         if (player.isRemoved() || player.hasDisconnected()) {
             return;
         }
-        actionRunner.tick(player);
+        CombatController.ThreatScan threats = combatController.scanThreats(player);
+        SurvivalReflexController.ReflexTickResult reflex = survivalReflexController.tick(
+                player,
+                actionRunner,
+                locomotionController,
+                safetyGuard,
+                coopHandler,
+                combatController.isCombatActive(),
+                threats.hasThreat(),
+                threats.imminentCreeper(),
+                threats.nearestThreatPos()
+        );
+        CombatController.CombatTickResult combat = combatController.tick(
+                player,
+                actionRunner,
+                locomotionController,
+                coopHandler,
+                reflex,
+                threats
+        );
+        if (!reflex.tookMovementControl() && !combat.active()) {
+            actionRunner.tick(player);
+        }
         player.tickSyntheticServer();
         coopHandler.tick(player);
     }
@@ -403,6 +463,23 @@ public final class CompanionSessionManager {
 
     public FlightHierarchy flightHierarchy() {
         return flightHierarchy;
+    }
+
+    public SpellRegistry spellRegistry() {
+        return spellRegistry;
+    }
+
+    public SurvivalReflexController survivalReflexController() {
+        return survivalReflexController;
+    }
+
+    public CombatController combatController() {
+        return combatController;
+    }
+
+    @Nullable
+    public WorldStateSerializer.LastDeathData lastDeath() {
+        return lastDeath;
     }
 
     public ActionRunner actionRunner() {
@@ -557,6 +634,86 @@ public final class CompanionSessionManager {
     }
 
     /**
+     * Executes {@code POST /action/equip}.
+     */
+    public Map<String, Object> equipAction(BridgeState.EquipActionRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        return EquipAction.execute(companion, request);
+    }
+
+    /**
+     * Executes {@code POST /action/cast_spell} via {@link SpellRegistry}.
+     */
+    public Map<String, Object> castSpell(BridgeState.CastSpellRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        String mode = request.mode() == null || request.mode().isBlank()
+                ? "cast"
+                : request.mode().trim().toLowerCase(Locale.ROOT);
+        if ("list".equals(mode)) {
+            List<Map<String, Object>> spells = new ArrayList<>();
+            for (SpellProvider.SpellInfo info : spellRegistry.listAllSpells(companion, request.provider())) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("id", info.id());
+                item.put("name", info.name());
+                item.put("category", info.category());
+                item.put("mana_cost", info.manaCost());
+                item.put("cooldown_seconds", info.cooldownSeconds());
+                item.put("ready", info.ready());
+                item.put("provider_id", info.providerId());
+                spells.add(item);
+            }
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("ok", !spellRegistry.isEmpty());
+            body.put("mode", "list");
+            body.put("code", spellRegistry.isEmpty() ? "no_spell_provider" : "ok");
+            body.put("providers", spellRegistry.providerIds());
+            body.put("spells", spells);
+            return body;
+        }
+
+        Entity target = request.targetEntityId() != null
+                ? companion.serverLevel().getEntity(request.targetEntityId())
+                : null;
+        SpellProvider.SpellCastResult res = spellRegistry.castSpell(companion, request.spellId(), target, request.provider());
+        if (res.ok()) {
+            Map<String, Object> eventPayload = new LinkedHashMap<>();
+            eventPayload.put("provider_id", res.providerId());
+            eventPayload.put("spell_id", res.spellId());
+            if (target != null) {
+                eventPayload.put("target_id", target.getId());
+            }
+            eventPayload.put("message", res.message());
+            bridgeState.eventQueue().publish("spell_cast", eventPayload);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", res.ok());
+        body.put("code", res.code());
+        body.put("message", res.message());
+        body.put("provider_id", res.providerId());
+        body.put("spell_id", res.spellId());
+        body.put("details", res.details());
+        return body;
+    }
+
+    /**
+     * Executes {@code POST /action/craft} (2x2/3x3 crafting, smelting, enchanting, anvil).
+     */
+    public Map<String, Object> startCraftAction(BridgeState.CraftActionRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        CraftAction action = new CraftAction(actionRunner.allocateActionId(), request);
+        return formatActionStart(actionRunner.start(action, companion));
+    }
+
+    /**
+     * Executes {@code POST /action/trade} (Villager / Wandering Trader {@code MerchantMenu}).
+     */
+    public Map<String, Object> startTradeAction(BridgeState.TradeActionRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        TradeAction action = new TradeAction(actionRunner.allocateActionId(), request);
+        return formatActionStart(actionRunner.start(action, companion));
+    }
+
+    /**
      * Executes {@code POST /action/stop}.
      */
     public Map<String, Object> stopAction() {
@@ -696,6 +853,9 @@ public final class CompanionSessionManager {
         if (damage <= 0.0f) {
             return;
         }
+        if (event.getSource().getEntity() != null) {
+            combatController.recordAttacker(event.getSource().getEntity());
+        }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("uuid", player.getUUID().toString());
         payload.put("username", player.companionUsername());
@@ -718,15 +878,27 @@ public final class CompanionSessionManager {
         if (player == null || event.getEntity() != player) {
             return;
         }
+        String dim = player.serverLevel().dimension().location().toString();
+        double x = round2(player.getX());
+        double y = round2(player.getY());
+        double z = round2(player.getZ());
+        String cause = event.getSource().getMsgId();
+        String timestamp = Instant.now().toString();
+
+        this.lastDeath = new WorldStateSerializer.LastDeathData(dim, x, y, z, cause, timestamp);
+        survivalReflexController.reset(player);
+        combatController.reset(player);
+
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("uuid", player.getUUID().toString());
         payload.put("username", player.companionUsername());
-        payload.put("damage_source", event.getSource().getMsgId());
+        payload.put("damage_source", cause);
         payload.put("message", player.getCombatTracker().getDeathMessage().getString());
-        payload.put("dimension", player.serverLevel().dimension().location().toString());
-        payload.put("x", round2(player.getX()));
-        payload.put("y", round2(player.getY()));
-        payload.put("z", round2(player.getZ()));
+        payload.put("dimension", dim);
+        payload.put("x", x);
+        payload.put("y", y);
+        payload.put("z", z);
+        payload.put("timestamp", timestamp);
         bridgeState.eventQueue().publish("companion_died", payload);
     }
 
@@ -822,7 +994,7 @@ public final class CompanionSessionManager {
 
         SyntheticPlayer companion = activePlayer();
         WorldStateSerializer.CompanionStateData companionData = companion != null
-                ? captureCompanionState(companion, nearbyScanRadiusSupplier.getAsInt())
+                ? captureCompanionState(companion, nearbyScanRadiusSupplier.getAsInt(), survivalReflexController, combatController, spellRegistry, lastDeath)
                 : null;
 
         return new WorldStateSerializer.WorldStateData(
@@ -856,7 +1028,11 @@ public final class CompanionSessionManager {
 
     private static WorldStateSerializer.CompanionStateData captureCompanionState(
             SyntheticPlayer companion,
-            int nearbyScanRadius
+            int nearbyScanRadius,
+            SurvivalReflexController survivalController,
+            CombatController combatController,
+            SpellRegistry spellRegistry,
+            @Nullable WorldStateSerializer.LastDeathData lastDeath
     ) {
         ServerLevel level = companion.serverLevel();
         String dimension = level.dimension().location().toString();
@@ -928,6 +1104,22 @@ public final class CompanionSessionManager {
             nearbyEntities = new ArrayList<>(nearbyEntities.subList(0, WorldStateSerializer.MAX_NEARBY_ENTITIES));
         }
 
+        WorldStateSerializer.SurvivalStatusData survivalStatus = new WorldStateSerializer.SurvivalStatusData(
+                survivalController.activeReflexType(),
+                survivalController.isRetreating(),
+                survivalController.isEating(),
+                survivalController.isDrinkingPotion(),
+                combatController.isCombatActive(),
+                combatController.isCombatActive() ? combatController.currentTargetId() : null,
+                combatController.currentTargetName(),
+                companion.isInLava(),
+                companion.isOnFire(),
+                companion.getAirSupply(),
+                companion.getMaxAirSupply(),
+                survivalController.foodSelector().eatenCount(),
+                spellRegistry.providerIds()
+        );
+
         return new WorldStateSerializer.CompanionStateData(
                 companion.getUUID().toString(),
                 companion.companionUsername(),
@@ -945,7 +1137,9 @@ public final class CompanionSessionManager {
                 heldItems,
                 inventorySummary,
                 nearbyPlayers,
-                nearbyEntities
+                nearbyEntities,
+                survivalStatus,
+                lastDeath
         );
     }
 
@@ -1053,6 +1247,8 @@ public final class CompanionSessionManager {
 
         deadPlayer.revive();
         deadPlayer.resetAfterDeath();
+        survivalReflexController.reset(deadPlayer);
+        combatController.reset(deadPlayer);
         deadPlayer.setServerLevel(respawnLevel);
 
         ChunkPos respawnChunk = new ChunkPos(BlockPos.containing(respawnPos.x, respawnPos.y, respawnPos.z));

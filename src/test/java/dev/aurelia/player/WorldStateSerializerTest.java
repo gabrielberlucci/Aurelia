@@ -196,4 +196,35 @@ class WorldStateSerializerTest {
         );
         assertTrue(sealed.isEmpty());
     }
+
+    @Test
+    void serializesSurvivalStatusAndLastDeathWhenPresent() {
+        var survival = new WorldStateSerializer.SurvivalStatusData(
+                "escape_lava", true, false, false, true, 99, "Zombie",
+                true, true, 240, 300, 3, List.of()
+        );
+        var lastDeath = new WorldStateSerializer.LastDeathData(
+                "minecraft:the_nether", 12.5, 40.0, -7.25, "lava", "2026-12-26T19:00:00Z"
+        );
+        var companion = new WorldStateSerializer.CompanionStateData(
+                "11111111-2222-3333-4444-555555555555", "Muse", "minecraft:the_nether",
+                new WorldStateSerializer.Vec3Data(10.0, 41.0, -5.0),
+                new WorldStateSerializer.RotationData(0.0, 0.0),
+                6.0, 20.0, 12, 3.0, 5, true, false, "survival",
+                new WorldStateSerializer.HeldItemsData(null, null),
+                new WorldStateSerializer.InventorySummaryData(0, 36, 36, List.of()),
+                List.of(), List.of(), survival, lastDeath
+        );
+        var world = new WorldStateSerializer.WorldStateData(
+                true, false, "partner", List.of("minecraft:overworld", "minecraft:the_nether"),
+                100L, 200L, "clear", List.of("Muse"), 9L, companion
+        );
+        JsonObject root = JsonParser.parseString(WorldStateSerializer.toJson(world)).getAsJsonObject();
+        JsonObject c = root.getAsJsonObject("companion");
+        assertEquals("escape_lava", c.getAsJsonObject("survival").get("active_reflex").getAsString());
+        assertTrue(c.getAsJsonObject("survival").get("combat_active").getAsBoolean());
+        assertEquals(3, c.getAsJsonObject("survival").get("eaten_unique_foods").getAsInt());
+        assertEquals("lava", c.getAsJsonObject("last_death").get("cause").getAsString());
+        assertEquals("minecraft:the_nether", c.getAsJsonObject("last_death").get("dimension").getAsString());
+    }
 }

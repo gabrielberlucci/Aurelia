@@ -262,6 +262,50 @@ class BrainBridgeServerTest {
             }
 
             @Override
+            public Map<String, Object> equipAction(BridgeState.EquipActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "status", "equipped",
+                        "preset", request.preset() != null ? request.preset() : "",
+                        "equipped", List.of(),
+                        "message", "equipped"
+                );
+            }
+
+            @Override
+            public Map<String, Object> castSpell(BridgeState.CastSpellRequest request) {
+                return Map.of(
+                        "ok", false,
+                        "code", "no_spell_provider",
+                        "message", "No spell provider loaded",
+                        "provider_id", "",
+                        "spell_id", request.spellId() != null ? request.spellId() : ""
+                );
+            }
+
+            @Override
+            public Map<String, Object> startCraftAction(BridgeState.CraftActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "action_id", "act-6",
+                        "type", "craft",
+                        "status", request.station(),
+                        "station", request.station()
+                );
+            }
+
+            @Override
+            public Map<String, Object> startTradeAction(BridgeState.TradeActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "action_id", "act-7",
+                        "type", "trade",
+                        "status", "trading",
+                        "mode", request.mode()
+                );
+            }
+
+            @Override
             public Map<String, Object> stopAction() {
                 return Map.of(
                         "ok", true,
@@ -340,7 +384,115 @@ class BrainBridgeServerTest {
         assertTrue(response.body().contains("/action/board_vehicle:"));
         assertTrue(response.body().contains("/action/mine:"));
         assertTrue(response.body().contains("/action/interact:"));
+        assertTrue(response.body().contains("/action/equip:"));
+        assertTrue(response.body().contains("/action/cast_spell:"));
+        assertTrue(response.body().contains("/action/craft:"));
+        assertTrue(response.body().contains("/action/trade:"));
         assertTrue(response.body().contains("/action/stop:"));
+    }
+
+    @Test
+    void validatesAndRoutesM05EquipSpellCraftAndTradeEndpoints() throws Exception {
+        // /action/equip
+        HttpResponse<String> badEquip = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/equip"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"preset\":\"invalid\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badEquip.statusCode());
+
+        HttpResponse<String> okEquip = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/equip"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"preset\":\"best_weapon\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okEquip.statusCode());
+        assertEquals("best_weapon", JsonParser.parseString(okEquip.body()).getAsJsonObject().get("preset").getAsString());
+
+        // /action/cast_spell
+        HttpResponse<String> badSpell = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/cast_spell"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badSpell.statusCode());
+
+        HttpResponse<String> okSpell = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/cast_spell"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"spell_id\":\"firebolt\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okSpell.statusCode());
+        JsonObject spellJson = JsonParser.parseString(okSpell.body()).getAsJsonObject();
+        assertFalse(spellJson.get("ok").getAsBoolean());
+        assertEquals("no_spell_provider", spellJson.get("code").getAsString());
+
+        // /action/craft
+        HttpResponse<String> badCraft = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/craft"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"station\":\"cauldron\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badCraft.statusCode());
+
+        HttpResponse<String> badCraftMissing = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/craft"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"station\":\"crafting\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badCraftMissing.statusCode());
+
+        HttpResponse<String> okCraft = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/craft"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"station\":\"enchanting\",\"mode\":\"list\",\"inventory_slot\":0}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okCraft.statusCode());
+        assertEquals("enchanting", JsonParser.parseString(okCraft.body()).getAsJsonObject().get("station").getAsString());
+
+        HttpResponse<String> okAnvil = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/craft"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"station\":\"anvil\",\"mode\":\"preview\",\"left_slot\":0,\"rename_text\":\"Blade\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okAnvil.statusCode());
+        assertEquals("anvil", JsonParser.parseString(okAnvil.body()).getAsJsonObject().get("station").getAsString());
+
+        // /action/trade
+        HttpResponse<String> badTrade = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/trade"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"mode\":\"buy\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badTrade.statusCode());
+
+        HttpResponse<String> okTrade = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/trade"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"mode\":\"list\",\"radius\":12}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okTrade.statusCode());
+        assertEquals("list", JsonParser.parseString(okTrade.body()).getAsJsonObject().get("mode").getAsString());
     }
 
     @Test

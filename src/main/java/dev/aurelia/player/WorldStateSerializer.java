@@ -75,6 +75,37 @@ public final class WorldStateSerializer {
 
         map.put("nearby_players", c.nearbyPlayers().stream().map(WorldStateSerializer::toNearbyPlayerMap).toList());
         map.put("nearby_entities", c.nearbyEntities().stream().map(WorldStateSerializer::toNearbyEntityMap).toList());
+        map.put("survival", c.survival() != null ? toSurvivalMap(c.survival()) : null);
+        map.put("last_death", c.lastDeath() != null ? toLastDeathMap(c.lastDeath()) : null);
+        return map;
+    }
+
+    private static Map<String, Object> toSurvivalMap(SurvivalStatusData s) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("active_reflex", s.activeReflex());
+        map.put("retreating", s.retreating());
+        map.put("eating", s.eating());
+        map.put("drinking_potion", s.drinkingPotion());
+        map.put("combat_active", s.combatActive());
+        map.put("combat_target_id", s.combatTargetId());
+        map.put("combat_target_name", s.combatTargetName());
+        map.put("in_lava", s.inLava());
+        map.put("on_fire", s.onFire());
+        map.put("air_supply", s.airSupply());
+        map.put("max_air_supply", s.maxAirSupply());
+        map.put("eaten_unique_foods", s.eatenUniqueFoods());
+        map.put("spell_providers", s.spellProviders());
+        return map;
+    }
+
+    private static Map<String, Object> toLastDeathMap(LastDeathData d) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("dimension", d.dimension());
+        map.put("x", d.x());
+        map.put("y", d.y());
+        map.put("z", d.z());
+        map.put("cause", d.cause());
+        map.put("timestamp", d.timestamp());
         return map;
     }
 
@@ -142,6 +173,33 @@ public final class WorldStateSerializer {
     public record NearbyEntityData(int id, String type, String name, String category, double distance, Vec3Data position) {
     }
 
+    public record SurvivalStatusData(
+            String activeReflex,
+            boolean retreating,
+            boolean eating,
+            boolean drinkingPotion,
+            boolean combatActive,
+            Integer combatTargetId,
+            String combatTargetName,
+            boolean inLava,
+            boolean onFire,
+            int airSupply,
+            int maxAirSupply,
+            int eatenUniqueFoods,
+            List<String> spellProviders
+    ) {
+    }
+
+    public record LastDeathData(
+            String dimension,
+            double x,
+            double y,
+            double z,
+            String cause,
+            String timestamp
+    ) {
+    }
+
     public record CompanionStateData(
             String uuid,
             String username,
@@ -159,8 +217,33 @@ public final class WorldStateSerializer {
             HeldItemsData heldItems,
             InventorySummaryData inventorySummary,
             List<NearbyPlayerData> nearbyPlayers,
-            List<NearbyEntityData> nearbyEntities
+            List<NearbyEntityData> nearbyEntities,
+            SurvivalStatusData survival,
+            LastDeathData lastDeath
     ) {
+        public CompanionStateData(
+                String uuid,
+                String username,
+                String dimension,
+                Vec3Data position,
+                RotationData rotation,
+                double health,
+                double maxHealth,
+                int foodLevel,
+                double saturation,
+                int experienceLevel,
+                boolean onGround,
+                boolean inWater,
+                String gameMode,
+                HeldItemsData heldItems,
+                InventorySummaryData inventorySummary,
+                List<NearbyPlayerData> nearbyPlayers,
+                List<NearbyEntityData> nearbyEntities
+        ) {
+            this(uuid, username, dimension, position, rotation, health, maxHealth, foodLevel, saturation,
+                    experienceLevel, onGround, inWater, gameMode, heldItems, inventorySummary, nearbyPlayers,
+                    nearbyEntities, null, null);
+        }
     }
 
     public record WorldStateData(

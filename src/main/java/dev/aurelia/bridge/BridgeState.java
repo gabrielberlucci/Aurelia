@@ -239,6 +239,52 @@ public final class BridgeState {
     ) {
     }
 
+    public record EquipActionRequest(
+            String preset,
+            String itemId,
+            Integer inventorySlot,
+            String targetSlot
+    ) {
+    }
+
+    public record CastSpellRequest(
+            String mode,
+            String spellId,
+            Integer targetEntityId,
+            String provider
+    ) {
+    }
+
+    public record CraftActionRequest(
+            String station,
+            String mode,
+            String recipeId,
+            String itemId,
+            String fuelItem,
+            int count,
+            boolean collect,
+            BlockPosInput stationPos,
+            Integer inventorySlot,
+            Integer optionIndex,
+            Integer leftSlot,
+            Integer rightSlot,
+            String renameText,
+            String confirmationId
+    ) {
+    }
+
+    public record TradeActionRequest(
+            String mode,
+            Integer entityId,
+            String profession,
+            String itemId,
+            double radius,
+            Integer offerIndex,
+            int count,
+            String confirmationId
+    ) {
+    }
+
     public record SessionJoinResult(
             boolean companionOnline,
             boolean alreadyOnline,
@@ -302,6 +348,14 @@ public final class BridgeState {
         Map<String, Object> startMineAction(MineActionRequest request);
 
         Map<String, Object> startInteractAction(InteractActionRequest request);
+
+        Map<String, Object> equipAction(EquipActionRequest request);
+
+        Map<String, Object> castSpell(CastSpellRequest request);
+
+        Map<String, Object> startCraftAction(CraftActionRequest request);
+
+        Map<String, Object> startTradeAction(TradeActionRequest request);
 
         Map<String, Object> stopAction();
     }

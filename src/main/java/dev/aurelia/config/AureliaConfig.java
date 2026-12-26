@@ -49,6 +49,13 @@ public final class AureliaConfig {
     public static final ModConfigSpec.IntValue LOCOMOTION_MAX_PATH_NODES;
     public static final ModConfigSpec.IntValue LOCOMOTION_MAX_SCAN_RADIUS;
 
+    public static final ModConfigSpec.BooleanValue SURVIVAL_ENABLED;
+    public static final ModConfigSpec.BooleanValue SURVIVAL_AUTO_COMBAT;
+    public static final ModConfigSpec.IntValue SURVIVAL_EAT_HUNGER_THRESHOLD;
+    public static final ModConfigSpec.DoubleValue SURVIVAL_RETREAT_HEALTH_RATIO;
+    public static final ModConfigSpec.DoubleValue SURVIVAL_COMBAT_RADIUS;
+    public static final ModConfigSpec.BooleanValue SURVIVAL_PREFER_NEW_FOODS;
+
     public static final ModConfigSpec SPEC;
 
     static {
@@ -132,6 +139,34 @@ public final class AureliaConfig {
 
         BUILDER.pop();
 
+        BUILDER.push("survival");
+
+        SURVIVAL_ENABLED = BUILDER
+                .comment("Enable 20 TPS survival reflexes (hazard escape, auto-eat, emergency totem/potions, retreat).")
+                .define("enabled", true);
+
+        SURVIVAL_AUTO_COMBAT = BUILDER
+                .comment("Automatically engage nearby hostile mobs at 20 TPS. When false, Muse still defends herself against direct attackers.")
+                .define("autoCombat", true);
+
+        SURVIVAL_EAT_HUNGER_THRESHOLD = BUILDER
+                .comment("Food level (0-20) at or below which Muse automatically eats food from inventory.")
+                .defineInRange("eatHungerThreshold", 14, 1, 19);
+
+        SURVIVAL_RETREAT_HEALTH_RATIO = BUILDER
+                .comment("Health ratio (0.05-0.95) at or below which Muse equips a totem, drinks heal/regen potions, and retreats.")
+                .defineInRange("retreatHealthRatio", 0.30, 0.05, 0.95);
+
+        SURVIVAL_COMBAT_RADIUS = BUILDER
+                .comment("Detection radius in blocks for nearby hostile mobs in 20 TPS combat.")
+                .defineInRange("combatRadius", 16.0, 4.0, 48.0);
+
+        SURVIVAL_PREFER_NEW_FOODS = BUILDER
+                .comment("Prioritize previously uneaten foods (internal variety tracker + optional Spice of Life lookup).")
+                .define("preferNewFoods", true);
+
+        BUILDER.pop();
+
         SPEC = BUILDER.build();
     }
 
@@ -199,5 +234,29 @@ public final class AureliaConfig {
 
     public static int resolvedMaxScanRadius() {
         return Math.clamp(LOCOMOTION_MAX_SCAN_RADIUS.get(), 4, 48);
+    }
+
+    public static boolean resolvedSurvivalEnabled() {
+        return Boolean.TRUE.equals(SURVIVAL_ENABLED.get());
+    }
+
+    public static boolean resolvedSurvivalAutoCombat() {
+        return Boolean.TRUE.equals(SURVIVAL_AUTO_COMBAT.get());
+    }
+
+    public static int resolvedEatHungerThreshold() {
+        return Math.clamp(SURVIVAL_EAT_HUNGER_THRESHOLD.get(), 1, 19);
+    }
+
+    public static double resolvedRetreatHealthRatio() {
+        return Math.clamp(SURVIVAL_RETREAT_HEALTH_RATIO.get(), 0.05, 0.95);
+    }
+
+    public static double resolvedCombatRadius() {
+        return Math.clamp(SURVIVAL_COMBAT_RADIUS.get(), 4.0, 48.0);
+    }
+
+    public static boolean resolvedPreferNewFoods() {
+        return Boolean.TRUE.equals(SURVIVAL_PREFER_NEW_FOODS.get());
     }
 }
