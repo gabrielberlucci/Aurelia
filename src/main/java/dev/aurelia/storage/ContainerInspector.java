@@ -117,6 +117,9 @@ public final class ContainerInspector {
 
         BaseChestIndexer.CanonicalContainer canonical = BaseChestIndexer.resolveCanonical(level, requestedPos);
         BlockPos primaryPos = canonical.primaryPos();
+        BlockState primaryState = level.getBlockState(primaryPos);
+        BlockEntity primaryBe = level.getBlockEntity(primaryPos);
+        boolean playerContextContainer = isLikelyPlayerContextContainer(primaryState, primaryBe, canonical.blockId());
         Direction side = parseSide(request.side());
         boolean sameDimension = targetDim.equals(companionDim);
         Vec3 center = Vec3.atCenterOf(primaryPos);
@@ -149,6 +152,35 @@ public final class ContainerInspector {
             return body;
         }
 
+        // Player-context instanced containers (e.g., Lootr chests/barrels/shulkers, vanilla Ender Chest)
+        // must ALWAYS be opened via BlockState#useWithoutItem. Their backing BlockEntity often extends
+        // a vanilla container (ChestBlockEntity/BarrelBlockEntity/ShulkerBoxBlockEntity) whose direct
+        // MenuProvider / IItemHandler exposes an empty dummy inventory instead of per-player loot.
+        if (playerContextContainer) {
+            if (!readOnly && sameDimension && inReach && side == null) {
+                Map<String, Object> interactionResult = inspectViaBlockInteraction(
+                        companion, level, canonical, probeStack, probeItemId, memoryStore, upgradeUiRegistry
+                );
+                if (interactionResult != null) {
+                    return interactionResult;
+                }
+                return errorMap("container_blocked",
+                        "Container " + canonical.blockId() + " at (" + primaryPos.toShortString()
+                                + ") did not open a menu on interaction (it may be blocked above or unable to open)");
+            }
+            if (sameDimension && !inReach) {
+                Map<String, Object> err = errorMap("out_of_reach",
+                        "Container " + canonical.blockId() + " is " + round2(distance)
+                                + " blocks away (survival reach is " + SURVIVAL_REACH
+                                + ") and requires player interaction; move closer or set move_if_needed=true");
+                err.put("distance", round2(distance));
+                return err;
+            }
+            return errorMap("requires_player_interaction",
+                    "Container " + canonical.blockId() + " at (" + primaryPos.toShortString()
+                            + ") requires authentic player interaction (set read_only=false, omit side, and be within survival reach)");
+        }
+
         // Try authentic MenuProvider (AbstractContainerMenu) when in reach and not forced read-only / sided
         if (!readOnly && sameDimension && inReach && side == null) {
             MenuProvider provider = resolveMenuProvider(level, primaryPos);
@@ -176,30 +208,13 @@ public final class ContainerInspector {
             return handlerResult;
         }
 
-        // Fallback for player-context containers (e.g., Lootr chests/barrels/shulkers, vanilla Ender Chest)
-        // that expose neither getMenuProvider nor IItemHandler and open their menu inside useWithoutItem.
+        // Fallback for other modded player-context containers that expose neither getMenuProvider nor IItemHandler
         if (!readOnly && sameDimension && inReach && side == null) {
             Map<String, Object> interactionResult = inspectViaBlockInteraction(
                     companion, level, canonical, probeStack, probeItemId, memoryStore, upgradeUiRegistry
             );
             if (interactionResult != null) {
                 return interactionResult;
-            }
-        }
-
-        if (isLikelyPlayerContextContainer(state, blockId)) {
-            if (sameDimension && !inReach) {
-                Map<String, Object> err = errorMap("out_of_reach",
-                        "Container " + blockId + " is " + round2(distance)
-                                + " blocks away (survival reach is " + SURVIVAL_REACH
-                                + ") and requires player interaction; move closer or set move_if_needed=true");
-                err.put("distance", round2(distance));
-                return err;
-            }
-            if (readOnly) {
-                return errorMap("requires_player_interaction",
-                        "Container " + blockId + " at (" + primaryPos.toShortString()
-                                + ") requires authentic player interaction (set read_only=false within survival reach)");
             }
         }
 
@@ -256,6 +271,9 @@ public final class ContainerInspector {
 
         BaseChestIndexer.CanonicalContainer canonical = BaseChestIndexer.resolveCanonical(level, requestedPos);
         BlockPos primaryPos = canonical.primaryPos();
+        BlockState primaryState = level.getBlockState(primaryPos);
+        BlockEntity primaryBe = level.getBlockEntity(primaryPos);
+        boolean playerContextContainer = isLikelyPlayerContextContainer(primaryState, primaryBe, canonical.blockId());
         double distance = companion.getEyePosition().distanceTo(Vec3.atCenterOf(primaryPos));
         if (distance > SURVIVAL_REACH) {
             Map<String, Object> err = errorMap("out_of_reach",
@@ -286,6 +304,27 @@ public final class ContainerInspector {
             }
         }
 
+        // Player-context instanced containers (Lootr, vanilla Ender Chest) must open via useWithoutItem
+        // so per-player loot tables are populated instead of touching an empty backing BlockEntity.
+        if (playerContextContainer) {
+            if (side != null) {
+                return errorMap("requires_player_interaction",
+                        "Container " + canonical.blockId() + " at (" + primaryPos.toShortString()
+                                + ") requires authentic player interaction (omit 'side')");
+            }
+            Map<String, Object> interactionOutcome = transferViaBlockInteraction(
+                    companion, level, canonical, direction,
+                    normalizedItemId, request.sourceSlot(), request.targetSlot(), requestedCount,
+                    safetyGuard, request.confirmationId(), memoryStore
+            );
+            if (interactionOutcome != null) {
+                return interactionOutcome;
+            }
+            return errorMap("container_blocked",
+                    "Container " + canonical.blockId() + " at (" + primaryPos.toShortString()
+                            + ") did not open a menu on interaction (it may be blocked above or unable to open)");
+        }
+
         // Prefer authentic AbstractContainerMenu when no explicit block side is requested
         if (side == null) {
             MenuProvider provider = resolveMenuProvider(level, primaryPos);
@@ -311,7 +350,7 @@ public final class ContainerInspector {
             return handlerOutcome;
         }
 
-        // Fallback for player-context containers (e.g., Lootr, vanilla Ender Chest) that open via useWithoutItem
+        // Fallback for other modded player-context containers that open via useWithoutItem
         if (side == null) {
             Map<String, Object> interactionOutcome = transferViaBlockInteraction(
                     companion, level, canonical, direction,
@@ -1221,11 +1260,15 @@ public final class ContainerInspector {
     @Nullable
     private static MenuProvider resolveMenuProvider(ServerLevel level, BlockPos pos) {
         BlockState state = level.getBlockState(pos);
+        BlockEntity be = level.getBlockEntity(pos);
+        String blockId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+        if (isLikelyPlayerContextContainer(state, be, blockId)) {
+            return null;
+        }
         MenuProvider provider = state.getMenuProvider(level, pos);
         if (provider != null) {
             return provider;
         }
-        BlockEntity be = level.getBlockEntity(pos);
         return be instanceof MenuProvider mp ? mp : null;
     }
 
@@ -1277,11 +1320,14 @@ public final class ContainerInspector {
                 && !(block instanceof CampfireBlock);
     }
 
-    static boolean isLikelyPlayerContextContainer(BlockState state, @Nullable String blockId) {
-        if (state.getBlock() instanceof EnderChestBlock) {
+    static boolean isLikelyPlayerContextContainer(@Nullable BlockState state, @Nullable BlockEntity be, @Nullable String blockId) {
+        if (state != null && state.getBlock() instanceof EnderChestBlock) {
             return true;
         }
-        return blockId != null && blockId.startsWith("lootr:");
+        if (PlayerContextContainerClassifier.isPlayerContextBlockId(blockId)) {
+            return true;
+        }
+        return be != null && PlayerContextContainerClassifier.isLootrClassHierarchy(be.getClass());
     }
 
     @Nullable

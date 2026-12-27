@@ -102,6 +102,13 @@ public final class BaseChestIndexer {
         }
         String dimension = level.dimension().location().toString();
         CanonicalContainer canonical = resolveCanonical(level, pos);
+        BlockState primaryState = level.getBlockState(canonical.primaryPos());
+        BlockEntity primaryBe = level.getBlockEntity(canonical.primaryPos());
+        if (ContainerInspector.isLikelyPlayerContextContainer(primaryState, primaryBe, canonical.blockId())) {
+            // Player-context instanced containers (e.g., Lootr) must only be indexed via authentic
+            // player interaction; their backing IItemHandler (if any) is an empty dummy inventory.
+            return null;
+        }
         IItemHandler primaryHandler = level.getCapability(Capabilities.ItemHandler.BLOCK, canonical.primaryPos(), side);
         if (primaryHandler == null && side != null) {
             primaryHandler = level.getCapability(Capabilities.ItemHandler.BLOCK, canonical.primaryPos(), null);
