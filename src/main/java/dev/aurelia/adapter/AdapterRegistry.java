@@ -3,9 +3,11 @@ package dev.aurelia.adapter;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.safety.SafetyGuard;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
 import net.neoforged.fml.ModList;
 import org.jetbrains.annotations.Nullable;
 
@@ -37,6 +39,7 @@ public final class AdapterRegistry {
     public static final String CORPSE_ADAPTER_CLASS = "dev.aurelia.adapter.grave.CorpseAdapter";
     public static final String WAYSTONES_ADAPTER_CLASS = "dev.aurelia.adapter.waystones.WaystonesAdapter";
     public static final String FTB_QUESTS_ADAPTER_CLASS = "dev.aurelia.adapter.ftb.FtbQuestsAdapter";
+    public static final String FTB_ULTIMINE_ADAPTER_CLASS = "dev.aurelia.adapter.ftb.FtbUltimineAdapter";
     public static final String APOTHEOSIS_ADAPTER_CLASS = "dev.aurelia.adapter.apotheosis.ApotheosisAdapter";
     public static final String AE2_STORAGE_ADAPTER_CLASS = "dev.aurelia.adapter.storage.Ae2StorageAdapter";
     public static final String REFINED_STORAGE_ADAPTER_CLASS = "dev.aurelia.adapter.storage.RefinedStorageAdapter";
@@ -124,6 +127,12 @@ public final class AdapterRegistry {
                 "ftbquests",
                 List.of("quest_chapters", "quest_progress", "quest_claim", "quest_opportunity_summary"),
                 () -> instantiateReflectively(FTB_QUESTS_ADAPTER_CLASS)
+        );
+        register(
+                "ftbultimine",
+                "ftbultimine",
+                List.of("ultimine_mine", "ultimine_right_click", "ultimine_shapes", "ultimine_preview"),
+                () -> instantiateReflectively(FTB_ULTIMINE_ADAPTER_CLASS)
         );
         register(
                 "apotheosis",
@@ -804,6 +813,156 @@ public final class AdapterRegistry {
             }
         }
         return null;
+    }
+
+    /**
+     * Returns whether any active adapter implements {@link MuseModAdapter.UltimineProvider}.
+     */
+    public boolean hasUltimineAccess() {
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (entry.instance instanceof MuseModAdapter.UltimineProvider) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Pre-validates an FTB Ultimine break selection without modifying world state.
+     */
+    public MuseModAdapter.UltimineExecutionResult previewUltimineBreak(
+            SyntheticPlayer companion,
+            BlockPos pos,
+            @Nullable String shape,
+            @Nullable Direction direction,
+            @Nullable String confirmationId
+    ) {
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (!(entry.instance instanceof MuseModAdapter.UltimineProvider provider)) {
+                continue;
+            }
+            try {
+                MuseModAdapter.UltimineExecutionResult result =
+                        provider.previewUltimineBreak(companion, pos, shape, direction, confirmationId);
+                if (result != null) {
+                    return result;
+                }
+            } catch (Throwable t) {
+                LOGGER.log(System.Logger.Level.ERROR,
+                        "UltimineProvider adapter " + entry.id + " threw during previewUltimineBreak; isolating failure", t);
+                return MuseModAdapter.UltimineExecutionResult.failure(
+                        "adapter_error",
+                        "Ultimine adapter failed: " + t.getClass().getSimpleName(),
+                        shape,
+                        Map.of()
+                );
+            }
+        }
+        return MuseModAdapter.UltimineExecutionResult.failure(
+                "ultimine_not_loaded",
+                "FTB Ultimine adapter is not active (mod ftbultimine is not loaded).",
+                shape,
+                Map.of()
+        );
+    }
+
+    /**
+     * Executes an FTB Ultimine break burst with exception isolation.
+     */
+    public MuseModAdapter.UltimineExecutionResult executeUltimineBreak(
+            SyntheticPlayer companion,
+            BlockPos pos,
+            @Nullable String shape,
+            @Nullable Direction direction,
+            @Nullable String confirmationId
+    ) {
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (!(entry.instance instanceof MuseModAdapter.UltimineProvider provider)) {
+                continue;
+            }
+            try {
+                MuseModAdapter.UltimineExecutionResult result =
+                        provider.executeUltimineBreak(companion, pos, shape, direction, confirmationId);
+                if (result != null) {
+                    return result;
+                }
+            } catch (Throwable t) {
+                LOGGER.log(System.Logger.Level.ERROR,
+                        "UltimineProvider adapter " + entry.id + " threw during executeUltimineBreak; isolating failure", t);
+                return MuseModAdapter.UltimineExecutionResult.failure(
+                        "adapter_error",
+                        "Ultimine adapter failed: " + t.getClass().getSimpleName(),
+                        shape,
+                        Map.of()
+                );
+            }
+        }
+        return MuseModAdapter.UltimineExecutionResult.failure(
+                "ultimine_not_loaded",
+                "FTB Ultimine adapter is not active (mod ftbultimine is not loaded).",
+                shape,
+                Map.of()
+        );
+    }
+
+    /**
+     * Executes an FTB Ultimine area right-click burst with exception isolation.
+     */
+    public MuseModAdapter.UltimineExecutionResult executeUltimineRightClick(
+            SyntheticPlayer companion,
+            BlockPos pos,
+            InteractionHand hand,
+            @Nullable String shape,
+            @Nullable Direction face,
+            @Nullable String confirmationId
+    ) {
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (!(entry.instance instanceof MuseModAdapter.UltimineProvider provider)) {
+                continue;
+            }
+            try {
+                MuseModAdapter.UltimineExecutionResult result =
+                        provider.executeUltimineRightClick(companion, pos, hand, shape, face, confirmationId);
+                if (result != null) {
+                    return result;
+                }
+            } catch (Throwable t) {
+                LOGGER.log(System.Logger.Level.ERROR,
+                        "UltimineProvider adapter " + entry.id + " threw during executeUltimineRightClick; isolating failure", t);
+                return MuseModAdapter.UltimineExecutionResult.failure(
+                        "adapter_error",
+                        "Ultimine adapter failed: " + t.getClass().getSimpleName(),
+                        shape,
+                        Map.of()
+                );
+            }
+        }
+        return MuseModAdapter.UltimineExecutionResult.failure(
+                "ultimine_not_loaded",
+                "FTB Ultimine adapter is not active (mod ftbultimine is not loaded).",
+                shape,
+                Map.of()
+        );
+    }
+
+    /**
+     * Defensively clears any pressed/cached Ultimine state on the companion.
+     */
+    public void clearUltimineState(@Nullable SyntheticPlayer companion) {
+        if (companion == null) {
+            return;
+        }
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (!(entry.instance instanceof MuseModAdapter.UltimineProvider provider)) {
+                continue;
+            }
+            try {
+                provider.clearUltimineState(companion);
+            } catch (Throwable t) {
+                LOGGER.log(System.Logger.Level.ERROR,
+                        "UltimineProvider adapter " + entry.id + " threw during clearUltimineState; isolating failure", t);
+            }
+        }
     }
 
     private static Map<String, Object> unavailableQuestResponse(String reason, String listKey) {

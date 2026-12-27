@@ -153,6 +153,7 @@ paths:
         exception isolation. Returns structured error codes (`adapter_not_found`, `adapter_inactive`,
         `unsupported_action`, `adapter_error`, or `companion_offline`) without crashing the server.
         Supported `ftbquests` actions: `list_chapters`, `get_progress`, `claim_reward`.
+        Supported `ftbultimine` actions: `status`, `list_shapes`, `preview`.
         Supported `apotheosis` actions: `get_world_tier`, `sync_world_tier`, `inspect_item`,
         `inspect_equipped`, `inspect_reforging_table`, `reforge_item`.
         Supported storage network actions (`ae2`, `refinedstorage`, `toms_storage`, `integrateddynamics`):
@@ -2822,6 +2823,18 @@ components:
         collect_drops:
           type: boolean
           default: true
+        ultimine:
+          type: boolean
+          default: false
+          description: "Explicitly activate FTB Ultimine vein/shape mining when ftbultimine is loaded."
+        ultimine_shape:
+          type: string
+          default: shapeless
+          description: "FTB Ultimine shape ID or short name (e.g., shapeless, small_tunnel, large_tunnel, mining_tunnel, escape_tunnel, small_square)."
+        direction:
+          type: string
+          enum: [up, down, north, south, east, west]
+          description: "Target face direction hint for directional Ultimine shapes (alias: face)."
         confirmation_id:
           type: string
     PlaceActionRequest:
@@ -2941,6 +2954,17 @@ components:
         sneak:
           type: boolean
           default: false
+        ultimine:
+          type: boolean
+          default: false
+          description: "Explicitly activate FTB Ultimine area right-click (harvest/till/strip/flatten) on a block target."
+        ultimine_shape:
+          type: string
+          default: shapeless
+          description: "FTB Ultimine shape ID or short name used for area right-click selection."
+        collect_drops:
+          type: boolean
+          description: "Collect drops across all affected positions after Ultimine right-click (defaults to true when ultimine=true, false otherwise)."
         confirmation_id:
           type: string
     EquipActionRequest:

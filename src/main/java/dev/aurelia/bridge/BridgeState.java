@@ -308,14 +308,26 @@ public final class BridgeState {
             List<BlockPosInput> targets,
             boolean requireTool,
             String confirmationId,
-            boolean collectDrops
+            boolean collectDrops,
+            boolean ultimine,
+            String ultimineShape,
+            String direction
     ) {
         public MineActionRequest(
                 List<BlockPosInput> targets,
                 boolean requireTool,
                 String confirmationId
         ) {
-            this(targets, requireTool, confirmationId, true);
+            this(targets, requireTool, confirmationId, true, false, null, null);
+        }
+
+        public MineActionRequest(
+                List<BlockPosInput> targets,
+                boolean requireTool,
+                String confirmationId,
+                boolean collectDrops
+        ) {
+            this(targets, requireTool, confirmationId, collectDrops, false, null, null);
         }
     }
 
@@ -362,8 +374,21 @@ public final class BridgeState {
             Integer entityId,
             String hand,
             boolean sneak,
-            String confirmationId
+            String confirmationId,
+            boolean ultimine,
+            String ultimineShape,
+            boolean collectDrops
     ) {
+        public InteractActionRequest(
+                BlockPosInput block,
+                String face,
+                Integer entityId,
+                String hand,
+                boolean sneak,
+                String confirmationId
+        ) {
+            this(block, face, entityId, hand, sneak, confirmationId, false, null, false);
+        }
     }
 
     public record EquipActionRequest(

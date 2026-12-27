@@ -1,9 +1,13 @@
 package dev.aurelia.action;
 
+import dev.aurelia.adapter.AdapterRegistry;
+import dev.aurelia.adapter.MuseModAdapter;
+import dev.aurelia.adapter.ftb.FtbUltimineSupport;
 import dev.aurelia.locomotion.LocomotionController;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.safety.SafetyGuard;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -45,10 +49,21 @@ public final class MineAction implements CompanionAction {
     private final boolean collectDrops;
     @Nullable
     private final String confirmationId;
+    private final boolean ultimine;
+    @Nullable
+    private final String ultimineShape;
+    @Nullable
+    private final Direction direction;
+    @Nullable
+    private final AdapterRegistry adapterRegistry;
 
     private final List<Map<String, Object>> minedBlocks = new ArrayList<>();
     private final List<BlockPos> minedPositions = new ArrayList<>();
     private int currentIndex = 0;
+    private int ultiminePrevalidatedIndex = -1;
+    private boolean ultimineUsed = false;
+    @Nullable
+    private String resolvedUltimineShape;
     private boolean navigating = false;
     private boolean breaking = false;
     private float breakProgress = 0.0f;
@@ -65,7 +80,7 @@ public final class MineAction implements CompanionAction {
             boolean requireTool,
             @Nullable String confirmationId
     ) {
-        this(id, targets, requireTool, true, confirmationId);
+        this(id, targets, requireTool, true, confirmationId, false, null, null, null);
     }
 
     public MineAction(
@@ -75,11 +90,29 @@ public final class MineAction implements CompanionAction {
             boolean collectDrops,
             @Nullable String confirmationId
     ) {
+        this(id, targets, requireTool, collectDrops, confirmationId, false, null, null, null);
+    }
+
+    public MineAction(
+            String id,
+            List<BlockPos> targets,
+            boolean requireTool,
+            boolean collectDrops,
+            @Nullable String confirmationId,
+            boolean ultimine,
+            @Nullable String ultimineShape,
+            @Nullable Direction direction,
+            @Nullable AdapterRegistry adapterRegistry
+    ) {
         this.id = id;
         this.targets = List.copyOf(targets);
         this.requireTool = requireTool;
         this.collectDrops = collectDrops;
         this.confirmationId = confirmationId;
+        this.ultimine = ultimine;
+        this.ultimineShape = ultimineShape != null && !ultimineShape.isBlank() ? ultimineShape : null;
+        this.direction = direction;
+        this.adapterRegistry = adapterRegistry;
     }
 
     @Override
@@ -108,6 +141,15 @@ public final class MineAction implements CompanionAction {
                 return buildCompletedResult(dropCollector.totalTicks());
             }
             return ActionTickResult.running();
+        }
+
+        if (ultimine && (adapterRegistry == null || !adapterRegistry.hasUltimineAccess())) {
+            clearCrack(companion);
+            return ActionTickResult.failed(
+                    FtbUltimineSupport.CODE_NOT_LOADED,
+                    "FTB Ultimine is not available (mod ftbultimine is not loaded).",
+                    Map.of("ultimine", true)
+            );
         }
 
         if (collectCooldown > 0) {
@@ -200,7 +242,10 @@ public final class MineAction implements CompanionAction {
         companion.zza = 0.0f;
         companion.xxa = 0.0f;
         companion.setJumping(false);
-        LocomotionController.facePoint(companion, blockCenter);
+        Vec3 aimPoint = (ultimine && direction != null)
+                ? blockCenter.add(direction.getStepX() * 0.5, direction.getStepY() * 0.5, direction.getStepZ() * 0.5)
+                : blockCenter;
+        LocomotionController.facePoint(companion, aimPoint);
 
         boolean hasCorrectTool = LocomotionController.selectBestToolForBlock(companion, state);
         if (requireTool && !hasCorrectTool) {
@@ -209,6 +254,19 @@ public final class MineAction implements CompanionAction {
                     "No appropriate tool available in inventory to harvest " + blockId,
                     blockInfo(targetPos, blockId)
             );
+        }
+
+        if (ultimine && ultiminePrevalidatedIndex != currentIndex) {
+            MuseModAdapter.UltimineExecutionResult preview = adapterRegistry.previewUltimineBreak(
+                    companion, targetPos, ultimineShape, direction, confirmationId
+            );
+            if (!preview.ok()) {
+                clearCrack(companion);
+                breaking = false;
+                return ActionTickResult.failed(preview.code(), preview.message(), preview.details());
+            }
+            ultiminePrevalidatedIndex = currentIndex;
+            resolvedUltimineShape = preview.shape();
         }
 
         if (!breaking || !targetPos.equals(activeCrackPos)) {
@@ -230,14 +288,32 @@ public final class MineAction implements CompanionAction {
         level.destroyBlockProgress(companion.getId(), targetPos, stage);
 
         if (breakProgress >= 1.0f) {
-            boolean destroyed = companion.gameMode.destroyBlock(targetPos);
-            clearCrack(companion);
-            breaking = false;
-            if (!destroyed) {
-                return ActionTickResult.failed("destroy_failed", "Server rejected breaking " + blockId, blockInfo(targetPos, blockId));
+            if (ultimine) {
+                LocomotionController.facePoint(companion, aimPoint);
+                MuseModAdapter.UltimineExecutionResult exec = adapterRegistry.executeUltimineBreak(
+                        companion, targetPos, ultimineShape, direction, confirmationId
+                );
+                clearCrack(companion);
+                breaking = false;
+                if (!exec.ok()) {
+                    return ActionTickResult.failed(exec.code(), exec.message(), exec.details());
+                }
+                ultimineUsed = true;
+                resolvedUltimineShape = exec.shape();
+                for (MuseModAdapter.UltimineBlockEntry entry : exec.affectedBlocks()) {
+                    minedBlocks.add(blockInfo(entry.pos(), entry.blockId()));
+                    minedPositions.add(entry.pos().immutable());
+                }
+            } else {
+                boolean destroyed = companion.gameMode.destroyBlock(targetPos);
+                clearCrack(companion);
+                breaking = false;
+                if (!destroyed) {
+                    return ActionTickResult.failed("destroy_failed", "Server rejected breaking " + blockId, blockInfo(targetPos, blockId));
+                }
+                minedBlocks.add(blockInfo(targetPos, blockId));
+                minedPositions.add(targetPos.immutable());
             }
-            minedBlocks.add(blockInfo(targetPos, blockId));
-            minedPositions.add(targetPos.immutable());
             currentIndex++;
             collectCooldown = DROP_COLLECT_TICKS;
         }
@@ -247,7 +323,10 @@ public final class MineAction implements CompanionAction {
 
     private ActionTickResult finishMiningOrCollect(ActionContext ctx, SyntheticPlayer companion, ServerLevel level) {
         if (collectDrops && !minedPositions.isEmpty()) {
-            dropCollector = new BoundedDropCollector(minedPositions);
+            int maxDropTicks = ultimine
+                    ? FtbUltimineSupport.scaledMaxTotalDropTicks(minedPositions.size(), MAX_TOTAL_DROP_TICKS)
+                    : MAX_TOTAL_DROP_TICKS;
+            dropCollector = new BoundedDropCollector(minedPositions, maxDropTicks);
             collectingDrops = true;
             if (!dropCollector.tick(ctx, companion, level, confirmationId)) {
                 return ActionTickResult.running();
@@ -262,6 +341,12 @@ public final class MineAction implements CompanionAction {
         details.put("mined_count", minedBlocks.size());
         details.put("mined_blocks", List.copyOf(minedBlocks));
         details.put("collect_drops", collectDrops);
+        if (ultimineUsed) {
+            details.put("ultimine_used", true);
+            details.put("ultimine_shape", resolvedUltimineShape != null
+                    ? resolvedUltimineShape
+                    : FtbUltimineSupport.normalizeShapeQuery(ultimineShape));
+        }
         if (dropCollectTicks > 0) {
             details.put("drop_collect_ticks", dropCollectTicks);
         }
@@ -300,18 +385,29 @@ public final class MineAction implements CompanionAction {
         map.put("mined_count", minedBlocks.size());
         map.put("require_tool", requireTool);
         map.put("collect_drops", collectDrops);
+        if (ultimine) {
+            map.put("ultimine", true);
+            map.put("ultimine_shape", resolvedUltimineShape != null
+                    ? resolvedUltimineShape
+                    : FtbUltimineSupport.normalizeShapeQuery(ultimineShape));
+            if (direction != null) {
+                map.put("direction", direction.getName());
+            }
+        }
         return map;
     }
 
     /**
-     * Bounded post-mining / post-kill {@link ItemEntity} collector shared by {@link MineAction}
-     * and {@link AttackAction}. Scans within {@value #DROP_SCAN_RADIUS} blocks of anchor positions,
-     * skips lava/fire hazards and infinite-pickup-delay items, exits early when inventory is full,
-     * and enforces {@code <= 60} ticks per drop and {@code <= 120} ticks total.
+     * Bounded post-mining / post-kill / post-harvest {@link ItemEntity} collector shared by
+     * {@link MineAction}, {@link InteractAction}, and {@link AttackAction}. Scans within
+     * {@value #DROP_SCAN_RADIUS} blocks of anchor positions, skips lava/fire hazards and
+     * infinite-pickup-delay items, exits early when inventory is full, and enforces
+     * {@code <= 60} ticks per drop and a configurable total tick cap (default {@value #MAX_TOTAL_DROP_TICKS}).
      */
     static final class BoundedDropCollector {
 
         private final List<BlockPos> anchors;
+        private final int maxTotalTicks;
         private int totalTicks;
         private int ticksOnCurrentDrop;
         @Nullable
@@ -319,7 +415,12 @@ public final class MineAction implements CompanionAction {
         private boolean navigating;
 
         BoundedDropCollector(List<BlockPos> anchors) {
+            this(anchors, MAX_TOTAL_DROP_TICKS);
+        }
+
+        BoundedDropCollector(List<BlockPos> anchors, int maxTotalTicks) {
             this.anchors = List.copyOf(anchors);
+            this.maxTotalTicks = Math.max(1, maxTotalTicks);
         }
 
         int totalTicks() {
@@ -332,7 +433,7 @@ public final class MineAction implements CompanionAction {
          * @return {@code true} when collection is finished (no more reachable drops, inventory full, or timeout)
          */
         boolean tick(ActionContext ctx, SyntheticPlayer companion, ServerLevel level, @Nullable String confirmationId) {
-            if (anchors.isEmpty() || totalTicks >= MAX_TOTAL_DROP_TICKS) {
+            if (anchors.isEmpty() || totalTicks >= maxTotalTicks) {
                 stopNav(ctx, companion);
                 return true;
             }

@@ -274,14 +274,17 @@ class BrainBridgeServerTest {
 
             @Override
             public Map<String, Object> startMineAction(BridgeState.MineActionRequest request) {
-                return Map.of(
-                        "ok", true,
-                        "action_id", "act-4",
-                        "type", "mine",
-                        "status", "mining",
-                        "target_count", request.targets().size(),
-                        "collect_drops", request.collectDrops()
-                );
+                Map<String, Object> map = new java.util.LinkedHashMap<>();
+                map.put("ok", true);
+                map.put("action_id", "act-4");
+                map.put("type", "mine");
+                map.put("status", "mining");
+                map.put("target_count", request.targets().size());
+                map.put("collect_drops", request.collectDrops());
+                map.put("ultimine", request.ultimine());
+                map.put("ultimine_shape", request.ultimineShape());
+                map.put("direction", request.direction());
+                return map;
             }
 
             @Override
@@ -334,13 +337,16 @@ class BrainBridgeServerTest {
 
             @Override
             public Map<String, Object> startInteractAction(BridgeState.InteractActionRequest request) {
-                return Map.of(
-                        "ok", true,
-                        "action_id", "act-5",
-                        "type", "interact",
-                        "status", "interacting",
-                        "face", request.face()
-                );
+                Map<String, Object> map = new java.util.LinkedHashMap<>();
+                map.put("ok", true);
+                map.put("action_id", "act-5");
+                map.put("type", "interact");
+                map.put("status", "interacting");
+                map.put("face", request.face());
+                map.put("ultimine", request.ultimine());
+                map.put("ultimine_shape", request.ultimineShape());
+                map.put("collect_drops", request.collectDrops());
+                return map;
             }
 
             @Override
@@ -2153,5 +2159,59 @@ class BrainBridgeServerTest {
         );
         assertEquals(200, mineNoCollect.statusCode());
         assertFalse(JsonParser.parseString(mineNoCollect.body()).getAsJsonObject().get("collect_drops").getAsBoolean());
+
+        // /action/mine ultimine fields and direction validation
+        HttpResponse<String> mineUltimine = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/mine"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString(
+                                "{\"target\":{\"x\":1,\"y\":64,\"z\":1},\"ultimine\":true,\"ultimine_shape\":\"small_tunnel\",\"face\":\"north\"}"
+                        ))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, mineUltimine.statusCode());
+        JsonObject mineUltJson = JsonParser.parseString(mineUltimine.body()).getAsJsonObject();
+        assertTrue(mineUltJson.get("ultimine").getAsBoolean());
+        assertEquals("small_tunnel", mineUltJson.get("ultimine_shape").getAsString());
+        assertEquals("north", mineUltJson.get("direction").getAsString());
+
+        HttpResponse<String> mineBadDir = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/mine"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString(
+                                "{\"target\":{\"x\":1,\"y\":64,\"z\":1},\"ultimine\":true,\"direction\":\"diagonal\"}"
+                        ))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, mineBadDir.statusCode());
+
+        // /action/interact ultimine defaults collect_drops=true and ultimine_shape="shapeless"
+        HttpResponse<String> interactUltimine = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/interact"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"target\":{\"x\":2,\"y\":64,\"z\":2},\"ultimine\":true}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, interactUltimine.statusCode());
+        JsonObject interactUltJson = JsonParser.parseString(interactUltimine.body()).getAsJsonObject();
+        assertTrue(interactUltJson.get("ultimine").getAsBoolean());
+        assertEquals("shapeless", interactUltJson.get("ultimine_shape").getAsString());
+        assertTrue(interactUltJson.get("collect_drops").getAsBoolean());
+
+        // /action/interact non-ultimine defaults collect_drops=false
+        HttpResponse<String> interactPlain = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/interact"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"target\":{\"x\":2,\"y\":64,\"z\":2}}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, interactPlain.statusCode());
+        JsonObject interactPlainJson = JsonParser.parseString(interactPlain.body()).getAsJsonObject();
+        assertFalse(interactPlainJson.get("ultimine").getAsBoolean());
+        assertFalse(interactPlainJson.get("collect_drops").getAsBoolean());
     }
 }

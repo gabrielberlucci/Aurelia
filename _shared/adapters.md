@@ -27,6 +27,7 @@ Generic containers, upgrades, and usable items are handled by the core 95% path 
 * `FtbTeamsAdapter` — creates party for player, invites, and joins automatically on `join_world`.
 * `FtbChunksAdapter` — claims and permissions.
 * `FtbQuestsAdapter` — reads chapters, text, progress, and claims rewards.
+* `FtbUltimineAdapter` — optional `UltimineProvider` for explicit vein/shape mining (`POST /action/mine`), area right-click (`POST /action/interact`), shape listing, and `SafetyGuard`-validated previews (`POST /adapters/call`).
 * `CuriosAdapter` — ring/amulet/backpack/spellbook/relic slots.
 * `ApotheosisAdapter` — World Tier sync + Affix/Gem reading + Reforging Table.
 * `BackpacksAdapter` — Sophisticated Backpacks/Storage (inventory integration + upgrade filter config).

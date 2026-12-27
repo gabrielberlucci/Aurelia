@@ -82,6 +82,9 @@ public final class AureliaConfig {
     public static final ModConfigSpec.DoubleValue ADAPTERS_COMBAT_SPELL_MIN_MANA_RATIO;
     public static final ModConfigSpec.DoubleValue ADAPTERS_JETPACK_LANDING_RESERVE_RATIO;
     public static final ModConfigSpec.BooleanValue ADAPTERS_REQUIRE_CONFIRMATION_FOR_ENDGAME_UPGRADES;
+    public static final ModConfigSpec.BooleanValue ADAPTERS_ULTIMINE_ENABLED;
+    public static final ModConfigSpec.IntValue ADAPTERS_ULTIMINE_MIN_TOOL_DURABILITY;
+    public static final ModConfigSpec.IntValue ADAPTERS_ULTIMINE_MIN_FOOD_LEVEL;
 
     public static final ModConfigSpec.BooleanValue VISION_ENABLED;
     public static final ModConfigSpec.IntValue VISION_DEFAULT_MAX_WIDTH;
@@ -307,6 +310,18 @@ public final class AureliaConfig {
                 .comment("Require SafetyGuard confirmation for expensive MekaSuit/Draconic module installs and removals unless /aurelia trust is active.")
                 .define("requireConfirmationForEndgameUpgrades", true);
 
+        ADAPTERS_ULTIMINE_ENABLED = BUILDER
+                .comment("Allow the companion to execute explicit ultimine=true requests via FTB Ultimine when installed.")
+                .define("ultimineEnabled", true);
+
+        ADAPTERS_ULTIMINE_MIN_TOOL_DURABILITY = BUILDER
+                .comment("Minimum tool durability reserved after an FTB Ultimine burst (0 to 100).")
+                .defineInRange("ultimineMinToolDurability", 5, 0, 100);
+
+        ADAPTERS_ULTIMINE_MIN_FOOD_LEVEL = BUILDER
+                .comment("Minimum companion food level (1 to 20) required to trigger FTB Ultimine in survival mode.")
+                .defineInRange("ultimineMinFoodLevel", 4, 1, 20);
+
         BUILDER.pop();
 
         BUILDER.push("vision");
@@ -520,6 +535,18 @@ public final class AureliaConfig {
 
     public static boolean resolvedRequireConfirmationForEndgameUpgrades() {
         return Boolean.TRUE.equals(ADAPTERS_REQUIRE_CONFIRMATION_FOR_ENDGAME_UPGRADES.get());
+    }
+
+    public static boolean resolvedUltimineEnabled() {
+        return Boolean.TRUE.equals(ADAPTERS_ULTIMINE_ENABLED.get());
+    }
+
+    public static int resolvedUltimineMinToolDurability() {
+        return Math.clamp(ADAPTERS_ULTIMINE_MIN_TOOL_DURABILITY.get(), 0, 100);
+    }
+
+    public static int resolvedUltimineMinFoodLevel() {
+        return Math.clamp(ADAPTERS_ULTIMINE_MIN_FOOD_LEVEL.get(), 1, 20);
     }
 
     public static boolean resolvedVisionEnabled() {

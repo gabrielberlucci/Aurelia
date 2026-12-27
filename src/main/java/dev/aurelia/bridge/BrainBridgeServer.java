@@ -1016,10 +1016,23 @@ public final class BrainBridgeServer implements AutoCloseable {
 
         boolean requireTool = getOptionalBoolean(json, "require_tool").orElse(false);
         boolean collectDrops = getOptionalBoolean(json, "collect_drops").orElse(true);
+        boolean ultimine = getOptionalBoolean(json, "ultimine").orElse(false);
+        String ultimineShape = getOptionalString(json, "ultimine_shape")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(ultimine ? "shapeless" : null);
+        String direction = getOptionalString(json, "direction")
+                .or(() -> getOptionalString(json, "face"))
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        if (direction != null && !VALID_FACES.contains(direction)) {
+            throw new BadRequestException("direction must be one of: up, down, north, south, east, west");
+        }
         String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
 
         BridgeState.MineActionRequest req = new BridgeState.MineActionRequest(
-                List.copyOf(targets), requireTool, confirmationId, collectDrops
+                List.copyOf(targets), requireTool, confirmationId, collectDrops, ultimine, ultimineShape, direction
         );
         Map<String, Object> result = executeOnServer(() -> worldOperations.startMineAction(req));
         sendJson(exchange, 200, result);
@@ -1176,10 +1189,16 @@ public final class BrainBridgeServer implements AutoCloseable {
             throw new BadRequestException("hand must be one of: main, off");
         }
         boolean sneak = getOptionalBoolean(json, "sneak").orElse(false);
+        boolean ultimine = getOptionalBoolean(json, "ultimine").orElse(false);
+        String ultimineShape = getOptionalString(json, "ultimine_shape")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(ultimine ? "shapeless" : null);
+        boolean collectDrops = getOptionalBoolean(json, "collect_drops").orElse(ultimine);
         String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
 
         BridgeState.InteractActionRequest req = new BridgeState.InteractActionRequest(
-                block, face, entityId, hand, sneak, confirmationId
+                block, face, entityId, hand, sneak, confirmationId, ultimine, ultimineShape, collectDrops
         );
         Map<String, Object> result = executeOnServer(() -> worldOperations.startInteractAction(req));
         sendJson(exchange, 200, result);

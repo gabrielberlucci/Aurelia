@@ -1,5 +1,8 @@
 package dev.aurelia.action;
 
+import dev.aurelia.adapter.AdapterRegistry;
+import dev.aurelia.adapter.MuseModAdapter;
+import dev.aurelia.adapter.ftb.FtbUltimineSupport;
 import dev.aurelia.locomotion.LocomotionController;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.safety.SafetyGuard;
@@ -19,12 +22,16 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
  * Executes {@code POST /action/interact} on a target block or entity within survival reach
  * ({@code <= 4.5} blocks), gated by {@link SafetyGuard} for claim protection and rare items.
+ * Supports optional FTB Ultimine area right-click ({@code ultimine: true}) and post-harvest
+ * drop collection.
  */
 public final class InteractAction implements CompanionAction {
 
@@ -40,8 +47,19 @@ public final class InteractAction implements CompanionAction {
     private final boolean sneak;
     @Nullable
     private final String confirmationId;
+    private final boolean ultimine;
+    @Nullable
+    private final String ultimineShape;
+    private final boolean collectDrops;
+    @Nullable
+    private final AdapterRegistry adapterRegistry;
 
     private boolean navigating = false;
+    private boolean collectingDrops = false;
+    @Nullable
+    private MineAction.BoundedDropCollector dropCollector;
+    @Nullable
+    private Map<String, Object> pendingUltimineDetails;
 
     public InteractAction(
             String id,
@@ -52,6 +70,22 @@ public final class InteractAction implements CompanionAction {
             boolean sneak,
             @Nullable String confirmationId
     ) {
+        this(id, blockTarget, face, entityId, hand, sneak, confirmationId, false, null, false, null);
+    }
+
+    public InteractAction(
+            String id,
+            @Nullable BlockPos blockTarget,
+            Direction face,
+            @Nullable Integer entityId,
+            InteractionHand hand,
+            boolean sneak,
+            @Nullable String confirmationId,
+            boolean ultimine,
+            @Nullable String ultimineShape,
+            boolean collectDrops,
+            @Nullable AdapterRegistry adapterRegistry
+    ) {
         this.id = id;
         this.blockTarget = blockTarget;
         this.face = face != null ? face : Direction.UP;
@@ -59,6 +93,10 @@ public final class InteractAction implements CompanionAction {
         this.hand = hand != null ? hand : InteractionHand.MAIN_HAND;
         this.sneak = sneak;
         this.confirmationId = confirmationId;
+        this.ultimine = ultimine;
+        this.ultimineShape = ultimineShape != null && !ultimineShape.isBlank() ? ultimineShape : null;
+        this.collectDrops = collectDrops;
+        this.adapterRegistry = adapterRegistry;
     }
 
     @Override
@@ -73,7 +111,7 @@ public final class InteractAction implements CompanionAction {
 
     @Override
     public String statusLabel() {
-        return "interacting";
+        return collectingDrops ? "collecting" : "interacting";
     }
 
     @Override
@@ -81,8 +119,37 @@ public final class InteractAction implements CompanionAction {
         SyntheticPlayer companion = ctx.companion();
         ServerLevel level = companion.serverLevel();
 
+        if (collectingDrops && dropCollector != null) {
+            boolean done = dropCollector.tick(ctx, companion, level, confirmationId);
+            if (done) {
+                Map<String, Object> details = new LinkedHashMap<>(
+                        pendingUltimineDetails != null ? pendingUltimineDetails : Map.of()
+                );
+                if (dropCollector.totalTicks() > 0) {
+                    details.put("drop_collect_ticks", dropCollector.totalTicks());
+                }
+                return ActionTickResult.completed(details);
+            }
+            return ActionTickResult.running();
+        }
+
         if (entityId != null) {
+            if (ultimine) {
+                return ActionTickResult.failed(
+                        FtbUltimineSupport.CODE_REQUIRES_BLOCK_TARGET,
+                        "FTB Ultimine right-click requires a block target, not an entity.",
+                        summary()
+                );
+            }
             return tickEntityInteract(ctx, companion, level);
+        }
+
+        if (ultimine && (adapterRegistry == null || !adapterRegistry.hasUltimineAccess())) {
+            return ActionTickResult.failed(
+                    FtbUltimineSupport.CODE_NOT_LOADED,
+                    "FTB Ultimine is not available (mod ftbultimine is not loaded).",
+                    summary()
+            );
         }
         return tickBlockInteract(ctx, companion, level);
     }
@@ -168,6 +235,63 @@ public final class InteractAction implements CompanionAction {
                 face.getStepZ() * 0.5
         );
         LocomotionController.facePoint(companion, hitVec);
+
+        if (ultimine) {
+            boolean prevSneak = companion.isShiftKeyDown();
+            companion.setShiftKeyDown(sneak);
+            MuseModAdapter.UltimineExecutionResult exec;
+            try {
+                exec = adapterRegistry.executeUltimineRightClick(
+                        companion, blockTarget, hand, ultimineShape, face, confirmationId
+                );
+            } finally {
+                companion.setShiftKeyDown(prevSneak);
+            }
+            if (!exec.ok()) {
+                return ActionTickResult.failed(exec.code(), exec.message(), exec.details());
+            }
+
+            List<Map<String, Object>> affectedMaps = new ArrayList<>(exec.affectedBlocks().size());
+            List<BlockPos> affectedPositions = new ArrayList<>(exec.affectedBlocks().size());
+            for (MuseModAdapter.UltimineBlockEntry entry : exec.affectedBlocks()) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("x", entry.pos().getX());
+                item.put("y", entry.pos().getY());
+                item.put("z", entry.pos().getZ());
+                item.put("block_id", entry.blockId());
+                affectedMaps.add(item);
+                affectedPositions.add(entry.pos().immutable());
+            }
+
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("target_kind", "block");
+            details.put("block_id", blockId);
+            details.put("x", blockTarget.getX());
+            details.put("y", blockTarget.getY());
+            details.put("z", blockTarget.getZ());
+            details.put("face", face.getName());
+            details.put("ultimine_used", true);
+            details.put("ultimine_shape", exec.shape());
+            details.put("affected_count", affectedMaps.size());
+            details.put("affected_blocks", affectedMaps);
+            details.put("collect_drops", collectDrops);
+
+            if (collectDrops && !affectedPositions.isEmpty()) {
+                int maxDropTicks = FtbUltimineSupport.scaledMaxTotalDropTicks(
+                        affectedPositions.size(), MineAction.MAX_TOTAL_DROP_TICKS
+                );
+                pendingUltimineDetails = details;
+                dropCollector = new MineAction.BoundedDropCollector(affectedPositions, maxDropTicks);
+                collectingDrops = true;
+                if (!dropCollector.tick(ctx, companion, level, confirmationId)) {
+                    return ActionTickResult.running();
+                }
+                if (dropCollector.totalTicks() > 0) {
+                    details.put("drop_collect_ticks", dropCollector.totalTicks());
+                }
+            }
+            return ActionTickResult.completed(details);
+        }
 
         boolean prevSneak = companion.isShiftKeyDown();
         companion.setShiftKeyDown(sneak);
@@ -282,6 +406,11 @@ public final class InteractAction implements CompanionAction {
         }
         map.put("hand", hand == InteractionHand.OFF_HAND ? "off" : "main");
         map.put("sneak", sneak);
+        if (ultimine) {
+            map.put("ultimine", true);
+            map.put("ultimine_shape", FtbUltimineSupport.normalizeShapeQuery(ultimineShape));
+            map.put("collect_drops", collectDrops);
+        }
         return map;
     }
 }

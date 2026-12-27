@@ -11,9 +11,11 @@ import dev.aurelia.provider.UpgradeUiProvider;
 import dev.aurelia.safety.SafetyGuard;
 import dev.aurelia.storage.UnifiedStorageService;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
@@ -187,6 +189,83 @@ public interface MuseModAdapter {
             map.put("affixes", affixes == null ? List.of() : affixes);
             map.put("gems", gems == null ? List.of() : gems);
             return map;
+        }
+    }
+
+    /**
+     * Optional capability implemented by vein/area-mining and area right-click adapters
+     * (such as FTB Ultimine).
+     */
+    interface UltimineProvider {
+        UltimineExecutionResult previewUltimineBreak(
+                SyntheticPlayer companion,
+                BlockPos pos,
+                @Nullable String shape,
+                @Nullable Direction direction,
+                @Nullable String confirmationId
+        );
+
+        UltimineExecutionResult executeUltimineBreak(
+                SyntheticPlayer companion,
+                BlockPos pos,
+                @Nullable String shape,
+                @Nullable Direction direction,
+                @Nullable String confirmationId
+        );
+
+        UltimineExecutionResult executeUltimineRightClick(
+                SyntheticPlayer companion,
+                BlockPos pos,
+                InteractionHand hand,
+                @Nullable String shape,
+                @Nullable Direction face,
+                @Nullable String confirmationId
+        );
+
+        void clearUltimineState(SyntheticPlayer companion);
+    }
+
+    record UltimineBlockEntry(
+            BlockPos pos,
+            String blockId
+    ) {
+    }
+
+    record UltimineExecutionResult(
+            boolean ok,
+            String code,
+            String message,
+            String shape,
+            List<UltimineBlockEntry> affectedBlocks,
+            Map<String, Object> details
+    ) {
+        public UltimineExecutionResult {
+            affectedBlocks = affectedBlocks == null ? List.of() : List.copyOf(affectedBlocks);
+            details = details == null ? Map.of() : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(details));
+        }
+
+        public static UltimineExecutionResult success(
+                String shape,
+                List<UltimineBlockEntry> affectedBlocks,
+                Map<String, Object> details
+        ) {
+            return new UltimineExecutionResult(true, "ok", "OK", shape, affectedBlocks, details);
+        }
+
+        public static UltimineExecutionResult failure(
+                String code,
+                String message,
+                @Nullable String shape,
+                Map<String, Object> details
+        ) {
+            return new UltimineExecutionResult(
+                    false,
+                    code == null ? "ultimine_restricted" : code,
+                    message == null ? "FTB Ultimine operation failed" : message,
+                    shape == null ? "shapeless" : shape,
+                    List.of(),
+                    details
+            );
         }
     }
 

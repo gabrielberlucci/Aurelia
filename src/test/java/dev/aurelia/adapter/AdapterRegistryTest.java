@@ -147,7 +147,23 @@ class AdapterRegistryTest {
         registry.registerBuiltins();
 
         List<AdapterRegistry.AdapterStatus> list = registry.listAdapters();
-        assertEquals(20, list.size());
+        assertEquals(21, list.size());
+
+        AdapterRegistry.AdapterStatus ultimineStatus = list.stream()
+                .filter(s -> s.id().equals("ftbultimine"))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Missing ftbultimine adapter"));
+        assertFalse(ultimineStatus.modLoaded());
+        assertFalse(ultimineStatus.active());
+        assertNull(ultimineStatus.error());
+        assertEquals(
+                List.of("ultimine_mine", "ultimine_right_click", "ultimine_shapes", "ultimine_preview"),
+                ultimineStatus.capabilities()
+        );
+        assertFalse(registry.hasUltimineAccess());
+        AdapterRegistry.CallResult ultimineCall = registry.callOffline("ftbultimine", "status", java.util.Map.of());
+        assertFalse(ultimineCall.ok());
+        assertEquals("adapter_inactive", ultimineCall.code());
 
         List<String> wave2Ids = List.of(
                 "ae2", "refinedstorage", "toms_storage", "integrateddynamics",

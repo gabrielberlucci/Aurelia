@@ -1364,12 +1364,19 @@ public final class CompanionSessionManager {
         for (BridgeState.BlockPosInput pos : request.targets()) {
             positions.add(new BlockPos(pos.x(), pos.y(), pos.z()));
         }
+        Direction direction = request.direction() != null && !request.direction().isBlank()
+                ? parseDirection(request.direction())
+                : null;
         MineAction action = new MineAction(
                 actionRunner.allocateActionId(),
                 positions,
                 request.requireTool(),
                 request.collectDrops(),
-                request.confirmationId()
+                request.confirmationId(),
+                request.ultimine(),
+                request.ultimineShape(),
+                direction,
+                adapterRegistry
         );
         return formatActionStart(actionRunner.start(action, companion));
     }
@@ -1456,7 +1463,11 @@ public final class CompanionSessionManager {
                 request.entityId(),
                 hand,
                 request.sneak(),
-                request.confirmationId()
+                request.confirmationId(),
+                request.ultimine(),
+                request.ultimineShape(),
+                request.collectDrops(),
+                adapterRegistry
         );
         return formatActionStart(actionRunner.start(action, companion));
     }
