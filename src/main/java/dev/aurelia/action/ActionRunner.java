@@ -41,7 +41,7 @@ public final class ActionRunner {
     @Nullable
     private CompanionAction activeAction;
     @Nullable
-    private CompanionAction suspendedCombatAction;
+    private CompanionAction suspendedAction;
     private String lastSyncedStatus = "";
     private int socialPauseTicksRemaining = 0;
     @Nullable
@@ -87,8 +87,8 @@ public final class ActionRunner {
         if (activeAction != null) {
             replacedId = activeAction.id();
             cancelActiveInternal(companion, "replaced");
-        } else if (suspendedCombatAction != null) {
-            replacedId = suspendedCombatAction.id();
+        } else if (suspendedAction != null) {
+            replacedId = suspendedAction.id();
             cancelSuspendedInternal(companion, "replaced");
         }
 
@@ -120,9 +120,9 @@ public final class ActionRunner {
     public StopResult stop(@Nullable SyntheticPlayer companion, String reason) {
         String effectiveReason = reason == null ? "stop_requested" : reason;
         if (activeAction == null) {
-            if (suspendedCombatAction != null) {
-                String stoppedId = suspendedCombatAction.id();
-                String stoppedType = suspendedCombatAction.type();
+            if (suspendedAction != null) {
+                String stoppedId = suspendedAction.id();
+                String stoppedType = suspendedAction.type();
                 long eventId = cancelSuspendedInternal(companion, effectiveReason);
                 return new StopResult(true, stoppedId, stoppedType, eventId);
             }
@@ -132,7 +132,7 @@ public final class ActionRunner {
         }
         String stoppedId = activeAction.id();
         String stoppedType = activeAction.type();
-        if (suspendedCombatAction != null) {
+        if (suspendedAction != null) {
             cancelSuspendedInternal(companion, effectiveReason);
         }
         long eventId = cancelActiveInternal(companion, effectiveReason);
@@ -154,7 +154,29 @@ public final class ActionRunner {
             stop(companion, "preempted_by_combat");
             return false;
         }
-        this.suspendedCombatAction = action;
+        return suspendActiveInternal(companion, action);
+    }
+
+    /**
+     * Suspends a resumable non-critical action during a survival reflex emergency, or cancels
+     * non-resumable non-critical actions with {@code "preempted_by_survival:<reason>"}.
+     *
+     * @return {@code true} if an action was suspended for later resumption
+     */
+    public boolean suspendForSurvival(SyntheticPlayer companion, String reason) {
+        CompanionAction action = this.activeAction;
+        if (action == null || action.isCritical()) {
+            return false;
+        }
+        if (!action.isResumableAfterSurvival()) {
+            stop(companion, "preempted_by_survival:" + (reason == null ? "hazard" : reason));
+            return false;
+        }
+        return suspendActiveInternal(companion, action);
+    }
+
+    private boolean suspendActiveInternal(SyntheticPlayer companion, CompanionAction action) {
+        this.suspendedAction = action;
         this.activeAction = null;
         this.socialPauseTicksRemaining = 0;
         this.socialSpeaker = null;
@@ -165,7 +187,7 @@ public final class ActionRunner {
                     companion, server, safetyGuard, locomotion, flightHierarchy
             ));
         } catch (Throwable t) {
-            LOGGER.warn("Error during onCombatPause for action {}", action.id(), t);
+            LOGGER.warn("Error during pause for action {}", action.id(), t);
         }
         bridgeState.setActiveActionSummary(null);
         return true;
@@ -177,15 +199,28 @@ public final class ActionRunner {
      * @return {@code true} if a suspended action was resumed
      */
     public boolean resumeAfterCombat(@Nullable SyntheticPlayer companion) {
-        CompanionAction action = this.suspendedCombatAction;
+        return resumeSuspendedInternal(companion, "combat_resolved");
+    }
+
+    /**
+     * Restores a previously survival-suspended action once the hazard clears cleanly.
+     *
+     * @return {@code true} if a suspended action was resumed
+     */
+    public boolean resumeAfterSurvival(@Nullable SyntheticPlayer companion) {
+        return resumeSuspendedInternal(companion, "survival_resolved");
+    }
+
+    private boolean resumeSuspendedInternal(@Nullable SyntheticPlayer companion, String reason) {
+        CompanionAction action = this.suspendedAction;
         if (action == null) {
             return false;
         }
         if (this.activeAction != null || companion == null || !companion.isAlive() || companion.isRemoved()) {
-            this.suspendedCombatAction = null;
+            this.suspendedAction = null;
             return false;
         }
-        this.suspendedCombatAction = null;
+        this.suspendedAction = null;
         this.activeAction = action;
         this.socialPauseTicksRemaining = 0;
         this.socialSpeaker = null;
@@ -198,11 +233,11 @@ public final class ActionRunner {
         payload.put("action_id", action.id());
         payload.put("type", action.type());
         payload.put("status", action.statusLabel());
-        payload.put("reason", "combat_resolved");
+        payload.put("reason", reason);
         payload.put("details", action.summary());
         bridgeState.eventQueue().publish("action_resumed", payload);
 
-        LOGGER.debug("Resumed action {} ({}) after combat", action.id(), action.type());
+        LOGGER.debug("Resumed action {} ({}) after {}", action.id(), action.type(), reason);
         return true;
     }
 
@@ -362,8 +397,8 @@ public final class ActionRunner {
     }
 
     private long cancelSuspendedInternal(@Nullable SyntheticPlayer companion, String reason) {
-        CompanionAction action = this.suspendedCombatAction;
-        this.suspendedCombatAction = null;
+        CompanionAction action = this.suspendedAction;
+        this.suspendedAction = null;
         if (action == null) {
             return bridgeState.eventQueue().latestEventId();
         }

@@ -45,6 +45,14 @@ public interface CompanionAction {
     }
 
     /**
+     * Returns {@code true} if this action should be suspended during survival reflex escapes
+     * (e.g., suffocation, lava, fire, retreat) and resumed once the hazard clears.
+     */
+    default boolean isResumableAfterSurvival() {
+        return isResumableAfterCombat();
+    }
+
+    /**
      * Called when this action is temporarily suspended because combat engaged.
      */
     default void onCombatPause(ActionContext ctx) {

@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /**
  * Shared runtime state for the BrainBridge HTTP server and {@code /aurelia} commands.
@@ -29,6 +30,7 @@ public final class BridgeState {
     private final AtomicBoolean companionOnline = new AtomicBoolean(false);
     private final AtomicBoolean worldPaused = new AtomicBoolean(false);
     private final AtomicBoolean trustedMode = new AtomicBoolean(false);
+    private volatile Consumer<Boolean> trustedModeListener;
     private final AtomicReference<String> bindAddress = new AtomicReference<>("stopped");
     private final AtomicReference<Map<String, Object>> activeActionSummary = new AtomicReference<>(null);
     private final AtomicReference<OpportunityItem.OpportunitySnapshot> latestOpportunitySnapshot = new AtomicReference<>(null);
@@ -127,10 +129,33 @@ public final class BridgeState {
     }
 
     /**
+     * Registers an optional persistence callback invoked whenever {@link #setTrustedMode(boolean, String)} updates trust state.
+     */
+    public void setTrustedModeListener(Consumer<Boolean> listener) {
+        this.trustedModeListener = listener;
+    }
+
+    /**
+     * Restores persisted {@code /aurelia trust} state during world startup or resets it on shutdown
+     * without invoking the persistence listener or publishing a synthetic event.
+     */
+    public void restoreTrustedMode(boolean enabled) {
+        trustedMode.set(enabled);
+        OpportunityItem.OpportunitySnapshot existing = latestOpportunitySnapshot.get();
+        if (existing != null) {
+            latestOpportunitySnapshot.set(OpportunityPolicy.reapplyTrustPolicy(existing, enabled));
+        }
+    }
+
+    /**
      * Enables or disables {@code /aurelia trust} mode and publishes a {@code trust_mode_changed} event.
      */
     public TrustChange setTrustedMode(boolean enabled, String source) {
         boolean previous = trustedMode.getAndSet(enabled);
+        Consumer<Boolean> listener = this.trustedModeListener;
+        if (listener != null) {
+            listener.accept(enabled);
+        }
         OpportunityItem.OpportunitySnapshot existing = latestOpportunitySnapshot.get();
         if (existing != null) {
             latestOpportunitySnapshot.set(OpportunityPolicy.reapplyTrustPolicy(existing, enabled));

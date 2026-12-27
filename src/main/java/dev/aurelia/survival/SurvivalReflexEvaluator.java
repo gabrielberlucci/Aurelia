@@ -20,6 +20,7 @@ public final class SurvivalReflexEvaluator {
     public static final double DROWNING_AIR_RATIO = 0.30;
     public static final int SUFFOCATION_CONFIRM_TICKS = 6;
     public static final int SUFFOCATION_STUCK_TICKS = 8;
+    public static final double SUFFOCATION_PROGRESS_DISTANCE = 0.35;
     private static final float NATURAL_REGEN_HEALTH_THRESHOLD = 0.90f;
     private static final int NATURAL_REGEN_FOOD_THRESHOLD = 18;
     private static final float CRITICAL_POTION_HEALTH_RATIO = 0.50f;
@@ -43,6 +44,17 @@ public final class SurvivalReflexEvaluator {
      */
     public static boolean shouldBreakSuffocatingBlock(boolean hasOpenSpot, int stuckEscapeTicks) {
         return !hasOpenSpot || stuckEscapeTicks >= SUFFOCATION_STUCK_TICKS;
+    }
+
+    /**
+     * Returns {@code true} when horizontal displacement from the suffocation anchor position is
+     * still below {@link #SUFFOCATION_PROGRESS_DISTANCE}. Ignoring Y ensures jumping in place
+     * does not reset stuck detection.
+     */
+    public static boolean isHorizontallyStuck(double anchorX, double anchorZ, double currentX, double currentZ) {
+        double dx = currentX - anchorX;
+        double dz = currentZ - anchorZ;
+        return (dx * dx + dz * dz) < (SUFFOCATION_PROGRESS_DISTANCE * SUFFOCATION_PROGRESS_DISTANCE);
     }
 
     /**

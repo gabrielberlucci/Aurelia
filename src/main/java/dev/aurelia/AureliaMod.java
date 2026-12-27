@@ -11,6 +11,7 @@ import dev.aurelia.knowledge.ModpackKnowledgeService;
 import dev.aurelia.network.AureliaPayloads;
 import dev.aurelia.player.CompanionSessionManager;
 import dev.aurelia.player.IdentityStore;
+import dev.aurelia.safety.AureliaWorldState;
 import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.player.WorldStateSerializer;
@@ -112,6 +113,9 @@ public final class AureliaMod {
         MinecraftServer server = event.getServer();
         bridgeState.setWorldPaused(false);
         bridgeState.setAutonomyMode(AureliaConfig.resolvedAutonomyMode(), "config");
+        AureliaWorldState worldState = AureliaWorldState.get(server.overworld());
+        bridgeState.restoreTrustedMode(worldState.isTrustedMode());
+        bridgeState.setTrustedModeListener(worldState::setTrustedMode);
         adapterRegistry.registerBuiltins();
 
         Path identityPath = FMLPaths.CONFIGDIR.get().resolve(IDENTITY_FILE_NAME);
@@ -215,6 +219,8 @@ public final class AureliaMod {
     }
 
     private void onServerStopping(ServerStoppingEvent event) {
+        bridgeState.setTrustedModeListener(null);
+        bridgeState.restoreTrustedMode(false);
         bridgeState.setWorldPaused(false);
         AureliaPayloads.registerKnowledgeServerHandler(null);
         AureliaPayloads.registerVisionServerHandler(null);

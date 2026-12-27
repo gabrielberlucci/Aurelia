@@ -175,4 +175,11 @@ class SurvivalReflexEvaluatorTest {
                 true, SurvivalReflexEvaluator.SUFFOCATION_STUCK_TICKS));
         assertTrue(SurvivalReflexEvaluator.shouldBreakSuffocatingBlock(false, 0));
     }
+
+    @Test
+    void horizontalStuckDetectionIgnoresMicroJitterAndDetectsRealProgress() {
+        assertTrue(SurvivalReflexEvaluator.isHorizontallyStuck(-100.97, 40.5, -100.97, 40.5));
+        assertTrue(SurvivalReflexEvaluator.isHorizontallyStuck(-100.97, 40.5, -100.80, 40.5));
+        assertFalse(SurvivalReflexEvaluator.isHorizontallyStuck(-100.97, 40.5, -100.50, 40.5));
+    }
 }
