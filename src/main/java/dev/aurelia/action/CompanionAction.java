@@ -37,6 +37,21 @@ public interface CompanionAction {
     }
 
     /**
+     * Returns {@code true} if this action should be suspended during combat and resumed once
+     * threats are cleared, rather than cancelled permanently.
+     */
+    default boolean isResumableAfterCombat() {
+        return false;
+    }
+
+    /**
+     * Called when this action is temporarily suspended because combat engaged.
+     */
+    default void onCombatPause(ActionContext ctx) {
+        ctx.locomotion().stop(ctx.companion());
+    }
+
+    /**
      * Advances this action by one server tick.
      */
     ActionTickResult tick(ActionContext ctx);

@@ -93,6 +93,8 @@ public final class CombatController {
     private boolean bowCharging = false;
     private boolean shieldRaising = false;
     private int unreachableMeleeTicks = 0;
+    private int targetLostLosTicks = 0;
+    private int reengageCooldownTicks = 0;
     private int spellCooldownTicks = 0;
     private int strafeDir = 1;
     private int strafeSwitchTicks = 30;
@@ -144,6 +146,8 @@ public final class CombatController {
         recentAttackers.clear();
         engagedEntityIds.clear();
         unreachableMeleeTicks = 0;
+        targetLostLosTicks = 0;
+        reengageCooldownTicks = 0;
         spellCooldownTicks = 0;
         gearRefreshCooldown = 0;
     }
@@ -159,9 +163,10 @@ public final class CombatController {
         recentAttackers.entrySet().removeIf(e -> e.getValue() <= tickCounter);
 
         double radius = Math.max(4.0, combatRadiusSupplier.getAsDouble());
+        double scanRadius = combatActive ? radius + CombatTactics.DISENGAGE_RADIUS_MARGIN : radius;
         boolean autoCombat = autoCombatSupplier.getAsBoolean();
         ServerLevel level = companion.serverLevel();
-        AABB box = companion.getBoundingBox().inflate(radius);
+        AABB box = companion.getBoundingBox().inflate(scanRadius);
 
         List<LivingEntity> threats = new ArrayList<>();
         boolean imminentCreeper = false;
@@ -177,8 +182,10 @@ public final class CombatController {
             if (entity instanceof ServerPlayer) {
                 continue;
             }
+            boolean isCurrentTarget = combatActive && entity.getId() == currentTargetId;
+            double maxAllowedRadius = isCurrentTarget ? scanRadius : radius;
             double distSq = companion.distanceToSqr(entity);
-            if (distSq > radius * radius) {
+            if (distSq > maxAllowedRadius * maxAllowedRadius) {
                 continue;
             }
 
@@ -189,7 +196,30 @@ public final class CombatController {
                     && !(sp instanceof SyntheticPlayer);
             boolean isHostile = entity instanceof Enemy;
 
-            if (!recentAttacker && !targetingCompanion && (!autoCombat || (!isHostile && !targetingRealPlayer))) {
+            if (!isCurrentTarget && !recentAttacker && !targetingCompanion && (!autoCombat || (!isHostile && !targetingRealPlayer))) {
+                continue;
+            }
+
+            boolean hasLineOfSight = companion.hasLineOfSight(entity);
+            double dist = Math.sqrt(distSq);
+            boolean keepCurrent = CombatTactics.shouldKeepCurrentTarget(
+                    combatActive,
+                    isCurrentTarget,
+                    dist,
+                    radius,
+                    hasLineOfSight,
+                    targetLostLosTicks
+            );
+            boolean freshThreat = dist <= radius && CombatTactics.shouldConsiderThreat(
+                    recentAttacker,
+                    targetingCompanion,
+                    targetingRealPlayer,
+                    isHostile,
+                    autoCombat,
+                    hasLineOfSight,
+                    reengageCooldownTicks > 0
+            );
+            if (!keepCurrent && !freshThreat) {
                 continue;
             }
 
@@ -249,17 +279,20 @@ public final class CombatController {
         if (gearRefreshCooldown > 0) {
             gearRefreshCooldown--;
         }
+        if (reengageCooldownTicks > 0) {
+            reengageCooldownTicks--;
+        }
 
         if (companion == null || !companion.isAlive() || companion.isRemoved() || !survivalEnabledSupplier.getAsBoolean()) {
             if (combatActive) {
-                endCombat(companion, coopHandler, "disabled");
+                endCombat(companion, actionRunner, coopHandler, "disabled");
             }
             return CombatTickResult.inactive();
         }
 
         if (!scan.hasThreat() || scan.primaryTarget() == null) {
             if (combatActive) {
-                endCombat(companion, coopHandler, "threats_cleared");
+                endCombat(companion, actionRunner, coopHandler, "threats_cleared");
             }
             return CombatTickResult.inactive();
         }
@@ -275,7 +308,10 @@ public final class CombatController {
         boolean justEngaged = !combatActive;
         if (target.getId() != currentTargetId) {
             unreachableMeleeTicks = 0;
+            targetLostLosTicks = 0;
         }
+        boolean hasLineOfSight = companion.hasLineOfSight(target);
+        targetLostLosTicks = hasLineOfSight ? 0 : targetLostLosTicks + 1;
         combatActive = true;
         currentTargetId = target.getId();
         currentTargetName = target.getName().getString();
@@ -283,9 +319,7 @@ public final class CombatController {
 
         if (justEngaged) {
             combatStartTick = tickCounter;
-            if (actionRunner.activeAction() != null && !actionRunner.activeAction().isCritical()) {
-                actionRunner.stop(companion, "preempted_by_combat");
-            }
+            actionRunner.suspendForCombat(companion);
             locomotion.stop(companion);
 
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -351,7 +385,6 @@ public final class CombatController {
             return new CombatTickResult(true, currentTargetId, scan.hostileCount());
         }
 
-        boolean hasLineOfSight = companion.hasLineOfSight(target);
         double horizDist = Math.hypot(target.getX() - companion.getX(), target.getZ() - companion.getZ());
         double deltaY = target.getY() - companion.getY();
         boolean projectileImmune = target instanceof WitherBoss wither && wither.isPowered();
@@ -556,7 +589,12 @@ public final class CombatController {
         }
     }
 
-    private void endCombat(@Nullable SyntheticPlayer companion, CompanionCoopHandler coopHandler, String reason) {
+    private void endCombat(
+            @Nullable SyntheticPlayer companion,
+            @Nullable ActionRunner actionRunner,
+            CompanionCoopHandler coopHandler,
+            String reason
+    ) {
         stopCombatItemUse(companion);
         long duration = Math.max(0L, tickCounter - combatStartTick);
         int involvedCount = engagedEntityIds.size();
@@ -565,13 +603,16 @@ public final class CombatController {
         currentTargetName = null;
         engagedEntityIds.clear();
         unreachableMeleeTicks = 0;
+        targetLostLosTicks = 0;
+        if ("threats_cleared".equals(reason)) {
+            reengageCooldownTicks = CombatTactics.REENGAGE_COOLDOWN_TICKS;
+        }
 
         if (companion != null) {
             companion.zza = 0.0f;
             companion.xxa = 0.0f;
             companion.setSprinting(false);
             companion.setJumping(false);
-            coopHandler.setStatus(companion.getUUID(), CompanionCoopHandler.STATUS_IDLE, 0);
 
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("reason", reason);
@@ -586,6 +627,13 @@ public final class CombatController {
             payload.put("health", round2(companion.getHealth()));
             payload.put("max_health", round2(companion.getMaxHealth()));
             bridgeState.eventQueue().publish("combat_resolved", payload);
+
+            boolean resumed = "threats_cleared".equals(reason)
+                    && actionRunner != null
+                    && actionRunner.resumeAfterCombat(companion);
+            if (!resumed) {
+                coopHandler.setStatus(companion.getUUID(), CompanionCoopHandler.STATUS_IDLE, 0);
+            }
         }
     }
 

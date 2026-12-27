@@ -13,6 +13,9 @@ public final class CombatTactics {
     public static final double BOW_ABORT_DELTA_Y = 1.5;
     public static final double JUMP_REACH_MIN_DELTA_Y = 0.6;
     public static final double JUMP_REACH_MAX_DELTA_Y = 2.2;
+    public static final int TARGET_LOST_GRACE_TICKS = 20;
+    public static final int REENGAGE_COOLDOWN_TICKS = 20;
+    public static final double DISENGAGE_RADIUS_MARGIN = 2.0;
 
     private CombatTactics() {
     }
@@ -64,5 +67,50 @@ public final class CombatTactics {
                 && horizDist <= MELEE_REACH
                 && deltaY > JUMP_REACH_MIN_DELTA_Y
                 && deltaY <= JUMP_REACH_MAX_DELTA_Y;
+    }
+
+    /**
+     * Decides whether a candidate entity qualifies as a fresh combat threat.
+     * Direct attackers and mobs actively targeting the companion always engage for self-defense;
+     * passive hostiles and mobs targeting real players require {@code autoCombat}, no active
+     * re-engage cooldown, and line of sight.
+     */
+    public static boolean shouldConsiderThreat(
+            boolean recentAttacker,
+            boolean targetingCompanion,
+            boolean targetingRealPlayer,
+            boolean isHostile,
+            boolean autoCombat,
+            boolean hasLineOfSight,
+            boolean onReengageCooldown
+    ) {
+        if (recentAttacker || targetingCompanion) {
+            return true;
+        }
+        if (!autoCombat || onReengageCooldown) {
+            return false;
+        }
+        return (isHostile || targetingRealPlayer) && hasLineOfSight;
+    }
+
+    /**
+     * Decides whether the currently engaged target should be retained for hysteresis despite
+     * temporary line-of-sight loss or minor radius-boundary jitter.
+     */
+    public static boolean shouldKeepCurrentTarget(
+            boolean combatActive,
+            boolean isCurrentTarget,
+            double dist,
+            double combatRadius,
+            boolean hasLineOfSight,
+            int targetLostLosTicks
+    ) {
+        if (!combatActive || !isCurrentTarget) {
+            return false;
+        }
+        if (dist > combatRadius + DISENGAGE_RADIUS_MARGIN) {
+            return false;
+        }
+        return hasLineOfSight || targetLostLosTicks < TARGET_LOST_GRACE_TICKS;
     }
 }

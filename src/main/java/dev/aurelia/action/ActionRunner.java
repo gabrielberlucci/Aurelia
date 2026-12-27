@@ -40,6 +40,8 @@ public final class ActionRunner {
 
     @Nullable
     private CompanionAction activeAction;
+    @Nullable
+    private CompanionAction suspendedCombatAction;
     private String lastSyncedStatus = "";
     private int socialPauseTicksRemaining = 0;
     @Nullable
@@ -85,6 +87,9 @@ public final class ActionRunner {
         if (activeAction != null) {
             replacedId = activeAction.id();
             cancelActiveInternal(companion, "replaced");
+        } else if (suspendedCombatAction != null) {
+            replacedId = suspendedCombatAction.id();
+            cancelSuspendedInternal(companion, "replaced");
         }
 
         this.activeAction = action;
@@ -113,15 +118,92 @@ public final class ActionRunner {
      * Immediately stops the active action (if any) and resets movement and HUD status.
      */
     public StopResult stop(@Nullable SyntheticPlayer companion, String reason) {
+        String effectiveReason = reason == null ? "stop_requested" : reason;
         if (activeAction == null) {
+            if (suspendedCombatAction != null) {
+                String stoppedId = suspendedCombatAction.id();
+                String stoppedType = suspendedCombatAction.type();
+                long eventId = cancelSuspendedInternal(companion, effectiveReason);
+                return new StopResult(true, stoppedId, stoppedType, eventId);
+            }
             locomotion.stop(companion);
             bridgeState.setActiveActionSummary(null);
             return new StopResult(false, null, null, bridgeState.eventQueue().latestEventId());
         }
         String stoppedId = activeAction.id();
         String stoppedType = activeAction.type();
-        long eventId = cancelActiveInternal(companion, reason == null ? "stop_requested" : reason);
+        if (suspendedCombatAction != null) {
+            cancelSuspendedInternal(companion, effectiveReason);
+        }
+        long eventId = cancelActiveInternal(companion, effectiveReason);
         return new StopResult(true, stoppedId, stoppedType, eventId);
+    }
+
+    /**
+     * Suspends a resumable non-critical action when combat engages, or cancels non-resumable
+     * non-critical actions with {@code "preempted_by_combat"}.
+     *
+     * @return {@code true} if an action was suspended for later resumption
+     */
+    public boolean suspendForCombat(SyntheticPlayer companion) {
+        CompanionAction action = this.activeAction;
+        if (action == null || action.isCritical()) {
+            return false;
+        }
+        if (!action.isResumableAfterCombat()) {
+            stop(companion, "preempted_by_combat");
+            return false;
+        }
+        this.suspendedCombatAction = action;
+        this.activeAction = null;
+        this.socialPauseTicksRemaining = 0;
+        this.socialSpeaker = null;
+        this.lastSyncedStatus = CompanionCoopHandler.STATUS_IDLE;
+
+        try {
+            action.onCombatPause(new CompanionAction.ActionContext(
+                    companion, server, safetyGuard, locomotion, flightHierarchy
+            ));
+        } catch (Throwable t) {
+            LOGGER.warn("Error during onCombatPause for action {}", action.id(), t);
+        }
+        bridgeState.setActiveActionSummary(null);
+        return true;
+    }
+
+    /**
+     * Restores a previously combat-suspended action once combat resolves cleanly.
+     *
+     * @return {@code true} if a suspended action was resumed
+     */
+    public boolean resumeAfterCombat(@Nullable SyntheticPlayer companion) {
+        CompanionAction action = this.suspendedCombatAction;
+        if (action == null) {
+            return false;
+        }
+        if (this.activeAction != null || companion == null || !companion.isAlive() || companion.isRemoved()) {
+            this.suspendedCombatAction = null;
+            return false;
+        }
+        this.suspendedCombatAction = null;
+        this.activeAction = action;
+        this.socialPauseTicksRemaining = 0;
+        this.socialSpeaker = null;
+        this.lastSyncedStatus = action.statusLabel();
+
+        coopHandler.setStatus(companion.getUUID(), action.statusLabel(), 0);
+        bridgeState.setActiveActionSummary(buildActionSummary(action));
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("action_id", action.id());
+        payload.put("type", action.type());
+        payload.put("status", action.statusLabel());
+        payload.put("reason", "combat_resolved");
+        payload.put("details", action.summary());
+        bridgeState.eventQueue().publish("action_resumed", payload);
+
+        LOGGER.debug("Resumed action {} ({}) after combat", action.id(), action.type());
+        return true;
     }
 
     /**
@@ -271,6 +353,28 @@ public final class ActionRunner {
 
         if (action == null) {
             return bridgeState.eventQueue().latestEventId();
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("action_id", action.id());
+        payload.put("type", action.type());
+        payload.put("reason", reason);
+        return bridgeState.eventQueue().publish("action_cancelled", payload).id();
+    }
+
+    private long cancelSuspendedInternal(@Nullable SyntheticPlayer companion, String reason) {
+        CompanionAction action = this.suspendedCombatAction;
+        this.suspendedCombatAction = null;
+        if (action == null) {
+            return bridgeState.eventQueue().latestEventId();
+        }
+        if (companion != null) {
+            try {
+                action.onCancel(new CompanionAction.ActionContext(
+                        companion, server, safetyGuard, locomotion, flightHierarchy
+                ));
+            } catch (Throwable t) {
+                LOGGER.warn("Error during onCancel for suspended action {}", action.id(), t);
+            }
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("action_id", action.id());

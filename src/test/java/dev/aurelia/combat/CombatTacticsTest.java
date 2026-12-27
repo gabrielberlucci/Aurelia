@@ -63,4 +63,39 @@ class CombatTacticsTest {
         assertFalse(CombatTactics.shouldJumpForMeleeReach(2.5, 0.6, true));
         assertFalse(CombatTactics.shouldJumpForMeleeReach(2.5, 2.21, true));
     }
+
+    @Test
+    void requiresLineOfSightForPassiveAutoCombatAndRespectsReengageCooldown() {
+        // Passive cave mob without LOS is ignored
+        assertFalse(CombatTactics.shouldConsiderThreat(false, false, false, true, true, false, false));
+        // Passive mob with LOS engages when autoCombat is on and cooldown expired
+        assertTrue(CombatTactics.shouldConsiderThreat(false, false, false, true, true, true, false));
+        // Re-engage cooldown suppresses passive hostiles and mobs targeting real players
+        assertFalse(CombatTactics.shouldConsiderThreat(false, false, false, true, true, true, true));
+        assertFalse(CombatTactics.shouldConsiderThreat(false, false, true, false, true, true, true));
+        // Mob targeting real player requires LOS and autoCombat
+        assertFalse(CombatTactics.shouldConsiderThreat(false, false, true, false, true, false, false));
+        assertTrue(CombatTactics.shouldConsiderThreat(false, false, true, false, true, true, false));
+        assertFalse(CombatTactics.shouldConsiderThreat(false, false, true, false, false, true, false));
+        // Direct attackers and mobs targeting the companion bypass LOS, autoCombat, and cooldown
+        assertTrue(CombatTactics.shouldConsiderThreat(true, false, false, true, false, false, true));
+        assertTrue(CombatTactics.shouldConsiderThreat(false, true, false, true, false, false, true));
+    }
+
+    @Test
+    void retainsCurrentTargetWithLosGraceAndRadiusMargin() {
+        // Inactive or non-current entity is never retained via hysteresis
+        assertFalse(CombatTactics.shouldKeepCurrentTarget(false, true, 5.0, 16.0, true, 0));
+        assertFalse(CombatTactics.shouldKeepCurrentTarget(true, false, 5.0, 16.0, true, 0));
+
+        // Kept within combatRadius + DISENGAGE_RADIUS_MARGIN (16 + 2 = 18) with LOS
+        assertTrue(CombatTactics.shouldKeepCurrentTarget(true, true, 18.0, 16.0, true, 25));
+        // Dropped beyond radius + margin
+        assertFalse(CombatTactics.shouldKeepCurrentTarget(true, true, 18.01, 16.0, true, 0));
+
+        // Kept during temporary LOS loss (< 20 ticks), dropped at 20 ticks
+        assertTrue(CombatTactics.shouldKeepCurrentTarget(true, true, 10.0, 16.0, false, 0));
+        assertTrue(CombatTactics.shouldKeepCurrentTarget(true, true, 10.0, 16.0, false, 19));
+        assertFalse(CombatTactics.shouldKeepCurrentTarget(true, true, 10.0, 16.0, false, 20));
+    }
 }

@@ -82,6 +82,21 @@ public final class FollowAction implements CompanionAction {
     }
 
     @Override
+    public boolean isResumableAfterCombat() {
+        return true;
+    }
+
+    @Override
+    public void onCombatPause(ActionContext ctx) {
+        ctx.locomotion().stop(ctx.companion());
+        moving = false;
+        replanCooldownTicks = 0;
+        lastFailedTargetPos = null;
+        portalTarget = null;
+        currentStatus = "following";
+    }
+
+    @Override
     public ActionTickResult tick(ActionContext ctx) {
         SyntheticPlayer companion = ctx.companion();
         Entity target = resolveTarget(companion, ctx.server());
