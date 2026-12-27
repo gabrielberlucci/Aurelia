@@ -15,12 +15,12 @@ Pure-Java safety policy engine (`SafetyGuard`), interactive confirmation lifecyc
 
 ## Why this shape
 
-Enforcing foreign-claim hard denials inside `SafetyGuard` ensures `/muse trust` can never bypass another team's FTB Chunks claim; keeping `SafetyGuard` and `ConfirmationManager` pure Java lets `SafetyGuardTest` verify every allow/deny/confirm/expiry rule offline while `PlayerBlockTracker` persists real-player builds across restarts.
+Enforcing foreign-claim hard denials inside `SafetyGuard` ensures `/aurelia trust` can never bypass another team's FTB Chunks claim; keeping `SafetyGuard` and `ConfirmationManager` pure Java lets `SafetyGuardTest` verify every allow/deny/confirm/expiry rule offline while `PlayerBlockTracker` persists real-player builds across restarts.
 
 ## Shape
 
-- `SafetyGuard.evaluateBlock` checks in order: (1) foreign FTB Chunks claim via `ClaimChecker` -> **hard deny** (never bypassed by trust or confirmation), (2) `INTERACT` on unclaimed/allied -> allow, (3) `PlayerBlockTracker` or functional/`BlockEntity` block -> requires `/muse trust` or approved `confirmationId` (`SafetyGuard.java:63-130`). Rare-item checks mirror the trust-or-confirmation gate (`RARE_RARITY_NAMES`, `SAFETY_RARE_ITEMS`).
-- `ConfirmationManager` issues short IDs (`c1`, `c2`, ...), publishes `safety_confirmation_requested`, resolves via `/muse confirm`/`deny` or direct chat replies (`yes`/`no`), expires pending prompts on tick, and grants 300s (`APPROVAL_GRANT_TTL_SECONDS`) scoped approvals (`ConfirmationManager.java:24-100`).
+- `SafetyGuard.evaluateBlock` checks in order: (1) foreign FTB Chunks claim via `ClaimChecker` -> **hard deny** (never bypassed by trust or confirmation), (2) `INTERACT` on unclaimed/allied -> allow, (3) `PlayerBlockTracker` or functional/`BlockEntity` block -> requires `/aurelia trust` or approved `confirmationId` (`SafetyGuard.java:63-130`). Rare-item checks mirror the trust-or-confirmation gate (`RARE_RARITY_NAMES`, `SAFETY_RARE_ITEMS`).
+- `ConfirmationManager` issues short IDs (`c1`, `c2`, ...), publishes `safety_confirmation_requested`, resolves via `/aurelia confirm`/`deny` or direct chat replies (`yes`/`no`), expires pending prompts on tick, and grants 300s (`APPROVAL_GRANT_TTL_SECONDS`) scoped approvals (`ConfirmationManager.java:24-100`).
 - `PlayerBlockTracker` persists up to `200_000` packed `BlockPos` longs per dimension in `SavedData` (`aurelia_player_blocks`), updated by `AureliaMod.onBlockPlaced` / `onBlockBroken` (`PlayerBlockTracker.java:16-79`).
 
 Citations: `src/main/java/dev/aurelia/safety/SafetyGuard.java:19-130`, `src/main/java/dev/aurelia/safety/ConfirmationManager.java:22-100`, `src/main/java/dev/aurelia/safety/PlayerBlockTracker.java:16-79`
@@ -34,14 +34,14 @@ Citations: `src/main/java/dev/aurelia/safety/SafetyGuard.java:19-130`, `src/main
 
 ## If you change this
 
-- **Hits:** `LocomotionController`, `MineAction`, `InteractAction`, `ContainerInspector`, `FlightHierarchy` (scaffolding), `NativeTeleportProvider`, `SurvivalReflexController` (suffocation mining), `MuseCommands` (`/muse trust`, `/muse confirm`, `/muse deny`), and `SafetyGuardTest`.
+- **Hits:** `LocomotionController`, `MineAction`, `InteractAction`, `ContainerInspector`, `FlightHierarchy` (scaffolding), `NativeTeleportProvider`, `SurvivalReflexController` (suffocation mining), `AureliaCommands` (`/aurelia trust`, `/aurelia confirm`, `/aurelia deny`), and `SafetyGuardTest`.
 - **Does not hit:** Read-only `WorldStateSerializer` snapshots or client HUD overlays.
 
 ## Surfaces
 
 | Surface | Role |
 |---|---|
-| Real player (`/muse trust`, `/muse confirm`/`deny`, chat `yes`/`no`, placing/breaking blocks) | mutates trust, resolves confirmations, populates `PlayerBlockTracker` |
+| Real player (`/aurelia trust`, `/aurelia confirm`/`deny`, chat `yes`/`no`, placing/breaking blocks) | mutates trust, resolves confirmations, populates `PlayerBlockTracker` |
 | `POST /safety/request_confirmation` | creates pending confirmations |
 | All mutating world/item operations | query `SafetyGuard` before acting |
 

@@ -168,7 +168,7 @@ public final class AureliaConfig {
                 .defineInRange("confirmationTimeoutSeconds", 60, 10, 600);
 
         SAFETY_RARE_ITEMS = BUILDER
-                .comment("Item registry IDs protected by the rare-item lock unless /muse trust is enabled or confirmed.")
+                .comment("Item registry IDs protected by the rare-item lock unless /aurelia trust is enabled or confirmed.")
                 .defineListAllowEmpty("rareItems", DEFAULT_RARE_ITEMS, () -> "minecraft:nether_star", obj -> obj instanceof String s && !s.isBlank());
 
         BUILDER.pop();
@@ -280,7 +280,7 @@ public final class AureliaConfig {
                 .defineInRange("checkpointEveryBlocks", 16, 1, 256);
 
         BUILDER_REQUIRE_PREVIEW_CONFIRMATION = BUILDER
-                .comment("Require player confirmation from POST /build/preview before executing builds unless /muse trust is active.")
+                .comment("Require player confirmation from POST /build/preview before executing builds unless /aurelia trust is active.")
                 .define("requirePreviewConfirmation", true);
 
         BUILDER_RESTOCK_MAX_DISTANCE = BUILDER
@@ -304,7 +304,7 @@ public final class AureliaConfig {
                 .defineInRange("jetpackLandingReserveRatio", 0.15, 0.05, 0.50);
 
         ADAPTERS_REQUIRE_CONFIRMATION_FOR_ENDGAME_UPGRADES = BUILDER
-                .comment("Require SafetyGuard confirmation for expensive MekaSuit/Draconic module installs and removals unless /muse trust is active.")
+                .comment("Require SafetyGuard confirmation for expensive MekaSuit/Draconic module installs and removals unless /aurelia trust is active.")
                 .define("requireConfirmationForEndgameUpgrades", true);
 
         BUILDER.pop();

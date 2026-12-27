@@ -116,7 +116,7 @@ import java.util.function.Supplier;
 /**
  * Manages the single Muse synthetic companion lifecycle on a running {@link MinecraftServer}:
  * join/leave with vanilla {@code .dat} persistence, tick driving, damage/death alerts, safe respawn,
- * teleportation, world-state capture, and {@code /muse unstuck} safe-spot relocation.
+ * teleportation, world-state capture, and {@code /aurelia unstuck} safe-spot relocation.
  */
 public final class CompanionSessionManager {
 
@@ -906,7 +906,7 @@ public final class CompanionSessionManager {
                     VisionCaptureCoordinator.VisionCaptureOutcome.error(
                             false,
                             "vision_disabled_on_server",
-                            "Player vision capture is disabled on this server ([vision].enabled = false or /muse vision disable)"
+                            "Player vision capture is disabled on this server ([vision].enabled = false or /aurelia vision disable)"
                     ).toResponseMap()
             );
         }
@@ -1199,7 +1199,7 @@ public final class CompanionSessionManager {
 
     /**
      * Builds and caches an on-demand {@code OpportunitySnapshot} for {@code GET /events/wait?include_snapshot=true}
-     * or {@code /muse autonomy snapshot}.
+     * or {@code /aurelia autonomy snapshot}.
      */
     @Nullable
     public OpportunityItem.OpportunitySnapshot buildOpportunitySnapshotObject() {
@@ -1274,7 +1274,7 @@ public final class CompanionSessionManager {
                 request.timeoutSeconds()
         );
         String prompt = String.format(
-                "[Aurelia Confirm %s] %s — Reply 'yes'/'no' or run /muse confirm %s | /muse deny %s",
+                "[Aurelia Confirm %s] %s — Reply 'yes'/'no' or run /aurelia confirm %s | /aurelia deny %s",
                 created.id(),
                 created.summary(),
                 created.id(),

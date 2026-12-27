@@ -435,7 +435,7 @@ public final class ApotheosisAdapter implements MuseModAdapter, MuseModAdapter.G
                 return AdapterRegistry.CallResult.failure(
                         "confirmation_required",
                         "Reforging to '" + rarityId + "' is classified as " + OpportunityPolicy.IMPACT_BASE_EXPENSIVE
-                                + ". Enable /muse trust on or pass a valid confirmation_id for scope '"
+                                + ". Enable /aurelia trust on or pass a valid confirmation_id for scope '"
                                 + SafetyGuard.itemScopeKey("apotheosis:reforge:" + rarityPath) + "'.",
                         id(),
                         action

@@ -9,9 +9,9 @@ import java.util.function.Supplier;
 /**
  * Pure-Java safety evaluation engine enforcing:
  * <ol>
- *   <li>Hard denial inside foreign FTB Chunks claims (never bypassed by {@code /muse trust})</li>
- *   <li>Protection of player-placed blocks and built-in functional/base blocks (gated behind {@code /muse trust} or an approved confirmation)</li>
- *   <li>Protection of configured rare items and {@code RARE}/{@code EPIC} items (gated behind {@code /muse trust} or an approved confirmation)</li>
+ *   <li>Hard denial inside foreign FTB Chunks claims (never bypassed by {@code /aurelia trust})</li>
+ *   <li>Protection of player-placed blocks and built-in functional/base blocks (gated behind {@code /aurelia trust} or an approved confirmation)</li>
+ *   <li>Protection of configured rare items and {@code RARE}/{@code EPIC} items (gated behind {@code /aurelia trust} or an approved confirmation)</li>
  * </ol>
  * Free of Minecraft class references so all rules are unit-tested offline.
  */
@@ -123,7 +123,7 @@ public final class SafetyGuard {
         }
 
         if (trustedModeSupplier.getAsBoolean()) {
-            return SafetyDecision.allow("trusted", "Allowed because /muse trust is enabled");
+            return SafetyDecision.allow("trusted", "Allowed because /aurelia trust is enabled");
         }
 
         String scopeKey = blockScopeKey(dimension, x, y, z);
@@ -134,13 +134,13 @@ public final class SafetyGuard {
         if (playerPlaced) {
             return SafetyDecision.requireConfirmation(
                     "player_placed_block",
-                    "Block at (" + x + ", " + y + ", " + z + ") was placed by a player. Enable /muse trust on or request confirmation."
+                    "Block at (" + x + ", " + y + ", " + z + ") was placed by a player. Enable /aurelia trust on or request confirmation."
             );
         }
 
         return SafetyDecision.requireConfirmation(
                 "functional_block",
-                "Block " + blockId + " at (" + x + ", " + y + ", " + z + ") is a protected functional/base block. Enable /muse trust on or request confirmation."
+                "Block " + blockId + " at (" + x + ", " + y + ", " + z + ") is a protected functional/base block. Enable /aurelia trust on or request confirmation."
         );
     }
 
@@ -152,7 +152,7 @@ public final class SafetyGuard {
             return SafetyDecision.allow("allowed", "Item is not rare-locked");
         }
         if (trustedModeSupplier.getAsBoolean()) {
-            return SafetyDecision.allow("trusted", "Rare item allowed because /muse trust is enabled");
+            return SafetyDecision.allow("trusted", "Rare item allowed because /aurelia trust is enabled");
         }
         String scopeKey = itemScopeKey(itemId);
         if (confirmationManager.isApproved(confirmationId, scopeKey)) {
@@ -160,7 +160,7 @@ public final class SafetyGuard {
         }
         return SafetyDecision.requireConfirmation(
                 "rare_item_protected",
-                "Item " + itemId + " is protected by the rare-item lock. Enable /muse trust on or request confirmation."
+                "Item " + itemId + " is protected by the rare-item lock. Enable /aurelia trust on or request confirmation."
         );
     }
 

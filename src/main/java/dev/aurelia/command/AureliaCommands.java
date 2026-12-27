@@ -24,9 +24,9 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
- * Registers the {@code /muse} Brigadier command tree.
+ * Registers the {@code /aurelia} Brigadier command tree.
  */
-public final class MuseCommands {
+public final class AureliaCommands {
 
     private static final SuggestionProvider<CommandSourceStack> AUTONOMY_SUGGESTIONS =
             (context, builder) -> SharedSuggestionProvider.suggest(
@@ -40,7 +40,7 @@ public final class MuseCommands {
                     builder
             );
 
-    private MuseCommands() {
+    private AureliaCommands() {
     }
 
     public static void register(
@@ -58,7 +58,7 @@ public final class MuseCommands {
             Supplier<ModpackKnowledgeService> knowledgeSupplier
     ) {
         dispatcher.register(
-                Commands.literal("muse")
+                Commands.literal("aurelia")
                         .then(Commands.literal("status")
                                 .executes(context -> executeStatus(context.getSource(), stateSupplier.get(), sessionSupplier.get())))
                         .then(Commands.literal("vision")
@@ -405,7 +405,7 @@ public final class MuseCommands {
 
     private static int executeBuildResume(CommandSourceStack source, CompanionSessionManager session, String buildId) {
         if (session == null || !session.isOnline()) {
-            fail(source, "Companion is offline. Run /muse join first.");
+            fail(source, "Companion is offline. Run /aurelia join first.");
             return 0;
         }
         String targetId = buildId;
@@ -503,7 +503,7 @@ public final class MuseCommands {
                 fail(source, "There are no pending safety confirmations.");
             } else if ("ambiguous_confirmation".equals(result.errorCode())) {
                 fail(source, "Multiple confirmations are pending (" + String.join(", ", result.pendingIds())
-                        + "). Specify an ID: /muse " + (approved ? "confirm" : "deny") + " <id>");
+                        + "). Specify an ID: /aurelia " + (approved ? "confirm" : "deny") + " <id>");
             } else {
                 fail(source, "Unknown or expired confirmation ID: " + id);
             }
@@ -526,7 +526,7 @@ public final class MuseCommands {
             CompanionSessionManager session
     ) {
         if (session == null || !session.isOnline()) {
-            fail(source, "Companion is offline. Run /muse join first.");
+            fail(source, "Companion is offline. Run /aurelia join first.");
             return 0;
         }
         OpportunityItem.OpportunitySnapshot snap = session.buildOpportunitySnapshotObject();
@@ -620,7 +620,7 @@ public final class MuseCommands {
 
     private static int executeTp(CommandSourceStack source, CompanionSessionManager session) {
         if (session == null || !session.isOnline()) {
-            fail(source, "Companion is offline. Run /muse join first.");
+            fail(source, "Companion is offline. Run /aurelia join first.");
             return 0;
         }
         Vec3 pos = source.getPosition();
@@ -651,7 +651,7 @@ public final class MuseCommands {
 
     private static int executeUnstuck(CommandSourceStack source, CompanionSessionManager session) {
         if (session == null || !session.isOnline()) {
-            fail(source, "Companion is offline. Run /muse join first.");
+            fail(source, "Companion is offline. Run /aurelia join first.");
             return 0;
         }
         Optional<CompanionSessionManager.TeleportResult> moved = session.unstuck();

@@ -11,7 +11,7 @@ entity: src/main/java/dev/aurelia/bridge/BridgeState.java
 
 # BridgeState and EventQueue
 
-Pure-Java runtime state container (`BridgeState`) and thread-safe bounded ring buffer (`EventQueue`) shared between `BrainBridgeServer`, `/muse` commands, and the simulation engine.
+Pure-Java runtime state container (`BridgeState`) and thread-safe bounded ring buffer (`EventQueue`) shared between `BrainBridgeServer`, `/aurelia` commands, and the simulation engine.
 
 ## Why this shape
 
@@ -34,7 +34,7 @@ Citations: `src/main/java/dev/aurelia/bridge/BridgeState.java:18-175`, `src/main
 
 ## If you change this
 
-- **Hits:** `AureliaMod.MinecraftWorldOperations`, `BrainBridgeServer`, `MuseCommands`, `CompanionSessionManager`, and `BrainBridgeServerTest` / `EventQueueTest`.
+- **Hits:** `AureliaMod.MinecraftWorldOperations`, `BrainBridgeServer`, `AureliaCommands`, `CompanionSessionManager`, and `BrainBridgeServerTest` / `EventQueueTest`.
 - **Does not hit:** On-disk persistence (`muse_identity.json`, `aurelia_world_memory.json`, or player `.dat` files).
 
 ## Surfaces
@@ -42,7 +42,7 @@ Citations: `src/main/java/dev/aurelia/bridge/BridgeState.java:18-175`, `src/main
 | Surface | Role |
 |---|---|
 | `BrainBridgeServer` | reads state, calls `WorldOperations`, awaits `EventQueue` |
-| `MuseCommands` | reads status; mutates `autonomyMode` and `trustedMode` |
+| `AureliaCommands` | reads status; mutates `autonomyMode` and `trustedMode` |
 | Engine controllers (`ActionRunner`, `SurvivalReflexController`, `CombatController`, `ConfirmationManager`) | publish events to `EventQueue` and update `activeActionSummary` |
 
 ## See

@@ -17,7 +17,7 @@ import java.util.function.IntSupplier;
 
 /**
  * Pure-Java manager for interactive safety confirmations ({@code POST /safety/request_confirmation},
- * {@code /muse confirm}, {@code /muse deny}, and single-prompt direct chat replies).
+ * {@code /aurelia confirm}, {@code /aurelia deny}, and single-prompt direct chat replies).
  * Free of Minecraft class references so lifecycle and expiry rules are unit-tested offline.
  */
 public final class ConfirmationManager {

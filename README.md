@@ -16,7 +16,7 @@ No intermediate local LLM is required.
 ## Key Features
 
 - **Synthetic `ServerPlayer` Body & Co-op QoL:** Fixed UUID (`config/muse_identity.json`), dynamic username/skin (`PATCH /identity`), Lootr/Curios/Apotheosis compatibility, smart bed sleeping, item drop pickup, right-click inventory/backpack handoff, and optional Singleplayer anti-pause.
-- **Safety & Autonomy:** `SafetyGuard` enforces FTB Chunks claims, player-placed block protection, rare-item locks, and chat confirmations (`/muse confirm` / `/muse deny`). Autonomy modes (`off`, `assist`, `partner`) emit compact `OpportunitySnapshot` digests when idle.
+- **Safety & Autonomy:** `SafetyGuard` enforces FTB Chunks claims, player-placed block protection, rare-item locks, and chat confirmations (`/aurelia confirm` / `/aurelia deny`). Autonomy modes (`off`, `assist`, `partner`) emit compact `OpportunitySnapshot` digests when idle.
 - **20 TPS Survival, Combat & Locomotion:** Hazard escape, auto-eat (with food-variety awareness), totem/potion retreat, real-attribute gear scoring, real-time combat spells, destructive-optional 3D A*, boats/mounts, Elytra, and `FlightHierarchy` (Creative -> Jetpack -> Elytra -> Scaffolding).
 - **Unified Storage & Knowledge:** 4-tier search (`inventory -> backpack -> network -> base_chest_map`), generic container `mayPlace` upgrade slot introspection, async `RecipeManager`/book/decorative block RGB+HSL palette indexer, and on-disk modpack-signature caching.
 - **Lua/Cobalt Skills & Blueprint Builder:** Sandboxed Lua 5.2 runtime on Cobalt with tick-slicing, static validation, structured step-trace failure diagnostics, global mod+version skill store, unified blueprint primitives + `.nbt`/`.litematic`/`.schem` support, BOM/palette remapping, optional 3D Ghost Preview, and crash-resumable checkpoints.
@@ -62,25 +62,25 @@ Generated on first boot under `config/`:
    - **Auth Header:** `X-Muse-Api-Key: <apiKey from config/aurelia-common.toml>`
 4. Verify liveness with `GET https://<your-funnel-host>/health` (returns `mod_version: "1.0.0"`).
 
-## `/muse` Commands
+## `/aurelia` Commands
 
 | Command | Description |
 |---|---|
-| `/muse status` | Bridge bind state, autonomy, trust, companion, vision status, action, and event count |
-| `/muse join` / `/muse leave` | Spawn or disconnect the synthetic companion |
-| `/muse tp` / `/muse unstuck` | Rescue teleport or relocate companion to a safe standing spot |
-| `/muse autonomy <off\|assist\|partner\|snapshot>` | Switch autonomy mode or inspect an `OpportunitySnapshot` |
-| `/muse trust [on\|off\|status]` | Toggle trusted mode (foreign claims stay protected) |
-| `/muse confirm [id]` / `/muse deny [id]` | Resolve pending safety confirmations |
-| `/muse vision [status\|enable\|disable]` | Inspect or toggle server-side vision capture (`enable`/`disable` require OP level 2) |
-| `/muse knowledge [status\|rebuild]` | Check or rebuild the async modpack knowledge index |
-| `/muse skills [list\|status\|stop]` | Inspect or stop sandboxed Lua skills |
-| `/muse build <status\|preview clear\|pause\|resume [id]\|cancel>` | Manage active blueprint builds and checkpoints |
+| `/aurelia status` | Bridge bind state, autonomy, trust, companion, vision status, action, and event count |
+| `/aurelia join` / `/aurelia leave` | Spawn or disconnect the synthetic companion |
+| `/aurelia tp` / `/aurelia unstuck` | Rescue teleport or relocate companion to a safe standing spot |
+| `/aurelia autonomy <off\|assist\|partner\|snapshot>` | Switch autonomy mode or inspect an `OpportunitySnapshot` |
+| `/aurelia trust [on\|off\|status]` | Toggle trusted mode (foreign claims stay protected) |
+| `/aurelia confirm [id]` / `/aurelia deny [id]` | Resolve pending safety confirmations |
+| `/aurelia vision [status\|enable\|disable]` | Inspect or toggle server-side vision capture (`enable`/`disable` require OP level 2) |
+| `/aurelia knowledge [status\|rebuild]` | Check or rebuild the async modpack knowledge index |
+| `/aurelia skills [list\|status\|stop]` | Inspect or stop sandboxed Lua skills |
+| `/aurelia build <status\|preview clear\|pause\|resume [id]\|cancel>` | Manage active blueprint builds and checkpoints |
 
 ## Privacy & Safety
 
 - All REST endpoints except `GET /health` require `X-Muse-Api-Key`.
-- Vision capture is strictly **on-demand single frames** (no video streaming), off-loaded off the render thread, bounded in size and rate, shown via a subtle HUD indicator, and controllable by both server operators (`/muse vision disable`) and individual clients (`allowVisionCapture = false`).
+- Vision capture is strictly **on-demand single frames** (no video streaming), off-loaded off the render thread, bounded in size and rate, shown via a subtle HUD indicator, and controllable by both server operators (`/aurelia vision disable`) and individual clients (`allowVisionCapture = false`).
 - Vanilla clients connect seamlessly because all custom payloads are registered on `.optional()` channels.
 
 ## Contributing

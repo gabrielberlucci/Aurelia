@@ -36,7 +36,7 @@ Citations: `src/main/java/dev/aurelia/skills/LuaSandboxEngine.java:1-50`, `src/m
 
 ## If you change this
 
-- **Hits:** `LuaStaticValidator.ALLOWED_HOST_METHODS`, `LuaSandboxEngine` `host.*` proxy bindings, `MinecraftSkillHostBridge`, `BrainBridgeServer` (`/skills/*`), `aurelia-openapi.yaml`, `AureliaConfig` (`[skills]`), `MuseCommands` (`/muse skills`), and `skills/*Test`.
+- **Hits:** `LuaStaticValidator.ALLOWED_HOST_METHODS`, `LuaSandboxEngine` `host.*` proxy bindings, `MinecraftSkillHostBridge`, `BrainBridgeServer` (`/skills/*`), `aurelia-openapi.yaml`, `AureliaConfig` (`[skills]`), `AureliaCommands` (`/aurelia skills`), and `skills/*Test`.
 - **Does not hit:** `AureliaClientMod`, mixins, `IdentityStore`, or `ModpackKnowledgeService`.
 
 ## Surfaces
@@ -44,7 +44,7 @@ Citations: `src/main/java/dev/aurelia/skills/LuaSandboxEngine.java:1-50`, `src/m
 | Surface | Role |
 |---|---|
 | `POST /skills/save`, `GET /skills/list`, `POST /skills/run` | saves, lists, dry-validates, and runs Lua skills |
-| `/muse skills <list\|status\|stop>` | operator console inspection and cancellation |
+| `/aurelia skills <list\|status\|stop>` | operator console inspection and cancellation |
 | `EventQueue` (`skill_started`, `skill_completed`, `skill_failed`, `skill_cancelled`) | streams lifecycle and failure diagnostics to Muse |
 
 ## See

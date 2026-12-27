@@ -437,7 +437,7 @@ public final class BlueprintManager {
                 String scopeKey = buildScopeKey(transformed.blueprintId(), dim, origin, transformed.contentHash());
                 if (!confirmationManager.isApproved(request.confirmationId(), scopeKey)) {
                     Map<String, Object> err = errorMap("confirmation_required",
-                            "Preview confirmation required before building. Call POST /build/preview and have the player confirm, or enable /muse trust on.");
+                            "Preview confirmation required before building. Call POST /build/preview and have the player confirm, or enable /aurelia trust on.");
                     err.put("requires_confirmation", true);
                     return err;
                 }
@@ -709,7 +709,7 @@ public final class BlueprintManager {
 
     private void broadcastChatSummary(String summary, String confirmationId, BomCalculator.BomReport bom) {
         String msg = String.format(
-                "[Muse] Preview ready: %s | remaining=%d, missing_types=%d. Reply 'yes' or run /muse confirm %s",
+                "[Muse] Preview ready: %s | remaining=%d, missing_types=%d. Reply 'yes' or run /aurelia confirm %s",
                 summary,
                 bom.remainingBlocks(),
                 bom.toSummaryMap().get("missing_item_types"),

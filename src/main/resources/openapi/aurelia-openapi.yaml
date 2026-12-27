@@ -381,7 +381,7 @@ paths:
       summary: Request interactive player approval for a gated safety action
       description: >
         Creates a pending confirmation with a short ID and TTL, broadcasts a clear chat prompt,
-        and resolves via `/muse confirm [id]`, `/muse deny [id]`, or direct chat reply (`yes`/`no`)
+        and resolves via `/aurelia confirm [id]`, `/aurelia deny [id]`, or direct chat reply (`yes`/`no`)
         when a single prompt is active. Publishes `safety_confirmation_resolved` on resolution or expiry.
       requestBody:
         required: true
@@ -1564,7 +1564,7 @@ paths:
       description: >
         Validates SafetyGuard foreign FTB Chunks claims across the entire blueprint footprint,
         broadcasts optional chunked S2C GhostPreviewPayload to Aurelia clients, and issues a
-        ConfirmationManager prompt unless /muse trust is active or requirePreviewConfirmation is false.
+        ConfirmationManager prompt unless /aurelia trust is active or requirePreviewConfirmation is false.
       requestBody:
         required: false
         content:
@@ -1618,7 +1618,7 @@ paths:
       summary: Start or resume a Survival block-by-block blueprint build
       description: >
         Validates foreign claims, unloaded blocks, and preview confirmation (unless resuming
-        an existing checkpoint, /muse trust is enabled, or requirePreviewConfirmation is false),
+        an existing checkpoint, /aurelia trust is enabled, or requirePreviewConfirmation is false),
         then launches BuildBlueprintAction on ActionRunner with atomic checkpoint persistence.
         Emits build_started, build_checkpoint_saved, build_paused, build_completed, build_failed,
         and build_cancelled events.

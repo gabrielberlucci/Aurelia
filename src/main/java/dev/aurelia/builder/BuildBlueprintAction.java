@@ -227,7 +227,7 @@ public final class BuildBlueprintAction implements CompanionAction {
     }
 
     /**
-     * Persists a paused checkpoint cleanly (used by {@code /muse build pause} and server shutdown).
+     * Persists a paused checkpoint cleanly (used by {@code /aurelia build pause} and server shutdown).
      */
     public BuildCheckpointStore.BuildCheckpoint pauseAndFlush(MinecraftServer server, String reason) {
         return pauseAndFlush(server, null, reason);
@@ -248,7 +248,7 @@ public final class BuildBlueprintAction implements CompanionAction {
     }
 
     /**
-     * Persists a cancelled checkpoint and clears the Ghost Preview (used by {@code /muse build cancel}).
+     * Persists a cancelled checkpoint and clears the Ghost Preview (used by {@code /aurelia build cancel}).
      */
     public void cancelAndFlush(MinecraftServer server, String reason) {
         cancelAndFlush(server, null, reason);
@@ -690,7 +690,7 @@ public final class BuildBlueprintAction implements CompanionAction {
             details.put("missing_item", missingItemId);
             companion.sendSystemMessage(Component.literal(
                     "[Muse] Build '" + blueprint.blueprintId() + "' paused (" + code + "): " + reason
-                            + ". Resume with /muse build resume " + buildId
+                            + ". Resume with /aurelia build resume " + buildId
             ));
         }
         eventQueue.publish("build_paused", details);

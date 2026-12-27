@@ -12,7 +12,7 @@ import java.util.Set;
  * <ul>
  *   <li>{@code impact}: {@code personal_low_impact} vs {@code base_expensive}</li>
  *   <li>{@code action_policy}: {@code execute_and_report} vs {@code propose_in_chat}
- *       (promoted to {@code execute_and_report} when {@code /muse trust} is active).</li>
+ *       (promoted to {@code execute_and_report} when {@code /aurelia trust} is active).</li>
  * </ul>
  */
 public final class OpportunityPolicy {
@@ -106,7 +106,7 @@ public final class OpportunityPolicy {
 
     /**
      * Re-evaluates {@code action_policy} across an existing snapshot for a live {@code trustedMode}
-     * change (e.g., {@code /muse trust on} flipping {@code base_expensive} items to
+     * change (e.g., {@code /aurelia trust on} flipping {@code base_expensive} items to
      * {@code execute_and_report} immediately).
      */
     public static OpportunityItem.OpportunitySnapshot reapplyTrustPolicy(

@@ -27,9 +27,9 @@ Detailed design for subsystems 1–4 of the server-side core. See [decisions.md]
 * Lightweight HTTP server embedded in the mod listening on `127.0.0.1:<port>`, exposed at a fixed URL via **Tailscale Funnel** + `X-Muse-Api-Key`.
 * **Thread Safety:** all world mutations are dispatched to `server.execute(...)` via `CompletableFuture`.
 * **Event Loop (`GET /events/wait?timeout=25`):** returns immediately on chat messages, task completion/error, critical alerts, or player confirmations.
-* **Autonomy System (`/muse autonomy <off|assist|partner>`):**
+* **Autonomy System (`/aurelia autonomy <off|assist|partner>`):**
   * In `partner` mode (co-op default), when there is no active task and an idle timeout fires, the mod sends a compact **Opportunity Snapshot** containing: open quests in the current chapter, bottlenecks in her gear/backpack/energy (e.g., *"backpack 90% full and materials available for Stack Upgrade"*, *"unspent perk points in Corail/Relics"*, *"better Mythic armor in chest"*), and base alerts.
-  * **Decision rule:** low-impact personal improvements (equipping better loot, eating new food for Spice of Life, organizing backpack, spending her own perks, crafting torches/food from surplus) she does on her own and reports; expensive upgrades using base resources (Draconic, MekaSuit, machines) she **proposes in chat** (or executes directly under `/muse trust`).
+  * **Decision rule:** low-impact personal improvements (equipping better loot, eating new food for Spice of Life, organizing backpack, spending her own perks, crafting torches/food from surplus) she does on her own and reports; expensive upgrades using base resources (Draconic, MekaSuit, machines) she **proposes in chat** (or executes directly under `/aurelia trust`).
 
 ## 3. Local Reflex, Combat, Magic & Locomotion Engine (20 ticks/s)
 

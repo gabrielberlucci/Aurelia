@@ -21,7 +21,7 @@ Consolidating subsystem instantiation and tick ordering in one per-server coordi
 
 - Constructs and owns `CompanionCoopHandler`, `ConfirmationManager`, `SafetyGuard`, `FlightHierarchy`, `SpellRegistry`, `TeleportRegistry` (with `NativeTeleportProvider`), `LocomotionController`, `ActionRunner`, `SurvivalReflexController`, `CombatController`, `WorldMemoryStore`, `UnifiedStorageService`, `UpgradeUiProvider.Registry`, `AutonomyIdleTracker`, `OpportunitySnapshotBuilder`, and `SkillStore` (`config/aurelia/skills/`).
 - Exposes `providerContext()` for `AdapterRegistry.bindProviders(...)` (`CompanionSessionManager.java:226-236`).
-- Drives lifecycle (`join`, `leave`, `onServerTick`, `onRealPlayerLoggedIn`, `onRealPlayerChat`, `onEntityInteract`, `onLivingDamage`, `onLivingDeath`), `/muse tp`/`unstuck` (`SafeSpotFinder`), `captureWorldState`, and all action/storage/memory/adapter/skill (`saveSkill`, `listSkills`, `runSkill`, `stopActiveSkill`) entrypoints.
+- Drives lifecycle (`join`, `leave`, `onServerTick`, `onRealPlayerLoggedIn`, `onRealPlayerChat`, `onEntityInteract`, `onLivingDamage`, `onLivingDeath`), `/aurelia tp`/`unstuck` (`SafeSpotFinder`), `captureWorldState`, and all action/storage/memory/adapter/skill (`saveSkill`, `listSkills`, `runSkill`, `stopActiveSkill`) entrypoints.
 
 Citations: `src/main/java/dev/aurelia/player/CompanionSessionManager.java:98-237`, `src/main/java/dev/aurelia/player/CompanionSessionManager.java:412-465`, `src/main/java/dev/aurelia/player/CompanionSessionManager.java:1660-1739`
 
@@ -34,7 +34,7 @@ Citations: `src/main/java/dev/aurelia/player/CompanionSessionManager.java:98-237
 
 ## If you change this
 
-- **Hits:** `AureliaMod` (constructor args and `MinecraftWorldOperations`), `MuseCommands`, `AdapterRegistry` (`ProviderContext`), and the 20 TPS execution order in `onServerTick`.
+- **Hits:** `AureliaMod` (constructor args and `MinecraftWorldOperations`), `AureliaCommands`, `AdapterRegistry` (`ProviderContext`), and the 20 TPS execution order in `onServerTick`.
 - **Does not hit:** HTTP parsing/auth in `BrainBridgeServer` or client-only skin/HUD rendering directly (those go through `AureliaPayloads`).
 
 ## Surfaces
@@ -42,7 +42,7 @@ Citations: `src/main/java/dev/aurelia/player/CompanionSessionManager.java:98-237
 | Surface | Role |
 |---|---|
 | `AureliaMod` | forwards NeoForge events and `WorldOperations` calls |
-| `MuseCommands` | calls `join`, `leave`, `teleportTo`, `unstuck`, `resolveConfirmation` |
+| `AureliaCommands` | calls `join`, `leave`, `teleportTo`, `unstuck`, `resolveConfirmation` |
 
 ## See
 

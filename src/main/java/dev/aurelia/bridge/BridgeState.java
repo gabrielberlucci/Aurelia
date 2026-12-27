@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Shared runtime state for the BrainBridge HTTP server and {@code /muse} commands.
+ * Shared runtime state for the BrainBridge HTTP server and {@code /aurelia} commands.
  * Pure Java so offline bridge tests run without loading Minecraft classes.
  */
 public final class BridgeState {
@@ -120,14 +120,14 @@ public final class BridgeState {
     }
 
     /**
-     * Returns whether {@code /muse trust} mode is currently enabled.
+     * Returns whether {@code /aurelia trust} mode is currently enabled.
      */
     public boolean isTrustedMode() {
         return trustedMode.get();
     }
 
     /**
-     * Enables or disables {@code /muse trust} mode and publishes a {@code trust_mode_changed} event.
+     * Enables or disables {@code /aurelia trust} mode and publishes a {@code trust_mode_changed} event.
      */
     public TrustChange setTrustedMode(boolean enabled, String source) {
         boolean previous = trustedMode.getAndSet(enabled);

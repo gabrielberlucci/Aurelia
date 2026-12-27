@@ -33,7 +33,7 @@ Citations: `src/main/java/dev/aurelia/vision/VisionCaptureCoordinator.java`, `sr
 
 - **owns:** `VisionCaptureSpec`, `VisionImageEncoder`, `VisionChunkAssembler`, `VisionCaptureCoordinator`, `VisionCaptureRequestPayload`, `VisionCaptureResponsePayload`, `ClientVisionCapture`
 - **owned-by:** [CompanionSessionManager](session-manager.md) (server coordinator) and [Client Module, Payloads, and Mixins](client-module-and-mixins.md) (client handler)
-- **joins:** [BrainBridgeServer](../core/brain-bridge-server.md) (`POST /vision/capture_player_view`), [BridgeState and EventQueue](../core/bridge-state-and-events.md) (`player_view_shared`), [Config and Commands](../core/config-and-commands.md) (`[vision]`, `allowVisionCapture`, `/muse vision`)
+- **joins:** [BrainBridgeServer](../core/brain-bridge-server.md) (`POST /vision/capture_player_view`), [BridgeState and EventQueue](../core/bridge-state-and-events.md) (`player_view_shared`), [Config and Commands](../core/config-and-commands.md) (`[vision]`, `allowVisionCapture`, `/aurelia vision`)
 - **looks-like-but-is-not:** `GhostPreviewPayload` (S2C 3D blueprint preview geometry, not framebuffer screenshots)
 
 ## If you change this
@@ -47,7 +47,7 @@ Citations: `src/main/java/dev/aurelia/vision/VisionCaptureCoordinator.java`, `sr
 |---|---|
 | `POST /vision/capture_player_view` | requests live capture or retrieves cached hotkey share |
 | `key.aurelia.capture_view` | optional unbound manual share hotkey emitting `player_view_shared` |
-| `/muse vision [status\|enable\|disable]` | server-side inspection and OP-gated toggle |
+| `/aurelia vision [status\|enable\|disable]` | server-side inspection and OP-gated toggle |
 
 ## See
 

@@ -5,7 +5,7 @@ import dev.aurelia.bridge.BrainBridgeServer;
 import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.bridge.EventQueue;
 import dev.aurelia.bridge.ServerExecutor;
-import dev.aurelia.command.MuseCommands;
+import dev.aurelia.command.AureliaCommands;
 import dev.aurelia.config.AureliaConfig;
 import dev.aurelia.knowledge.ModpackKnowledgeService;
 import dev.aurelia.network.AureliaPayloads;
@@ -100,7 +100,7 @@ public final class AureliaMod {
     }
 
     private void onRegisterCommands(RegisterCommandsEvent event) {
-        MuseCommands.register(
+        AureliaCommands.register(
                 event.getDispatcher(),
                 () -> bridgeState,
                 () -> sessionManager,

@@ -32,7 +32,7 @@ Citations: `src/main/java/dev/aurelia/knowledge/ModpackKnowledgeService.java:68-
 
 - **owns:** `ModpackSignature`, `KnowledgeCacheStore`, `RecipeIndex`, `RecipeTreeResolver`, `GuidebookParser`, `BookIndex`, `TextureColorExtractor`, `BlockPaletteIndex`
 - **owned-by:** [AureliaMod](aurelia-mod.md)
-- **joins:** [BrainBridgeServer](brain-bridge-server.md) (`/knowledge/*`), [Config and Commands](config-and-commands.md) (`[knowledge]`, `/muse knowledge`), [UnifiedStorageService](../storage-memory/unified-storage-service.md) (tree stock diffs), [Client Module, Payloads, and Mixins](../companion/client-module-and-mixins.md) (`KnowledgeClientSyncPayload`, `ClientKnowledgeBridge`)
+- **joins:** [BrainBridgeServer](brain-bridge-server.md) (`/knowledge/*`), [Config and Commands](config-and-commands.md) (`[knowledge]`, `/aurelia knowledge`), [UnifiedStorageService](../storage-memory/unified-storage-service.md) (tree stock diffs), [Client Module, Payloads, and Mixins](../companion/client-module-and-mixins.md) (`KnowledgeClientSyncPayload`, `ClientKnowledgeBridge`)
 - **looks-like-but-is-not:** [WorldMemoryStore](../storage-memory/world-memory-store.md) (per-world spatial memory; knowledge cache is shared per modpack signature)
 
 ## If you change this
@@ -45,7 +45,7 @@ Citations: `src/main/java/dev/aurelia/knowledge/ModpackKnowledgeService.java:68-
 | Surface | Role |
 |---|---|
 | `GET /knowledge/recipes/search`, `POST /knowledge/recipes/tree`, `GET /knowledge/books/search`, `GET /knowledge/blocks/palette` | query endpoints (3 lock-free, tree optionally checks live storage) |
-| `/muse knowledge [status\|rebuild]` | operator status and manual async rebuild |
+| `/aurelia knowledge [status\|rebuild]` | operator status and manual async rebuild |
 | `<gameDir>/aurelia_cache/knowledge/<signature>/` | gzipped disk cache |
 
 ## See

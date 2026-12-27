@@ -100,7 +100,7 @@ class SafetyGuardTest {
         assertTrue(confirmed.allowed());
         assertEquals("confirmed", confirmed.code());
 
-        // Global /muse trust on unlocks functional blocks too
+        // Global /aurelia trust on unlocks functional blocks too
         trusted.set(true);
         SafetyDecision trustedChest = guard.evaluateBlock(
                 BlockOperation.BREAK, "minecraft:overworld", 2, 64, 2, "minecraft:chest", true, null
