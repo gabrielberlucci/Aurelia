@@ -396,7 +396,69 @@ public final class BridgeState {
             String preset,
             String itemId,
             Integer inventorySlot,
-            String targetSlot
+            String targetSlot,
+            Integer hotbarSlot
+    ) {
+        public EquipActionRequest(
+                String preset,
+                String itemId,
+                Integer inventorySlot,
+                String targetSlot
+        ) {
+            this(preset, itemId, inventorySlot, targetSlot, null);
+        }
+    }
+
+    public record LookActionRequest(
+            Vec3Input target,
+            BlockPosInput block,
+            String face,
+            Integer entityId,
+            String player,
+            Double yaw,
+            Double pitch
+    ) {
+    }
+
+    public record UseItemActionRequest(
+            String hand,
+            int holdTicks,
+            boolean releaseOnComplete,
+            Vec3Input lookAt,
+            Integer entityId,
+            String confirmationId
+    ) {
+    }
+
+    public record HotbarActionRequest(
+            int slot
+    ) {
+    }
+
+    public record SleepActionRequest(
+            BlockPosInput bed,
+            Integer radius,
+            boolean wake,
+            boolean waitUntilAwake,
+            String confirmationId
+    ) {
+    }
+
+    public record RescueActionRequest(
+            String reason,
+            String mode,
+            String confirmationId,
+            String notes
+    ) {
+    }
+
+    public record InputPulseActionRequest(
+            boolean jump,
+            boolean sneak,
+            boolean sprint,
+            double forward,
+            double strafe,
+            Integer durationTicks
     ) {
     }
 
@@ -763,6 +825,20 @@ public final class BridgeState {
         Map<String, Object> startInteractAction(InteractActionRequest request);
 
         Map<String, Object> equipAction(EquipActionRequest request);
+
+        Map<String, Object> lookAction(LookActionRequest request);
+
+        Map<String, Object> startUseItemAction(UseItemActionRequest request);
+
+        Map<String, Object> selectHotbarSlot(HotbarActionRequest request);
+
+        Map<String, Object> startSleepAction(SleepActionRequest request);
+
+        Map<String, Object> respawnAction();
+
+        Map<String, Object> rescueAction(RescueActionRequest request);
+
+        Map<String, Object> startInputPulseAction(InputPulseActionRequest request);
 
         Map<String, Object> castSpell(CastSpellRequest request);
 

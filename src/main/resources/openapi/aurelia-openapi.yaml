@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 1.2.2
+  version: 1.3.0
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Serve (or Funnel),
@@ -27,7 +27,10 @@ info:
     action observability (current_action, action_stuck), lossless container transfer
     semantics, portable 3x3 crafting documentation, and OpenAPI freshness metadata,
     and Phase 5 (m21) idempotent auto-inspecting ContainerInspectAction (container_inspected),
-    accessible exposed-face container targeting, and resilient per-drop skip lists.
+    accessible exposed-face container targeting, and resilient per-drop skip lists,
+    and Phase 5 (m22) fine-grained control verbs (/action/look, /action/use_item, /action/hotbar,
+    /action/sleep, /action/input), configurable autoRespawn + strict /action/respawn, and
+    guarded /action/rescue.
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -205,6 +208,7 @@ paths:
       description: >
         Waits up to `timeout` seconds (1-25, default 25) for events with ID strictly greater than `since_id`.
         Event types include: player_chat, companion_joined, companion_left, companion_damaged, companion_died,
+        companion_respawned, companion_rescued,
         companion_chat, identity_updated, autonomy_changed, trust_mode_changed, world_pause_changed,
         safety_confirmation_requested, safety_confirmation_resolved, action_started, action_stuck,
         action_completed, action_failed, action_cancelled, survival_alert, survival_ate, survival_retreat,
@@ -816,6 +820,200 @@ paths:
       responses:
         "200":
           description: Trade action accepted and started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionStartResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /action/look:
+    post:
+      operationId: actionLook
+      summary: Synchronously aim Muse's head and body
+      description: >
+        Aims Muse toward world coordinates (`target`), a block (`block` + optional `face`),
+        an entity (`entity_id`), an online player (`player`), or explicit `yaw`/`pitch` degrees
+        without cancelling the active ActionRunner task.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LookActionRequest"
+      responses:
+        "200":
+          description: Resulting normalized rotation and distance.
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /action/use_item:
+    post:
+      operationId: actionUseItem
+      summary: Activate or hold-and-release the held item
+      description: >
+        Runs instant item use (`hold_ticks = 0`) or timed hold-and-release (`hold_ticks` in `1..200`)
+        with optional aim target, rare-item SafetyGuard checks, early natural completion detection,
+        and guaranteed `stopUsingItem()` cleanup on cancel or combat pause.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UseItemActionRequest"
+      responses:
+        "200":
+          description: Action started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionStartResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /action/hotbar:
+    post:
+      operationId: actionHotbar
+      summary: Select any hotbar slot (0..8), including empty slots
+      description: >
+        Synchronously sets Muse's selected hotbar slot to `0..8`, allowing empty slots for
+        bare-handed interactions or punches.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HotbarActionRequest"
+      responses:
+        "200":
+          description: Selected hotbar slot state.
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /action/sleep:
+    post:
+      operationId: actionSleep
+      summary: Navigate to a bed and sleep (or wake up)
+      description: >
+        Pre-checks dimension spawn safety (`BedBlock.canSetSpawn`), normalizes FOOT/HEAD halves,
+        navigates within sleep reach, enters sleep isolated from co-op auto-wake, or wakes immediately
+        when `wake: true`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SleepActionRequest"
+      responses:
+        "200":
+          description: Sleep action started or companion woken.
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /action/respawn:
+    post:
+      operationId: actionRespawn
+      summary: Respawn Muse strictly when dead or awaiting respawn
+      description: >
+        Respawns Muse only when dead or awaiting respawn (rejecting living companions with
+        `ok: false, code: "not_dead"`). Emits `companion_respawned`.
+      responses:
+        "200":
+          description: Respawn outcome (or `not_dead` rejection when alive).
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /action/rescue:
+    post:
+      operationId: actionRescue
+      summary: Guarded relocation to bed/spawn or local unstuck spot
+      description: >
+        Explicitly relocates a living companion without killing or respawning her. Rejects dead
+        companions (`companion_dead`), blocks combat escape (`in_combat`), enforces cooldown
+        (`rescue_cooldown`), requires verified stuck state (`reason: "stuck"`) or owner
+        confirmation/trust (`reason: "owner_request"`), and emits `companion_rescued`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RescueActionRequest"
+      responses:
+        "200":
+          description: Rescue outcome or policy denial.
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /action/input:
+    post:
+      operationId: actionInput
+      summary: Execute bounded 20 TPS motor pulses
+      description: >
+        Runs bounded jump, sneak/crouch, sprint, and optional forward/strafe pulses for `1..100` ticks.
+        Fires real server-side `jumpFromGround()` (`LivingJumpEvent`) for modded blocks such as
+        Elevators and Travel Anchors, and always resets all input flags on completion, cancel, or combat pause.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InputPulseActionRequest"
+      responses:
+        "200":
+          description: Motor pulse action started.
           content:
             application/json:
               schema:
@@ -2055,6 +2253,16 @@ components:
           type: boolean
         game_mode:
           type: string
+        selected_hotbar_slot:
+          type: integer
+          minimum: 0
+          maximum: 8
+        alive:
+          type: boolean
+        awaiting_respawn:
+          type: boolean
+        sleeping:
+          type: boolean
         held_items:
           $ref: "#/components/schemas/HeldItems"
         inventory_summary:
@@ -3094,9 +3302,121 @@ components:
           type: integer
           minimum: 0
           maximum: 35
+        hotbar_slot:
+          type: integer
+          minimum: 0
+          maximum: 8
+          description: "Directly select hotbar slot 0..8 (empty slots allowed)."
         slot:
           type: string
           description: "Standard slot (mainhand, offhand, head, chest, legs, feet) or Curios slot (curio:<slot_id>)."
+    LookActionRequest:
+      type: object
+      properties:
+        target:
+          $ref: "#/components/schemas/Vec3"
+        block:
+          $ref: "#/components/schemas/BlockPos"
+        face:
+          type: string
+          enum: [up, down, north, south, east, west]
+        entity_id:
+          type: integer
+        player:
+          type: string
+        yaw:
+          type: number
+        pitch:
+          type: number
+    UseItemActionRequest:
+      type: object
+      properties:
+        hand:
+          type: string
+          enum: [main, off]
+          default: main
+        hold_ticks:
+          type: integer
+          minimum: 0
+          maximum: 200
+          default: 0
+        release_on_complete:
+          type: boolean
+          default: true
+        look_at:
+          $ref: "#/components/schemas/Vec3"
+        entity_id:
+          type: integer
+        confirmation_id:
+          type: string
+    HotbarActionRequest:
+      type: object
+      required:
+        - slot
+      properties:
+        slot:
+          type: integer
+          minimum: 0
+          maximum: 8
+    SleepActionRequest:
+      type: object
+      properties:
+        bed:
+          $ref: "#/components/schemas/BlockPos"
+        radius:
+          type: integer
+          minimum: 2
+          maximum: 64
+        wake:
+          type: boolean
+          default: false
+        wait_until_awake:
+          type: boolean
+          default: false
+        confirmation_id:
+          type: string
+    RescueActionRequest:
+      type: object
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          enum: [stuck, owner_request]
+        mode:
+          type: string
+          enum: [spawn, unstuck]
+          default: spawn
+        confirmation_id:
+          type: string
+        notes:
+          type: string
+    InputPulseActionRequest:
+      type: object
+      properties:
+        jump:
+          type: boolean
+          default: false
+        sneak:
+          type: boolean
+          default: false
+        sprint:
+          type: boolean
+          default: false
+        forward:
+          type: number
+          minimum: -1.0
+          maximum: 1.0
+          default: 0.0
+        strafe:
+          type: number
+          minimum: -1.0
+          maximum: 1.0
+          default: 0.0
+        duration_ticks:
+          type: integer
+          minimum: 1
+          maximum: 100
     EquipActionResponse:
       type: object
       required:

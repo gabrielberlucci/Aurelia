@@ -40,6 +40,8 @@ public final class ActionRunner {
     private final AtomicInteger nextActionId = new AtomicInteger(0);
     private final ActionObservabilitySupport.StuckEventThrottle stuckEventThrottle =
             new ActionObservabilitySupport.StuckEventThrottle(STUCK_EVENT_COOLDOWN_TICKS);
+    @Nullable
+    private Runnable stuckListener;
 
     @Nullable
     private CompanionAction activeAction;
@@ -67,6 +69,10 @@ public final class ActionRunner {
         this.locomotion = Objects.requireNonNull(locomotion, "locomotion");
         this.flightHierarchy = Objects.requireNonNull(flightHierarchy, "flightHierarchy");
         this.coopHandler = Objects.requireNonNull(coopHandler, "coopHandler");
+    }
+
+    public void setStuckListener(@Nullable Runnable stuckListener) {
+        this.stuckListener = stuckListener;
     }
 
     public String allocateActionId() {
@@ -395,6 +401,10 @@ public final class ActionRunner {
                 details
         );
         bridgeState.eventQueue().publish("action_stuck", payload);
+        Runnable listener = this.stuckListener;
+        if (listener != null) {
+            listener.run();
+        }
     }
 
     private void finishAction(

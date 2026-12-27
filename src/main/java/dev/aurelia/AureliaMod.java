@@ -171,7 +171,10 @@ public final class AureliaMod {
                 AureliaConfig::resolvedVisionDefaultMaxHeight,
                 AureliaConfig::resolvedVisionMaxEncodedBytes,
                 AureliaConfig::resolvedVisionCaptureTimeoutMs,
-                AureliaConfig::resolvedVisionMinCooldownMs
+                AureliaConfig::resolvedVisionMinCooldownMs,
+                AureliaConfig::resolvedSurvivalAutoRespawn,
+                AureliaConfig::resolvedRescueCooldownSeconds,
+                AureliaConfig::resolvedRescueCombatLockSeconds
         );
         adapterRegistry.bindProviders(sessionManager.providerContext());
         AureliaPayloads.registerVisionServerHandler(sessionManager::onVisionResponsePayload);
@@ -417,6 +420,41 @@ public final class AureliaMod {
         @Override
         public Map<String, Object> equipAction(BridgeState.EquipActionRequest request) {
             return sessionManager.equipAction(request);
+        }
+
+        @Override
+        public Map<String, Object> lookAction(BridgeState.LookActionRequest request) {
+            return sessionManager.lookAction(request);
+        }
+
+        @Override
+        public Map<String, Object> startUseItemAction(BridgeState.UseItemActionRequest request) {
+            return sessionManager.startUseItemAction(request);
+        }
+
+        @Override
+        public Map<String, Object> selectHotbarSlot(BridgeState.HotbarActionRequest request) {
+            return sessionManager.selectHotbarSlot(request);
+        }
+
+        @Override
+        public Map<String, Object> startSleepAction(BridgeState.SleepActionRequest request) {
+            return sessionManager.startSleepAction(request);
+        }
+
+        @Override
+        public Map<String, Object> respawnAction() {
+            return sessionManager.respawnAction();
+        }
+
+        @Override
+        public Map<String, Object> rescueAction(BridgeState.RescueActionRequest request) {
+            return sessionManager.rescueAction(request);
+        }
+
+        @Override
+        public Map<String, Object> startInputPulseAction(BridgeState.InputPulseActionRequest request) {
+            return sessionManager.startInputPulseAction(request);
         }
 
         @Override

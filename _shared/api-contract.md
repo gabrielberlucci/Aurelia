@@ -41,7 +41,14 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `POST /action/drop`
   * `POST /action/eat`
   * `POST /action/craft`
-  * `POST /action/equip`
+  * `POST /action/equip` (supports optional `hotbar_slot` 0..8 including empty slots)
+  * `POST /action/hotbar` (free hotbar slot selection 0..8, including empty slots)
+  * `POST /action/look` (synchronous head/body aiming by coordinates, block/face, entity, player, or yaw/pitch)
+  * `POST /action/use_item` (instant or timed hold-and-release 0..200 ticks with rare-item guard)
+  * `POST /action/sleep` (navigate to bed, sleep safely with explicit-sleep isolation, `{ "wake": true }`)
+  * `POST /action/respawn` (strictly dead/awaiting respawn only; paired with `[survival].autoRespawn`)
+  * `POST /action/rescue` (guarded return-to-spawn/bed or unstuck; combat-lock, cooldown, stuck/owner confirmation)
+  * `POST /action/input` (bounded 20 TPS motor pulses: jump/sneak/sprint/forward/strafe, 1..100 ticks)
   * `POST /action/interact`
   * `POST /action/trade`
   * `POST /action/cast_spell`

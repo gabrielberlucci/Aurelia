@@ -40,6 +40,17 @@ public final class EquipAction {
             BridgeState.EquipActionRequest request,
             @Nullable AdapterRegistry adapterRegistry
     ) {
+        if (request.hotbarSlot() != null) {
+            Map<String, Object> selected = selectHotbarSlot(companion, request.hotbarSlot());
+            List<Map<String, Object>> list = new ArrayList<>();
+            Object rawItem = selected.get("item");
+            String itemId = (rawItem instanceof Map<?, ?> item && item.get("id") != null)
+                    ? String.valueOf(item.get("id"))
+                    : "minecraft:air";
+            list.add(slotEntry("hotbar:" + request.hotbarSlot(), itemId, null));
+            return response(true, "hotbar_selected", null, list,
+                    "Selected hotbar slot " + request.hotbarSlot() + (Boolean.TRUE.equals(selected.get("empty")) ? " (empty)" : ""));
+        }
         if (request.preset() != null && !request.preset().isBlank()) {
             return executePreset(companion, request.preset().trim().toLowerCase(Locale.ROOT), request.targetSlot());
         }
@@ -53,7 +64,37 @@ public final class EquipAction {
         if (request.itemId() != null && !request.itemId().isBlank()) {
             return equipByItemId(companion, request.itemId().trim().toLowerCase(Locale.ROOT), request.targetSlot());
         }
-        throw new IllegalArgumentException("One of preset, item_id, or inventory_slot must be provided");
+        throw new IllegalArgumentException("One of preset, item_id, inventory_slot, or hotbar_slot must be provided");
+    }
+
+    /**
+     * Selects a hotbar slot ({@code 0..8}) unconditionally, including empty slots for bare-handed actions.
+     */
+    public static Map<String, Object> selectHotbarSlot(SyntheticPlayer companion, int slot) {
+        if (slot < 0 || slot > 8) {
+            throw new IllegalArgumentException("slot must be between 0 and 8");
+        }
+        Inventory inv = companion.getInventory();
+        int previousSlot = inv.selected;
+        inv.selected = slot;
+        ItemStack stack = inv.items.get(slot);
+        boolean empty = stack.isEmpty();
+
+        Map<String, Object> itemMap = null;
+        if (!empty) {
+            itemMap = new LinkedHashMap<>();
+            itemMap.put("id", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+            itemMap.put("count", stack.getCount());
+            itemMap.put("display_name", stack.getHoverName().getString());
+        }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("slot", slot);
+        body.put("previous_slot", previousSlot);
+        body.put("empty", empty);
+        body.put("item", itemMap);
+        return body;
     }
 
     private static Map<String, Object> equipToCurioSlot(

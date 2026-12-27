@@ -10,12 +10,17 @@ import dev.aurelia.action.DropAction;
 import dev.aurelia.action.EatAction;
 import dev.aurelia.action.EquipAction;
 import dev.aurelia.action.FollowAction;
+import dev.aurelia.action.InputPulseAction;
+import dev.aurelia.action.InputPulseSpec;
 import dev.aurelia.action.InteractAction;
+import dev.aurelia.action.LookAction;
 import dev.aurelia.action.MineAction;
 import dev.aurelia.action.MoveAction;
 import dev.aurelia.action.PlaceBlockAction;
+import dev.aurelia.action.SleepAction;
 import dev.aurelia.action.TeleportAction;
 import dev.aurelia.action.TradeAction;
+import dev.aurelia.action.UseItemAction;
 import dev.aurelia.adapter.AdapterRegistry;
 import dev.aurelia.adapter.MuseModAdapter;
 import dev.aurelia.autonomy.AutonomyIdleTracker;
@@ -47,6 +52,7 @@ import dev.aurelia.provider.TeleportRegistry;
 import dev.aurelia.provider.UpgradeUiProvider;
 import dev.aurelia.safety.ConfirmationManager;
 import dev.aurelia.safety.PlayerBlockTracker;
+import dev.aurelia.safety.RescuePolicy;
 import dev.aurelia.safety.SafetyGuard;
 import dev.aurelia.skills.LuaSandboxEngine;
 import dev.aurelia.skills.LuaStaticValidator;
@@ -177,8 +183,14 @@ public final class CompanionSessionManager {
     private final IntSupplier visionMaxEncodedBytesSupplier;
     private final IntSupplier visionCaptureTimeoutMsSupplier;
     private final IntSupplier visionMinCooldownMsSupplier;
+    private final BooleanSupplier autoRespawnSupplier;
+    private final IntSupplier rescueCooldownSecondsSupplier;
+    private final IntSupplier rescueCombatLockSecondsSupplier;
     @Nullable
     private volatile Boolean visionRuntimeOverride;
+    private volatile long lastDamageAtMs = 0L;
+    private volatile long lastStuckEventAtMs = 0L;
+    private volatile long lastRescueAtMs = 0L;
 
     @Nullable
     private SyntheticPlayer activePlayer;
@@ -463,6 +475,80 @@ public final class CompanionSessionManager {
             IntSupplier visionCaptureTimeoutMsSupplier,
             IntSupplier visionMinCooldownMsSupplier
     ) {
+        this(
+                server, identityStore, bridgeState, adapterRegistry, skillsDirectory,
+                schematicsDirectory, knowledgeServiceSupplier,
+                maxChunkRadiusSupplier, nearbyScanRadiusSupplier, bedSearchRadiusSupplier,
+                destructiveDefaultSupplier, confirmationTimeoutSupplier, rareItemsSupplier,
+                maxPathNodesSupplier, maxScanRadiusSupplier, survivalEnabledSupplier,
+                autoCombatSupplier, eatHungerThresholdSupplier, retreatHealthRatioSupplier,
+                combatRadiusSupplier, preferNewFoodsSupplier, idleSnapshotSecondsSupplier,
+                snapshotCooldownSecondsSupplier, maxOpportunitiesSupplier,
+                skillsEnabledSupplier, skillsInstructionsPerTickSupplier,
+                skillsMaxTotalInstructionsSupplier, skillsDefaultMaxTicksSupplier,
+                skillsMaxTraceStepsSupplier, skillsMaxChatMessagesSupplier,
+                builderEnabledSupplier, builderMaxBlocksSupplier,
+                builderPlaceCooldownTicksSupplier, builderCheckpointEveryBlocksSupplier,
+                builderRequirePreviewConfirmationSupplier, builderRestockMaxDistanceSupplier,
+                storageNetworkScanRadiusSupplier, combatSpellMinManaRatioSupplier,
+                jetpackLandingReserveRatioSupplier, requireConfirmationForEndgameUpgradesSupplier,
+                visionEnabledSupplier, visionDefaultMaxWidthSupplier, visionDefaultMaxHeightSupplier,
+                visionMaxEncodedBytesSupplier, visionCaptureTimeoutMsSupplier, visionMinCooldownMsSupplier,
+                () -> false, () -> 120, () -> 10
+        );
+    }
+
+    public CompanionSessionManager(
+            MinecraftServer server,
+            IdentityStore identityStore,
+            BridgeState bridgeState,
+            AdapterRegistry adapterRegistry,
+            Path skillsDirectory,
+            Path schematicsDirectory,
+            Supplier<ModpackKnowledgeService> knowledgeServiceSupplier,
+            IntSupplier maxChunkRadiusSupplier,
+            IntSupplier nearbyScanRadiusSupplier,
+            IntSupplier bedSearchRadiusSupplier,
+            BooleanSupplier destructiveDefaultSupplier,
+            IntSupplier confirmationTimeoutSupplier,
+            Supplier<Set<String>> rareItemsSupplier,
+            IntSupplier maxPathNodesSupplier,
+            IntSupplier maxScanRadiusSupplier,
+            BooleanSupplier survivalEnabledSupplier,
+            BooleanSupplier autoCombatSupplier,
+            IntSupplier eatHungerThresholdSupplier,
+            DoubleSupplier retreatHealthRatioSupplier,
+            DoubleSupplier combatRadiusSupplier,
+            BooleanSupplier preferNewFoodsSupplier,
+            IntSupplier idleSnapshotSecondsSupplier,
+            IntSupplier snapshotCooldownSecondsSupplier,
+            IntSupplier maxOpportunitiesSupplier,
+            BooleanSupplier skillsEnabledSupplier,
+            IntSupplier skillsInstructionsPerTickSupplier,
+            LongSupplier skillsMaxTotalInstructionsSupplier,
+            IntSupplier skillsDefaultMaxTicksSupplier,
+            IntSupplier skillsMaxTraceStepsSupplier,
+            IntSupplier skillsMaxChatMessagesSupplier,
+            BooleanSupplier builderEnabledSupplier,
+            IntSupplier builderMaxBlocksSupplier,
+            IntSupplier builderPlaceCooldownTicksSupplier,
+            IntSupplier builderCheckpointEveryBlocksSupplier,
+            BooleanSupplier builderRequirePreviewConfirmationSupplier,
+            DoubleSupplier builderRestockMaxDistanceSupplier,
+            IntSupplier storageNetworkScanRadiusSupplier,
+            DoubleSupplier combatSpellMinManaRatioSupplier,
+            DoubleSupplier jetpackLandingReserveRatioSupplier,
+            BooleanSupplier requireConfirmationForEndgameUpgradesSupplier,
+            BooleanSupplier visionEnabledSupplier,
+            IntSupplier visionDefaultMaxWidthSupplier,
+            IntSupplier visionDefaultMaxHeightSupplier,
+            IntSupplier visionMaxEncodedBytesSupplier,
+            IntSupplier visionCaptureTimeoutMsSupplier,
+            IntSupplier visionMinCooldownMsSupplier,
+            BooleanSupplier autoRespawnSupplier,
+            IntSupplier rescueCooldownSecondsSupplier,
+            IntSupplier rescueCombatLockSecondsSupplier
+    ) {
         this.server = Objects.requireNonNull(server, "server");
         this.identityStore = Objects.requireNonNull(identityStore, "identityStore");
         this.bridgeState = Objects.requireNonNull(bridgeState, "bridgeState");
@@ -483,6 +569,9 @@ public final class CompanionSessionManager {
         this.visionMaxEncodedBytesSupplier = Objects.requireNonNull(visionMaxEncodedBytesSupplier, "visionMaxEncodedBytesSupplier");
         this.visionCaptureTimeoutMsSupplier = Objects.requireNonNull(visionCaptureTimeoutMsSupplier, "visionCaptureTimeoutMsSupplier");
         this.visionMinCooldownMsSupplier = Objects.requireNonNull(visionMinCooldownMsSupplier, "visionMinCooldownMsSupplier");
+        this.autoRespawnSupplier = Objects.requireNonNull(autoRespawnSupplier, "autoRespawnSupplier");
+        this.rescueCooldownSecondsSupplier = Objects.requireNonNull(rescueCooldownSecondsSupplier, "rescueCooldownSecondsSupplier");
+        this.rescueCombatLockSecondsSupplier = Objects.requireNonNull(rescueCombatLockSecondsSupplier, "rescueCombatLockSecondsSupplier");
         this.coopHandler = new CompanionCoopHandler(server, Objects.requireNonNull(bedSearchRadiusSupplier, "bedSearchRadiusSupplier"));
         this.confirmationManager = new ConfirmationManager(
                 bridgeState.eventQueue(),
@@ -513,6 +602,7 @@ public final class CompanionSessionManager {
                 this.flightHierarchy,
                 this.coopHandler
         );
+        this.actionRunner.setStuckListener(() -> this.lastStuckEventAtMs = System.currentTimeMillis());
         this.survivalReflexController = new SurvivalReflexController(
                 bridgeState,
                 Objects.requireNonNull(survivalEnabledSupplier, "survivalEnabledSupplier"),
@@ -802,8 +892,12 @@ public final class CompanionSessionManager {
         if (player == null) {
             return;
         }
-        if (player.consumePendingRespawn()) {
-            respawnCompanion(player);
+        if (player.isDeadOrDying() || player.isAwaitingRespawn()) {
+            if (autoRespawnSupplier.getAsBoolean() && player.isAwaitingRespawn()) {
+                respawnCompanion(player, "auto_respawn");
+            } else if (player.isDeadOrDying()) {
+                player.tickSyntheticServer();
+            }
             return;
         }
         if (player.isRemoved() || player.hasDisconnected()) {
@@ -1304,7 +1398,7 @@ public final class CompanionSessionManager {
      * Executes {@code POST /action/move}.
      */
     public Map<String, Object> startMoveAction(BridgeState.MoveActionRequest request) {
-        SyntheticPlayer companion = requireOnlineCompanion();
+        SyntheticPlayer companion = requireAliveCompanion();
         boolean destructive = request.destructive() != null
                 ? request.destructive()
                 : destructiveDefaultSupplier.getAsBoolean();
@@ -1324,7 +1418,7 @@ public final class CompanionSessionManager {
      * Executes {@code POST /action/follow}.
      */
     public Map<String, Object> startFollowAction(BridgeState.FollowActionRequest request) {
-        SyntheticPlayer companion = requireOnlineCompanion();
+        SyntheticPlayer companion = requireAliveCompanion();
         boolean destructive = request.destructive() != null
                 ? request.destructive()
                 : destructiveDefaultSupplier.getAsBoolean();
@@ -1344,7 +1438,7 @@ public final class CompanionSessionManager {
      * Executes {@code POST /action/board_vehicle}.
      */
     public Map<String, Object> startBoardVehicleAction(BridgeState.BoardVehicleRequest request) {
-        SyntheticPlayer companion = requireOnlineCompanion();
+        SyntheticPlayer companion = requireAliveCompanion();
         BoardVehicleAction action = new BoardVehicleAction(
                 actionRunner.allocateActionId(),
                 request.dismount(),
@@ -1359,7 +1453,7 @@ public final class CompanionSessionManager {
      * Executes {@code POST /action/mine}.
      */
     public Map<String, Object> startMineAction(BridgeState.MineActionRequest request) {
-        SyntheticPlayer companion = requireOnlineCompanion();
+        SyntheticPlayer companion = requireAliveCompanion();
         List<BlockPos> positions = new ArrayList<>(request.targets().size());
         for (BridgeState.BlockPosInput pos : request.targets()) {
             positions.add(new BlockPos(pos.x(), pos.y(), pos.z()));
@@ -1385,7 +1479,7 @@ public final class CompanionSessionManager {
      * Executes {@code POST /action/place}.
      */
     public Map<String, Object> startPlaceAction(BridgeState.PlaceActionRequest request) {
-        SyntheticPlayer companion = requireOnlineCompanion();
+        SyntheticPlayer companion = requireAliveCompanion();
         BlockPos explicitPos = request.pos() != null
                 ? new BlockPos(request.pos().x(), request.pos().y(), request.pos().z())
                 : null;
@@ -1407,7 +1501,7 @@ public final class CompanionSessionManager {
      * Executes {@code POST /action/attack}.
      */
     public Map<String, Object> startAttackAction(BridgeState.AttackActionRequest request) {
-        SyntheticPlayer companion = requireOnlineCompanion();
+        SyntheticPlayer companion = requireAliveCompanion();
         AttackAction action = new AttackAction(
                 actionRunner.allocateActionId(),
                 request.entityId(),
@@ -1424,7 +1518,7 @@ public final class CompanionSessionManager {
      * Executes {@code POST /action/drop} synchronously on the server thread.
      */
     public Map<String, Object> dropItem(BridgeState.DropActionRequest request) {
-        SyntheticPlayer companion = requireOnlineCompanion();
+        SyntheticPlayer companion = requireAliveCompanion();
         autonomyIdleTracker.resetIdle();
         return DropAction.execute(companion, request, safetyGuard);
     }
@@ -1433,7 +1527,7 @@ public final class CompanionSessionManager {
      * Executes {@code POST /action/eat}.
      */
     public Map<String, Object> startEatAction(BridgeState.EatActionRequest request) {
-        SyntheticPlayer companion = requireOnlineCompanion();
+        SyntheticPlayer companion = requireAliveCompanion();
         EatAction action = new EatAction(
                 actionRunner.allocateActionId(),
                 request.itemId(),
@@ -1448,7 +1542,7 @@ public final class CompanionSessionManager {
      * Executes {@code POST /action/interact}.
      */
     public Map<String, Object> startInteractAction(BridgeState.InteractActionRequest request) {
-        SyntheticPlayer companion = requireOnlineCompanion();
+        SyntheticPlayer companion = requireAliveCompanion();
         BlockPos blockPos = request.block() != null
                 ? new BlockPos(request.block().x(), request.block().y(), request.block().z())
                 : null;
@@ -1476,9 +1570,303 @@ public final class CompanionSessionManager {
      * Executes {@code POST /action/equip}.
      */
     public Map<String, Object> equipAction(BridgeState.EquipActionRequest request) {
-        SyntheticPlayer companion = requireOnlineCompanion();
+        SyntheticPlayer companion = requireAliveCompanion();
         autonomyIdleTracker.resetIdle();
         return EquipAction.execute(companion, request, adapterRegistry);
+    }
+
+    /**
+     * Executes synchronous {@code POST /action/look} without cancelling the active runner action.
+     */
+    public Map<String, Object> lookAction(BridgeState.LookActionRequest request) {
+        SyntheticPlayer companion = requireAliveCompanion();
+        autonomyIdleTracker.resetIdle();
+        return LookAction.execute(companion, server, request);
+    }
+
+    /**
+     * Executes {@code POST /action/use_item} (instant or timed hold-and-release).
+     */
+    public Map<String, Object> startUseItemAction(BridgeState.UseItemActionRequest request) {
+        SyntheticPlayer companion = requireAliveCompanion();
+        UseItemAction action = new UseItemAction(
+                actionRunner.allocateActionId(),
+                request.hand(),
+                request.holdTicks(),
+                request.releaseOnComplete(),
+                request.lookAt(),
+                request.entityId(),
+                request.confirmationId()
+        );
+        return formatActionStart(actionRunner.start(action, companion));
+    }
+
+    /**
+     * Executes synchronous {@code POST /action/hotbar} (free slot selection {@code 0..8}, including empty slots).
+     */
+    public Map<String, Object> selectHotbarSlot(BridgeState.HotbarActionRequest request) {
+        SyntheticPlayer companion = requireAliveCompanion();
+        autonomyIdleTracker.resetIdle();
+        return EquipAction.selectHotbarSlot(companion, request.slot());
+    }
+
+    /**
+     * Executes {@code POST /action/sleep} (or wakes immediately when {@code wake = true}).
+     */
+    public Map<String, Object> startSleepAction(BridgeState.SleepActionRequest request) {
+        SyntheticPlayer companion = requireAliveCompanion();
+        if (request.wake()) {
+            autonomyIdleTracker.resetIdle();
+            if (actionRunner.activeAction() instanceof SleepAction) {
+                actionRunner.stop(companion, "wake_requested");
+            }
+            if (companion.isSleeping()) {
+                companion.stopSleepInBed(true, true);
+            }
+            coopHandler.markExplicitSleep(false);
+            coopHandler.setStatus(companion.getUUID(), CompanionCoopHandler.STATUS_IDLE, 0);
+            Map<String, Object> wakeBody = new LinkedHashMap<>();
+            wakeBody.put("ok", true);
+            wakeBody.put("status", "awake");
+            wakeBody.put("sleeping", false);
+            return wakeBody;
+        }
+        BlockPos bedPos = request.bed() != null
+                ? new BlockPos(request.bed().x(), request.bed().y(), request.bed().z())
+                : null;
+        int radius = request.radius() != null ? request.radius() : aureliaBedSearchRadiusFallback();
+        SleepAction action = new SleepAction(
+                actionRunner.allocateActionId(),
+                bedPos,
+                radius,
+                request.waitUntilAwake(),
+                request.confirmationId(),
+                coopHandler
+        );
+        return formatActionStart(actionRunner.start(action, companion));
+    }
+
+    /**
+     * Executes {@code POST /action/respawn}. Strictly rejects living companions with {@code code: "not_dead"}.
+     */
+    public Map<String, Object> respawnAction() {
+        SyntheticPlayer player = activePlayer;
+        if (player == null || player.isRemoved() || player.hasDisconnected()) {
+            throw new IllegalStateException("companion_offline: Companion is offline. Call POST /session/join first.");
+        }
+        if (!player.isDeadOrDying() && !player.isAwaitingRespawn()) {
+            Map<String, Object> rejected = new LinkedHashMap<>();
+            rejected.put("ok", false);
+            rejected.put("respawned", false);
+            rejected.put("code", "not_dead");
+            rejected.put("message", "Companion is alive; use POST /action/rescue for stuck recovery instead of respawn.");
+            return rejected;
+        }
+        autonomyIdleTracker.resetIdle();
+        long eventId = respawnCompanion(player, "api_respawn");
+        Map<String, Object> pos = new LinkedHashMap<>();
+        pos.put("x", round2(player.getX()));
+        pos.put("y", round2(player.getY()));
+        pos.put("z", round2(player.getZ()));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("respawned", true);
+        body.put("dimension", player.serverLevel().dimension().location().toString());
+        body.put("position", pos);
+        body.put("last_death", lastDeathMap());
+        body.put("event_id", eventId);
+        return body;
+    }
+
+    /**
+     * Executes guarded {@code POST /action/rescue} (return to spawn/bed or local safe unstuck spot).
+     * Never kills or respawns Muse, blocks combat escape, enforces cooldown, and emits {@code companion_rescued}.
+     */
+    public Map<String, Object> rescueAction(BridgeState.RescueActionRequest request) {
+        SyntheticPlayer player = activePlayer;
+        if (player == null || player.isRemoved() || player.hasDisconnected()) {
+            throw new IllegalStateException("companion_offline: Companion is offline. Call POST /session/join first.");
+        }
+        long nowMs = System.currentTimeMillis();
+        boolean alive = player.isAlive() && !player.isDeadOrDying();
+        boolean awaitingRespawn = player.isAwaitingRespawn();
+        boolean confirmationApproved = confirmationManager.isApproved(request.confirmationId(), RescuePolicy.CONFIRMATION_SCOPE);
+        boolean physicallyTrapped = alive && !awaitingRespawn && isPhysicallyTrapped(player);
+        int cooldownSec = rescueCooldownSecondsSupplier.getAsInt();
+        int combatLockSec = rescueCombatLockSecondsSupplier.getAsInt();
+
+        RescuePolicy.RescueDecision decision = RescuePolicy.evaluate(new RescuePolicy.RescueInput(
+                request.reason(),
+                request.mode(),
+                alive,
+                awaitingRespawn,
+                combatController.isCombatActive(),
+                survivalReflexController.isRetreating(),
+                lastDamageAtMs,
+                lastRescueAtMs,
+                lastStuckEventAtMs,
+                physicallyTrapped,
+                bridgeState.isTrustedMode(),
+                confirmationApproved,
+                cooldownSec,
+                combatLockSec,
+                nowMs
+        ));
+
+        if (!decision.allowed()) {
+            Map<String, Object> denied = new LinkedHashMap<>();
+            denied.put("ok", false);
+            denied.put("rescued", false);
+            denied.put("code", decision.code());
+            denied.put("message", decision.message());
+            if (decision.retryAfterSeconds() > 0) {
+                denied.put("retry_after_seconds", decision.retryAfterSeconds());
+            }
+            if (decision.requiresConfirmation()) {
+                denied.put("requires_confirmation", true);
+                denied.put("scope", decision.scope());
+            }
+            return denied;
+        }
+
+        String mode = RescuePolicy.normalizeMode(request.mode());
+        String reason = RescuePolicy.normalizeReason(request.reason());
+        Map<String, Object> fromPos = new LinkedHashMap<>();
+        fromPos.put("dimension", player.serverLevel().dimension().location().toString());
+        fromPos.put("x", round2(player.getX()));
+        fromPos.put("y", round2(player.getY()));
+        fromPos.put("z", round2(player.getZ()));
+
+        autonomyIdleTracker.resetIdle();
+        actionRunner.stop(player, "rescued");
+        if (player.isSleeping()) {
+            player.stopSleepInBed(true, true);
+        }
+        coopHandler.markExplicitSleep(false);
+
+        Optional<TeleportResult> moved;
+        if (RescuePolicy.MODE_UNSTUCK.equals(mode)) {
+            moved = unstuck();
+        } else {
+            moved = rescueToRespawnPoint(player);
+        }
+
+        if (moved.isEmpty()) {
+            Map<String, Object> fail = new LinkedHashMap<>();
+            fail.put("ok", false);
+            fail.put("rescued", false);
+            fail.put("code", "rescue_destination_unavailable");
+            fail.put("message", "Could not find a safe rescue destination.");
+            return fail;
+        }
+
+        this.lastRescueAtMs = nowMs;
+        TeleportResult dest = moved.get();
+        Map<String, Object> toPos = new LinkedHashMap<>();
+        toPos.put("dimension", dest.dimension());
+        toPos.put("x", dest.x());
+        toPos.put("y", dest.y());
+        toPos.put("z", dest.z());
+
+        Map<String, Object> eventPayload = new LinkedHashMap<>();
+        eventPayload.put("uuid", player.getUUID().toString());
+        eventPayload.put("username", player.companionUsername());
+        eventPayload.put("reason", reason);
+        eventPayload.put("mode", mode);
+        eventPayload.put("from", fromPos);
+        eventPayload.put("to", toPos);
+        eventPayload.put("verified_stuck", decision.verifiedStuck());
+        eventPayload.put("confirmation_id", request.confirmationId());
+        eventPayload.put("cooldown_seconds", cooldownSec);
+        if (request.notes() != null && !request.notes().isBlank()) {
+            eventPayload.put("notes", request.notes().trim());
+        }
+        EventQueue.BridgeEvent event = bridgeState.eventQueue().publish("companion_rescued", eventPayload);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("rescued", true);
+        body.put("mode", mode);
+        body.put("reason", reason);
+        body.put("from", fromPos);
+        body.put("to", toPos);
+        body.put("cooldown_seconds", cooldownSec);
+        body.put("event_id", event.id());
+        return body;
+    }
+
+    /**
+     * Executes bounded 20 TPS {@code POST /action/input} motor pulses.
+     */
+    public Map<String, Object> startInputPulseAction(BridgeState.InputPulseActionRequest request) {
+        SyntheticPlayer companion = requireAliveCompanion();
+        InputPulseSpec spec = InputPulseSpec.validate(
+                request.jump(),
+                request.sneak(),
+                request.sprint(),
+                request.forward(),
+                request.strafe(),
+                request.durationTicks()
+        );
+        InputPulseAction action = new InputPulseAction(actionRunner.allocateActionId(), spec);
+        return formatActionStart(actionRunner.start(action, companion));
+    }
+
+    private int aureliaBedSearchRadiusFallback() {
+        return dev.aurelia.config.AureliaConfig.resolvedBedSearchRadius();
+    }
+
+    private Optional<TeleportResult> rescueToRespawnPoint(SyntheticPlayer player) {
+        DimensionTransition transition = player.findRespawnPositionAndUseSpawnBlock(false, DimensionTransition.DO_NOTHING);
+        ServerLevel targetLevel = transition.newLevel() != null ? transition.newLevel() : server.overworld();
+        Vec3 pos = transition.pos();
+        return teleportTo(targetLevel, pos.x, pos.y, pos.z, transition.yRot(), transition.xRot());
+    }
+
+    private static boolean isPhysicallyTrapped(SyntheticPlayer player) {
+        ServerLevel level = player.serverLevel();
+        BlockPos feet = player.blockPosition();
+        if (player.getY() < level.getMinBuildHeight() + 1) {
+            return true;
+        }
+        if (player.isInLava() || player.isInWall()) {
+            return true;
+        }
+        BlockState feetState = level.getBlockState(feet);
+        BlockState headState = level.getBlockState(feet.above());
+        if (feetState.is(Blocks.COBWEB) || headState.is(Blocks.COBWEB)
+                || feetState.is(Blocks.LAVA) || headState.is(Blocks.LAVA)
+                || !feetState.getCollisionShape(level, feet).isEmpty()
+                || !headState.getCollisionShape(level, feet.above()).isEmpty()) {
+            return true;
+        }
+        // Enclosed pit with no horizontal exit at feet+head level
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int[] d : dirs) {
+            int nx = feet.getX() + d[0];
+            int nz = feet.getZ() + d[1];
+            if (isPassableClearSpace(level, nx, feet.getY(), nz)
+                    && isPassableClearSpace(level, nx, feet.getY() + 1, nz)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    @Nullable
+    private Map<String, Object> lastDeathMap() {
+        WorldStateSerializer.LastDeathData d = this.lastDeath;
+        if (d == null) {
+            return null;
+        }
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("dimension", d.dimension());
+        map.put("x", d.x());
+        map.put("y", d.y());
+        map.put("z", d.z());
+        map.put("cause", d.cause());
+        map.put("timestamp", d.timestamp());
+        return map;
     }
 
     /**
@@ -1498,7 +1886,7 @@ public final class CompanionSessionManager {
      * Executes {@code POST /action/teleport}.
      */
     public Map<String, Object> teleportAction(BridgeState.TeleportActionRequest request) {
-        SyntheticPlayer companion = requireOnlineCompanion();
+        SyntheticPlayer companion = requireAliveCompanion();
         autonomyIdleTracker.resetIdle();
         return TeleportAction.execute(companion, request, teleportRegistry, bridgeState.eventQueue());
     }
@@ -1507,7 +1895,7 @@ public final class CompanionSessionManager {
      * Executes {@code POST /action/cast_spell} via {@link SpellRegistry}.
      */
     public Map<String, Object> castSpell(BridgeState.CastSpellRequest request) {
-        SyntheticPlayer companion = requireOnlineCompanion();
+        SyntheticPlayer companion = requireAliveCompanion();
         String mode = request.mode() == null || request.mode().isBlank()
                 ? "cast"
                 : request.mode().trim().toLowerCase(Locale.ROOT);
@@ -1562,7 +1950,7 @@ public final class CompanionSessionManager {
      * Executes {@code POST /action/craft} (2x2/3x3 crafting, smelting, enchanting, anvil).
      */
     public Map<String, Object> startCraftAction(BridgeState.CraftActionRequest request) {
-        SyntheticPlayer companion = requireOnlineCompanion();
+        SyntheticPlayer companion = requireAliveCompanion();
         CraftAction action = new CraftAction(actionRunner.allocateActionId(), request, unifiedStorageService, adapterRegistry);
         return formatActionStart(actionRunner.start(action, companion));
     }
@@ -1736,7 +2124,7 @@ public final class CompanionSessionManager {
      * Executes {@code POST /action/trade} (Villager / Wandering Trader {@code MerchantMenu}).
      */
     public Map<String, Object> startTradeAction(BridgeState.TradeActionRequest request) {
-        SyntheticPlayer companion = requireOnlineCompanion();
+        SyntheticPlayer companion = requireAliveCompanion();
         TradeAction action = new TradeAction(actionRunner.allocateActionId(), request);
         return formatActionStart(actionRunner.start(action, companion));
     }
@@ -1746,7 +2134,15 @@ public final class CompanionSessionManager {
      */
     public Map<String, Object> stopAction() {
         autonomyIdleTracker.resetIdle();
-        ActionRunner.StopResult result = actionRunner.stop(activePlayer(), "api_stop");
+        SyntheticPlayer player = activePlayer();
+        ActionRunner.StopResult result = actionRunner.stop(player, "api_stop");
+        if (player != null && coopHandler.isExplicitSleepActive()) {
+            if (player.isSleeping()) {
+                player.stopSleepInBed(true, true);
+            }
+            coopHandler.markExplicitSleep(false);
+            coopHandler.setStatus(player.getUUID(), CompanionCoopHandler.STATUS_IDLE, 0);
+        }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", true);
         body.put("stopped", result.stopped());
@@ -2057,6 +2453,14 @@ public final class CompanionSessionManager {
         return companion;
     }
 
+    private SyntheticPlayer requireAliveCompanion() {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        if (companion.isDeadOrDying() || companion.isAwaitingRespawn()) {
+            throw new IllegalStateException("companion_dead: Companion is dead or awaiting respawn. Call POST /action/respawn first.");
+        }
+        return companion;
+    }
+
     private Map<String, Object> formatActionStart(ActionRunner.StartResult start) {
         autonomyIdleTracker.resetIdle();
         Map<String, Object> body = new LinkedHashMap<>();
@@ -2176,6 +2580,8 @@ public final class CompanionSessionManager {
         if (damage <= 0.0f) {
             return;
         }
+        this.lastDamageAtMs = System.currentTimeMillis();
+        coopHandler.markExplicitSleep(false);
         if (event.getSource().getEntity() != null) {
             combatController.recordAttacker(event.getSource().getEntity());
         }
@@ -2210,9 +2616,12 @@ public final class CompanionSessionManager {
 
         this.lastDeath = new WorldStateSerializer.LastDeathData(dim, x, y, z, cause, timestamp);
         worldMemoryStore.recordDeath(dim, x, y, z, cause, timestamp);
+        actionRunner.stop(player, "companion_died");
+        coopHandler.markExplicitSleep(false);
         survivalReflexController.reset(player);
         combatController.reset(player);
 
+        boolean autoRespawn = autoRespawnSupplier.getAsBoolean();
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("uuid", player.getUUID().toString());
         payload.put("username", player.companionUsername());
@@ -2222,6 +2631,8 @@ public final class CompanionSessionManager {
         payload.put("x", x);
         payload.put("y", y);
         payload.put("z", z);
+        payload.put("auto_respawn", autoRespawn);
+        payload.put("awaiting_respawn", !autoRespawn);
         payload.put("timestamp", timestamp);
         bridgeState.eventQueue().publish("companion_died", payload);
     }
@@ -2505,7 +2916,11 @@ public final class CompanionSessionManager {
                 lastDeath,
                 curiosData,
                 backpackData,
-                currentAction
+                currentAction,
+                companion.getInventory().selected,
+                companion.isAlive() && !companion.isAwaitingRespawn(),
+                companion.isAwaitingRespawn(),
+                companion.isSleeping()
         );
     }
 
@@ -2589,7 +3004,7 @@ public final class CompanionSessionManager {
         return player;
     }
 
-    private void respawnCompanion(SyntheticPlayer deadPlayer) {
+    private long respawnCompanion(SyntheticPlayer deadPlayer, String source) {
         IdentityStore.IdentityProfile profile = identityStore.current();
         ServerLevel oldLevel = deadPlayer.serverLevel();
         oldLevel.removePlayerImmediately(deadPlayer, Entity.RemovalReason.KILLED);
@@ -2613,6 +3028,7 @@ public final class CompanionSessionManager {
 
         deadPlayer.revive();
         deadPlayer.resetAfterDeath();
+        coopHandler.markExplicitSleep(false);
         survivalReflexController.reset(deadPlayer);
         combatController.reset(deadPlayer);
         deadPlayer.setServerLevel(respawnLevel);
@@ -2631,14 +3047,29 @@ public final class CompanionSessionManager {
         deadPlayer.initInventoryMenu();
         EventHooks.firePlayerRespawnEvent(deadPlayer, false);
 
+        Map<String, Object> pos = new LinkedHashMap<>();
+        pos.put("x", round2(respawnPos.x));
+        pos.put("y", round2(respawnPos.y));
+        pos.put("z", round2(respawnPos.z));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("uuid", profile.uuid().toString());
+        payload.put("username", profile.username());
+        payload.put("source", source == null ? "unknown" : source);
+        payload.put("dimension", respawnLevel.dimension().location().toString());
+        payload.put("position", pos);
+        payload.put("last_death", lastDeathMap());
+        EventQueue.BridgeEvent event = bridgeState.eventQueue().publish("companion_respawned", payload);
+
         LOGGER.info(
-                "Respawned companion {} in {} at ({}, {}, {})",
+                "Respawned companion {} ({}) in {} at ({}, {}, {})",
                 profile.username(),
+                source,
                 respawnLevel.dimension().location(),
                 round2(respawnPos.x),
                 round2(respawnPos.y),
                 round2(respawnPos.z)
         );
+        return event.id();
     }
 
     private void relocateFirstJoin(SyntheticPlayer spawned) {

@@ -9,6 +9,8 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import dev.aurelia.action.InputPulseSpec;
+import dev.aurelia.action.UseItemTracker;
 import dev.aurelia.knowledge.BlockPaletteIndex;
 import dev.aurelia.knowledge.BookIndex;
 import dev.aurelia.knowledge.RecipeIndex;
@@ -16,6 +18,7 @@ import dev.aurelia.knowledge.RecipeTreeResolver;
 import dev.aurelia.knowledge.TextureColorExtractor;
 import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.WorldStateSerializer;
+import dev.aurelia.safety.RescuePolicy;
 import dev.aurelia.vision.VisionCaptureSpec;
 
 import java.io.IOException;
@@ -345,6 +348,55 @@ public final class BrainBridgeServer implements AutoCloseable {
                     }
                     handleActionEquip(exchange);
                 }
+                case "/action/look" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionLook(exchange);
+                }
+                case "/action/use_item" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionUseItem(exchange);
+                }
+                case "/action/hotbar" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionHotbar(exchange);
+                }
+                case "/action/sleep" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionSleep(exchange);
+                }
+                case "/action/respawn" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionRespawn(exchange);
+                }
+                case "/action/rescue" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionRescue(exchange);
+                }
+                case "/action/input" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionInput(exchange);
+                }
                 case "/action/cast_spell" -> {
                     if (!"POST".equals(method)) {
                         sendError(exchange, 405, "Method not allowed", "method_not_allowed");
@@ -534,7 +586,7 @@ public final class BrainBridgeServer implements AutoCloseable {
         } catch (BadRequestException e) {
             sendError(exchange, 400, e.getMessage(), "bad_request");
         } catch (ConflictException e) {
-            sendError(exchange, 409, e.getMessage(), "companion_offline");
+            sendError(exchange, 409, e.getMessage(), e.code());
         } catch (ServiceUnavailableException e) {
             sendError(exchange, 503, e.getMessage(), "service_unavailable");
         } catch (InterruptedException e) {
@@ -1235,14 +1287,15 @@ public final class BrainBridgeServer implements AutoCloseable {
                 .filter(s -> !s.isEmpty())
                 .orElse(null);
         Integer inventorySlot = getOptionalInt(json, "inventory_slot").orElse(null);
+        Integer hotbarSlot = getOptionalInt(json, "hotbar_slot").orElse(null);
         String targetSlot = getOptionalString(json, "slot")
                 .or(() -> getOptionalString(json, "target_slot"))
                 .map(s -> s.trim().toLowerCase(Locale.ROOT))
                 .filter(s -> !s.isEmpty())
                 .orElse(null);
 
-        if (preset == null && itemId == null && inventorySlot == null) {
-            throw new BadRequestException("One of preset, item_id, or inventory_slot must be provided");
+        if (preset == null && itemId == null && inventorySlot == null && hotbarSlot == null) {
+            throw new BadRequestException("One of preset, item_id, inventory_slot, or hotbar_slot must be provided");
         }
         if (preset != null && !VALID_EQUIP_PRESETS.contains(preset)) {
             throw new BadRequestException("preset must be one of: best_weapon, best_ranged, best_armor, shield, offhand");
@@ -1250,9 +1303,160 @@ public final class BrainBridgeServer implements AutoCloseable {
         if (inventorySlot != null && (inventorySlot < 0 || inventorySlot > 35)) {
             throw new BadRequestException("inventory_slot must be between 0 and 35");
         }
+        if (hotbarSlot != null && (hotbarSlot < 0 || hotbarSlot > 8)) {
+            throw new BadRequestException("hotbar_slot must be between 0 and 8");
+        }
 
-        BridgeState.EquipActionRequest req = new BridgeState.EquipActionRequest(preset, itemId, inventorySlot, targetSlot);
+        BridgeState.EquipActionRequest req = new BridgeState.EquipActionRequest(
+                preset, itemId, inventorySlot, targetSlot, hotbarSlot
+        );
         Map<String, Object> result = executeOnServer(() -> worldOperations.equipAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionLook(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        BridgeState.Vec3Input target = json.has("target") && !json.get("target").isJsonNull()
+                ? parseVec3Object(json, "target")
+                : null;
+        BridgeState.BlockPosInput block = parseOptionalBlockPos(json, "block");
+        String face = getOptionalString(json, "face")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        if (face != null && !VALID_FACES.contains(face)) {
+            throw new BadRequestException("face must be one of: up, down, north, south, east, west");
+        }
+        Integer entityId = getOptionalInt(json, "entity_id").orElse(null);
+        String player = getOptionalString(json, "player").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        Double yaw = getOptionalDouble(json, "yaw").orElse(null);
+        Double pitch = getOptionalDouble(json, "pitch").orElse(null);
+
+        if (target == null && block == null && entityId == null && player == null && yaw == null && pitch == null) {
+            throw new BadRequestException("Provide one of: target, block, entity_id, player, yaw, or pitch");
+        }
+
+        BridgeState.LookActionRequest req = new BridgeState.LookActionRequest(
+                target, block, face, entityId, player, yaw, pitch
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.lookAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionUseItem(HttpExchange exchange) throws IOException {
+        JsonObject json = readOptionalJsonObject(exchange);
+        String rawHand = getOptionalString(json, "hand").orElse("main");
+        String hand;
+        try {
+            hand = UseItemTracker.normalizeHand(rawHand);
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(e.getMessage());
+        }
+        int holdTicks = getOptionalInt(json, "hold_ticks").orElse(0);
+        try {
+            UseItemTracker.validateHoldTicks(holdTicks);
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(e.getMessage());
+        }
+        boolean releaseOnComplete = getOptionalBoolean(json, "release_on_complete").orElse(true);
+        BridgeState.Vec3Input lookAt = json.has("look_at") && !json.get("look_at").isJsonNull()
+                ? parseVec3Object(json, "look_at")
+                : null;
+        Integer entityId = getOptionalInt(json, "entity_id").orElse(null);
+        String confirmationId = getOptionalString(json, "confirmation_id")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+
+        BridgeState.UseItemActionRequest req = new BridgeState.UseItemActionRequest(
+                hand, holdTicks, releaseOnComplete, lookAt, entityId, confirmationId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.startUseItemAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionHotbar(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        int slot = requireInt(json, "slot");
+        if (slot < 0 || slot > 8) {
+            throw new BadRequestException("slot must be between 0 and 8");
+        }
+        BridgeState.HotbarActionRequest req = new BridgeState.HotbarActionRequest(slot);
+        Map<String, Object> result = executeOnServer(() -> worldOperations.selectHotbarSlot(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionSleep(HttpExchange exchange) throws IOException {
+        JsonObject json = readOptionalJsonObject(exchange);
+        BridgeState.BlockPosInput bed = parseOptionalBlockPos(json, "bed");
+        Integer radius = getOptionalInt(json, "radius").orElse(null);
+        if (radius != null && (radius < 2 || radius > 64)) {
+            throw new BadRequestException("radius must be between 2 and 64");
+        }
+        boolean wake = getOptionalBoolean(json, "wake").orElse(false);
+        boolean waitUntilAwake = getOptionalBoolean(json, "wait_until_awake").orElse(false);
+        String confirmationId = getOptionalString(json, "confirmation_id")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+
+        BridgeState.SleepActionRequest req = new BridgeState.SleepActionRequest(
+                bed, radius, wake, waitUntilAwake, confirmationId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.startSleepAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionRespawn(HttpExchange exchange) throws IOException {
+        readOptionalJsonObject(exchange);
+        Map<String, Object> result = executeOnServer(worldOperations::respawnAction);
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionRescue(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String reason = RescuePolicy.normalizeReason(getOptionalString(json, "reason").orElse(""));
+        if (!RescuePolicy.VALID_REASONS.contains(reason)) {
+            throw new BadRequestException("reason must be one of: stuck, owner_request");
+        }
+        String mode = RescuePolicy.normalizeMode(getOptionalString(json, "mode").orElse(RescuePolicy.MODE_SPAWN));
+        if (!RescuePolicy.VALID_MODES.contains(mode)) {
+            throw new BadRequestException("mode must be one of: spawn, unstuck");
+        }
+        String confirmationId = getOptionalString(json, "confirmation_id")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        String notes = getOptionalString(json, "notes").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+
+        BridgeState.RescueActionRequest req = new BridgeState.RescueActionRequest(reason, mode, confirmationId, notes);
+        Map<String, Object> result = executeOnServer(() -> worldOperations.rescueAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionInput(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        boolean jump = getOptionalBoolean(json, "jump").orElse(false);
+        boolean sneak = getOptionalBoolean(json, "sneak").orElse(false);
+        boolean sprint = getOptionalBoolean(json, "sprint").orElse(false);
+        double forward = getOptionalDouble(json, "forward").orElse(0.0);
+        double strafe = getOptionalDouble(json, "strafe").orElse(0.0);
+        Integer durationTicks = getOptionalInt(json, "duration_ticks").orElse(null);
+        InputPulseSpec validated;
+        try {
+            validated = InputPulseSpec.validate(jump, sneak, sprint, forward, strafe, durationTicks);
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(e.getMessage());
+        }
+        BridgeState.InputPulseActionRequest req = new BridgeState.InputPulseActionRequest(
+                validated.jump(),
+                validated.sneak(),
+                validated.sprint(),
+                validated.forward(),
+                validated.strafe(),
+                validated.durationTicks()
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.startInputPulseAction(req));
         sendJson(exchange, 200, result);
     }
 
@@ -2155,10 +2359,19 @@ public final class BrainBridgeServer implements AutoCloseable {
             throw new ServiceUnavailableException("Interrupted waiting for Minecraft server thread");
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
-            if (cause instanceof IllegalStateException ise
-                    && ise.getMessage() != null
-                    && ise.getMessage().startsWith("companion_offline:")) {
-                throw new ConflictException(ise.getMessage().substring("companion_offline:".length()).trim());
+            if (cause instanceof IllegalStateException ise && ise.getMessage() != null) {
+                if (ise.getMessage().startsWith("companion_offline:")) {
+                    throw new ConflictException(
+                            "companion_offline",
+                            ise.getMessage().substring("companion_offline:".length()).trim()
+                    );
+                }
+                if (ise.getMessage().startsWith("companion_dead:")) {
+                    throw new ConflictException(
+                            "companion_dead",
+                            ise.getMessage().substring("companion_dead:".length()).trim()
+                    );
+                }
             }
             if (cause instanceof IllegalArgumentException iae) {
                 throw new BadRequestException(iae.getMessage());
@@ -2494,8 +2707,15 @@ public final class BrainBridgeServer implements AutoCloseable {
     }
 
     private static final class ConflictException extends RuntimeException {
-        ConflictException(String message) {
+        private final String code;
+
+        ConflictException(String code, String message) {
             super(message);
+            this.code = code;
+        }
+
+        String code() {
+            return code;
         }
     }
 

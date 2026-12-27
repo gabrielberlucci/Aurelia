@@ -5,7 +5,7 @@ description: Carpet-style ServerPlayer with fake EmbeddedChannel connection and 
 cluster: companion
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-27 (m22-fine-grained-control-verbs-and-rescue)
 entity: src/main/java/dev/aurelia/player/SyntheticPlayer.java
 ---
 
@@ -19,7 +19,7 @@ Registering a real `ServerPlayer` subclass through vanilla `PlayerList#placeNewP
 
 ## Shape
 
-- `SyntheticPlayer` extends `ServerPlayer`: caps `requestedViewDistance()` to `[2, 10]`, drives explicit physics/food/chunk tracking in `tickSyntheticServer()`, handles live display-name updates (`updateDisplayUsername`), safe death reset (`resetAfterDeath`), and applies queued server-sent motion (`queueServerMotion`) (`SyntheticPlayer.java:30-170`).
+- `SyntheticPlayer` extends `ServerPlayer`: caps `requestedViewDistance()` to `[2, 10]`, drives explicit physics/food/chunk tracking in `tickSyntheticServer()`, handles live display-name updates (`updateDisplayUsername`), tracks `awaitingRespawn` (`isAwaitingRespawn()` / `markAwaitingRespawn()`) separately from auto-respawn consumption so `[survival].autoRespawn` (default `false`) gates automatic respawn, performs safe death reset (`resetAfterDeath`), and applies queued server-sent motion (`queueServerMotion`) (`SyntheticPlayer.java:30-170`).
 - `SyntheticConnection` extends `Connection` over `EmbeddedChannel`, runs `NetworkRegistry.configureMockConnection(this)`, discards S2C packets, and ignores stray disconnects until `closeSynthetic()` (`SyntheticConnection.java:21-147`).
 - `SyntheticPacketListener` extends `ServerGamePacketListenerImpl`: suppresses keepalive/disconnects and intercepts self-targeted `ClientboundSetEntityMotionPacket` to forward knockback velocity to `SyntheticPlayer.queueServerMotion` (`SyntheticPacketListener.java:24-81`).
 

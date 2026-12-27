@@ -67,6 +67,8 @@ public final class CompanionCoopHandler {
 
     private int greetingTicksRemaining = 0;
     private int sleepRetryCooldown = 0;
+    private boolean explicitSleepActive = false;
+    private boolean coopInitiatedSleep = false;
     private String currentStatus = STATUS_IDLE;
     private float currentHealth = 0f;
     private float currentMaxHealth = 20f;
@@ -95,6 +97,22 @@ public final class CompanionCoopHandler {
         return currentStatus;
     }
 
+    public boolean isExplicitSleepActive() {
+        return explicitSleepActive;
+    }
+
+    /**
+     * Marks whether the companion's current sleep was initiated explicitly via {@code POST /action/sleep}.
+     * Explicit sleepers are never auto-woken by {@link #tickSmartBedSleep(SyntheticPlayer)} when no real
+     * player is sleeping.
+     */
+    public void markExplicitSleep(boolean active) {
+        this.explicitSleepActive = active;
+        if (active) {
+            this.coopInitiatedSleep = false;
+        }
+    }
+
     /**
      * Called right after Muse joins the world: turns toward the nearest real player,
      * queues a greeting double-crouch animation, and broadcasts initial {@code idle} status.
@@ -102,6 +120,8 @@ public final class CompanionCoopHandler {
     public void onCompanionJoined(SyntheticPlayer companion) {
         this.greetingTicksRemaining = GREETING_TOTAL_TICKS;
         this.sleepRetryCooldown = 0;
+        this.explicitSleepActive = false;
+        this.coopInitiatedSleep = false;
         this.currentStatus = STATUS_IDLE;
         this.transientStatusTicksRemaining = 0;
 
@@ -119,6 +139,8 @@ public final class CompanionCoopHandler {
     public void onCompanionLeft(UUID companionUuid) {
         this.greetingTicksRemaining = 0;
         this.sleepRetryCooldown = 0;
+        this.explicitSleepActive = false;
+        this.coopInitiatedSleep = false;
         this.transientStatusTicksRemaining = 0;
         this.currentStatus = "";
         this.currentHealth = 0f;
@@ -319,12 +341,22 @@ public final class CompanionCoopHandler {
 
     private void tickSmartBedSleep(SyntheticPlayer companion) {
         ServerLevel level = companion.serverLevel();
+        if (!companion.isSleeping()) {
+            explicitSleepActive = false;
+            coopInitiatedSleep = false;
+            if (STATUS_SLEEPING.equals(currentStatus)) {
+                setStatus(companion.getUUID(), STATUS_IDLE, 0);
+            }
+        }
+
         ServerPlayer sleepingRealPlayer = findSleepingRealPlayer(level, companion);
 
         if (sleepingRealPlayer == null) {
             sleepRetryCooldown = 0;
-            if (companion.isSleeping()) {
+            // Only auto-wake sleep initiated by co-op pairing; never wake explicit POST /action/sleep.
+            if (companion.isSleeping() && coopInitiatedSleep && !explicitSleepActive) {
                 companion.stopSleepInBed(true, true);
+                coopInitiatedSleep = false;
                 if (STATUS_SLEEPING.equals(currentStatus)) {
                     setStatus(companion.getUUID(), STATUS_IDLE, 0);
                 }
@@ -380,6 +412,8 @@ public final class CompanionCoopHandler {
 
         var result = companion.startSleepInBed(bedHeadPos);
         if (result.right().isPresent()) {
+            this.coopInitiatedSleep = true;
+            this.explicitSleepActive = false;
             LOGGER.info("Companion {} joined nearby free bed at {}", companion.companionUsername(), bedHeadPos);
             setStatus(companion.getUUID(), STATUS_SLEEPING, 0);
         } else if (result.left().isPresent()) {
@@ -388,10 +422,10 @@ public final class CompanionCoopHandler {
     }
 
     @Nullable
-    private static BlockPos findNearestFreeBedHead(
+    public static BlockPos findNearestFreeBedHead(
             ServerLevel level,
             BlockPos companionPos,
-            BlockPos realPlayerPos,
+            @Nullable BlockPos realPlayerPos,
             int radius
     ) {
         int radiusSq = radius * radius;
@@ -417,7 +451,7 @@ public final class CompanionCoopHandler {
                     if (state.getValue(BedBlock.PART) != BedPart.HEAD || state.getValue(BedBlock.OCCUPIED)) {
                         continue;
                     }
-                    if (cursor.distSqr(realPlayerPos) < 1.5) {
+                    if (realPlayerPos != null && cursor.distSqr(realPlayerPos) < 1.5) {
                         continue;
                     }
                     double distSq = cursor.distSqr(companionPos);

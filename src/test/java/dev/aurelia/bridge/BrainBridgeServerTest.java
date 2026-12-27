@@ -69,7 +69,11 @@ class BrainBridgeServerTest {
             @Override
             public <T> CompletableFuture<T> submit(java.util.function.Supplier<T> task) {
                 executorCalls.incrementAndGet();
-                return CompletableFuture.completedFuture(task.get());
+                try {
+                    return CompletableFuture.completedFuture(task.get());
+                } catch (Throwable t) {
+                    return CompletableFuture.failedFuture(t);
+                }
             }
 
             @Override
@@ -351,12 +355,113 @@ class BrainBridgeServerTest {
 
             @Override
             public Map<String, Object> equipAction(BridgeState.EquipActionRequest request) {
+                if (request.hotbarSlot() != null) {
+                    return Map.of(
+                            "ok", true,
+                            "status", "hotbar_selected",
+                            "preset", "",
+                            "hotbar_slot", request.hotbarSlot(),
+                            "equipped", List.of(),
+                            "message", "Selected hotbar slot " + request.hotbarSlot()
+                    );
+                }
                 return Map.of(
                         "ok", true,
                         "status", "equipped",
                         "preset", request.preset() != null ? request.preset() : "",
                         "equipped", List.of(),
                         "message", "equipped"
+                );
+            }
+
+            @Override
+            public Map<String, Object> lookAction(BridgeState.LookActionRequest request) {
+                if ("dead-check".equals(request.player())) {
+                    throw new IllegalStateException("companion_dead: Companion is dead or awaiting respawn.");
+                }
+                String kind = request.target() != null ? "coordinates"
+                        : request.block() != null ? "block"
+                        : request.entityId() != null ? "entity"
+                        : request.player() != null ? "player"
+                        : "angles";
+                return Map.of(
+                        "ok", true,
+                        "target_kind", kind,
+                        "yaw", request.yaw() != null ? request.yaw() : 0.0,
+                        "pitch", request.pitch() != null ? request.pitch() : 0.0,
+                        "distance", 5.0
+                );
+            }
+
+            @Override
+            public Map<String, Object> startUseItemAction(BridgeState.UseItemActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "action_id", "act-use-1",
+                        "type", "use_item",
+                        "status", "using item",
+                        "hand", request.hand(),
+                        "hold_ticks", request.holdTicks(),
+                        "release_on_complete", request.releaseOnComplete()
+                );
+            }
+
+            @Override
+            public Map<String, Object> selectHotbarSlot(BridgeState.HotbarActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "slot", request.slot(),
+                        "previous_slot", 0,
+                        "empty", request.slot() == 8
+                );
+            }
+
+            @Override
+            public Map<String, Object> startSleepAction(BridgeState.SleepActionRequest request) {
+                if (request.wake()) {
+                    return Map.of("ok", true, "status", "awake", "sleeping", false);
+                }
+                return Map.of(
+                        "ok", true,
+                        "action_id", "act-sleep-1",
+                        "type", "sleep",
+                        "status", "finding bed",
+                        "wait_until_awake", request.waitUntilAwake()
+                );
+            }
+
+            @Override
+            public Map<String, Object> respawnAction() {
+                return Map.of(
+                        "ok", false,
+                        "respawned", false,
+                        "code", "not_dead",
+                        "message", "Companion is alive; use POST /action/rescue for stuck recovery instead of respawn."
+                );
+            }
+
+            @Override
+            public Map<String, Object> rescueAction(BridgeState.RescueActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "rescued", true,
+                        "reason", request.reason(),
+                        "mode", request.mode(),
+                        "cooldown_seconds", 120
+                );
+            }
+
+            @Override
+            public Map<String, Object> startInputPulseAction(BridgeState.InputPulseActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "action_id", "act-input-1",
+                        "type", "input",
+                        "status", "controlling",
+                        "jump", request.jump(),
+                        "sneak", request.sneak(),
+                        "sprint", request.sprint(),
+                        "duration_ticks", request.durationTicks()
                 );
             }
 
@@ -715,7 +820,7 @@ class BrainBridgeServerTest {
         assertEquals("1.0.0", json.get("mod_version").getAsString());
         assertTrue(json.get("server_running").getAsBoolean());
         assertFalse(json.get("companion_online").getAsBoolean());
-        assertEquals("1.2.2", json.get("schema_version").getAsString());
+        assertEquals("1.3.0", json.get("schema_version").getAsString());
         assertEquals(server.openApiSchemaHash(), json.get("schema_hash").getAsString());
         assertEquals("/openapi.yaml", json.get("openapi_path").getAsString());
         assertEquals(64, json.get("schema_hash").getAsString().length());
@@ -753,7 +858,7 @@ class BrainBridgeServerTest {
         assertEquals("\"" + server.openApiSchemaHash() + "\"", response.headers().firstValue("ETag").orElse(null));
         assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(null));
         assertTrue(response.body().contains("openapi: 3.1.0"));
-        assertTrue(response.body().contains("version: 1.2.2"));
+        assertTrue(response.body().contains("version: 1.3.0"));
         assertTrue(response.body().contains("CurrentActionState:"));
         assertTrue(response.body().contains("ActionStuckEventPayload:"));
         assertTrue(response.body().contains("ContainerTransferResponse:"));
@@ -1744,7 +1849,7 @@ class BrainBridgeServerTest {
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(200, openApi.statusCode());
-        assertTrue(openApi.body().contains("version: 1.2.2"));
+        assertTrue(openApi.body().contains("version: 1.3.0"));
         assertTrue(openApi.body().contains("ironjetpacks"));
         assertTrue(openApi.body().contains("mekanism"));
         assertTrue(openApi.body().contains("relics"));
@@ -2024,7 +2129,7 @@ class BrainBridgeServerTest {
         );
         assertEquals(200, openApi.statusCode());
         String yaml = openApi.body();
-        assertTrue(yaml.contains("version: 1.2.2"));
+        assertTrue(yaml.contains("version: 1.3.0"));
         assertTrue(yaml.contains("player_view_shared"));
 
         List<String> expectedRoutes = List.of(
@@ -2239,9 +2344,163 @@ class BrainBridgeServerTest {
         JsonObject json = JsonParser.parseString(response.body()).getAsJsonObject();
         assertTrue(json.get("ok").getAsBoolean());
         assertEquals(server.openApiSchemaVersion(), json.get("schema_version").getAsString());
-        assertEquals("1.2.2", json.get("schema_version").getAsString());
+        assertEquals("1.3.0", json.get("schema_version").getAsString());
         assertEquals(server.openApiSchemaHash(), json.get("schema_hash").getAsString());
         assertEquals("/openapi.yaml", json.get("openapi_path").getAsString());
+    }
+
+    @Test
+    void fineGrainedControlVerbsAndRescueRoutesValidateAndMapDead409() throws Exception {
+        // /action/look valid + invalid + companion_dead -> 409
+        HttpResponse<String> lookOk = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/look"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"target\":{\"x\":1,\"y\":64,\"z\":2}}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, lookOk.statusCode());
+        assertEquals("coordinates", JsonParser.parseString(lookOk.body()).getAsJsonObject().get("target_kind").getAsString());
+
+        HttpResponse<String> lookEmpty = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/look"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, lookEmpty.statusCode());
+
+        HttpResponse<String> lookDead = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/look"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"player\":\"dead-check\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(409, lookDead.statusCode());
+        assertEquals("companion_dead", JsonParser.parseString(lookDead.body()).getAsJsonObject().get("code").getAsString());
+
+        // /action/use_item valid + out-of-range hold_ticks
+        HttpResponse<String> useOk = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/use_item"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"hand\":\"off\",\"hold_ticks\":20,\"release_on_complete\":true}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, useOk.statusCode());
+        assertEquals(20, JsonParser.parseString(useOk.body()).getAsJsonObject().get("hold_ticks").getAsInt());
+
+        HttpResponse<String> useBad = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/use_item"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"hold_ticks\":250}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, useBad.statusCode());
+
+        // /action/hotbar + /action/equip hotbar_slot
+        HttpResponse<String> hotbarOk = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/hotbar"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"slot\":8}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, hotbarOk.statusCode());
+        assertTrue(JsonParser.parseString(hotbarOk.body()).getAsJsonObject().get("empty").getAsBoolean());
+
+        HttpResponse<String> hotbarBad = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/hotbar"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"slot\":9}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, hotbarBad.statusCode());
+
+        HttpResponse<String> equipHotbar = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/equip"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"hotbar_slot\":3}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, equipHotbar.statusCode());
+        assertEquals("hotbar_selected", JsonParser.parseString(equipHotbar.body()).getAsJsonObject().get("status").getAsString());
+
+        // /action/sleep wake + start + bad radius
+        HttpResponse<String> sleepWake = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/sleep"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"wake\":true}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, sleepWake.statusCode());
+        assertEquals("awake", JsonParser.parseString(sleepWake.body()).getAsJsonObject().get("status").getAsString());
+
+        HttpResponse<String> sleepBadRadius = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/sleep"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"radius\":1}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, sleepBadRadius.statusCode());
+
+        // /action/respawn rejects living companion with not_dead
+        HttpResponse<String> respawnAlive = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/respawn"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, respawnAlive.statusCode());
+        assertEquals("not_dead", JsonParser.parseString(respawnAlive.body()).getAsJsonObject().get("code").getAsString());
+
+        // /action/rescue valid + invalid reason
+        HttpResponse<String> rescueOk = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/rescue"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"reason\":\"stuck\",\"mode\":\"unstuck\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, rescueOk.statusCode());
+        assertTrue(JsonParser.parseString(rescueOk.body()).getAsJsonObject().get("rescued").getAsBoolean());
+
+        HttpResponse<String> rescueBad = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/rescue"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"reason\":\"lazy\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, rescueBad.statusCode());
+
+        // /action/input jump + sneak/sprint precedence + empty rejection
+        HttpResponse<String> inputJump = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/input"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"jump\":true}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, inputJump.statusCode());
+        assertEquals(1, JsonParser.parseString(inputJump.body()).getAsJsonObject().get("duration_ticks").getAsInt());
+
+        HttpResponse<String> inputEmpty = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/input"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"jump\":false,\"sneak\":false}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, inputEmpty.statusCode());
     }
 
     @Test

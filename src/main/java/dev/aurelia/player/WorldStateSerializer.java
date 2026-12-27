@@ -60,6 +60,10 @@ public final class WorldStateSerializer {
         map.put("on_ground", c.onGround());
         map.put("in_water", c.inWater());
         map.put("game_mode", c.gameMode());
+        map.put("selected_hotbar_slot", c.selectedHotbarSlot());
+        map.put("alive", c.alive());
+        map.put("awaiting_respawn", c.awaitingRespawn());
+        map.put("sleeping", c.sleeping());
 
         Map<String, Object> held = new LinkedHashMap<>();
         held.put("main_hand", c.heldItems().mainHand() != null ? toItemMap(c.heldItems().mainHand()) : null);
@@ -259,8 +263,42 @@ public final class WorldStateSerializer {
             LastDeathData lastDeath,
             List<CurioSlotData> curios,
             BackpackSummaryData backpack,
-            Map<String, Object> currentAction
+            Map<String, Object> currentAction,
+            int selectedHotbarSlot,
+            boolean alive,
+            boolean awaitingRespawn,
+            boolean sleeping
     ) {
+        public CompanionStateData(
+                String uuid,
+                String username,
+                String dimension,
+                Vec3Data position,
+                RotationData rotation,
+                double health,
+                double maxHealth,
+                int foodLevel,
+                double saturation,
+                int experienceLevel,
+                boolean onGround,
+                boolean inWater,
+                String gameMode,
+                HeldItemsData heldItems,
+                InventorySummaryData inventorySummary,
+                List<NearbyPlayerData> nearbyPlayers,
+                List<NearbyEntityData> nearbyEntities,
+                SurvivalStatusData survival,
+                LastDeathData lastDeath,
+                List<CurioSlotData> curios,
+                BackpackSummaryData backpack,
+                Map<String, Object> currentAction
+        ) {
+            this(uuid, username, dimension, position, rotation, health, maxHealth, foodLevel, saturation,
+                    experienceLevel, onGround, inWater, gameMode, heldItems, inventorySummary, nearbyPlayers,
+                    nearbyEntities, survival, lastDeath, curios, backpack, currentAction,
+                    0, true, false, false);
+        }
+
         public CompanionStateData(
                 String uuid,
                 String username,
@@ -286,7 +324,8 @@ public final class WorldStateSerializer {
         ) {
             this(uuid, username, dimension, position, rotation, health, maxHealth, foodLevel, saturation,
                     experienceLevel, onGround, inWater, gameMode, heldItems, inventorySummary, nearbyPlayers,
-                    nearbyEntities, survival, lastDeath, curios, backpack, null);
+                    nearbyEntities, survival, lastDeath, curios, backpack, null,
+                    0, true, false, false);
         }
 
         public CompanionStateData(

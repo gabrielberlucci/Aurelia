@@ -154,6 +154,8 @@ public final class AureliaCommands {
                                 .executes(context -> executeTp(context.getSource(), sessionSupplier.get())))
                         .then(Commands.literal("unstuck")
                                 .executes(context -> executeUnstuck(context.getSource(), sessionSupplier.get())))
+                        .then(Commands.literal("respawn")
+                                .executes(context -> executeRespawn(context.getSource(), sessionSupplier.get())))
         );
     }
 
@@ -667,6 +669,33 @@ public final class AureliaCommands {
                 .append(Component.literal(dest.dimension()).withStyle(ChatFormatting.WHITE))
                 .append(Component.literal(String.format(" (%.1f, %.1f, %.1f).", dest.x(), dest.y(), dest.z()))
                         .withStyle(ChatFormatting.GRAY));
+        source.sendSuccess(() -> msg, true);
+        return 1;
+    }
+
+    private static int executeRespawn(CommandSourceStack source, CompanionSessionManager session) {
+        if (session == null || !session.isOnline()) {
+            fail(source, "Companion is offline. Run /aurelia join first.");
+            return 0;
+        }
+        Map<String, Object> result = session.respawnAction();
+        if (!Boolean.TRUE.equals(result.get("ok"))) {
+            fail(source, String.valueOf(result.getOrDefault("message", "Companion is not dead.")));
+            return 0;
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> pos = (Map<String, Object>) result.get("position");
+        MutableComponent msg = prefix()
+                .append(Component.literal("Respawned ").withStyle(ChatFormatting.GREEN))
+                .append(Component.literal(session.activeUsername()).withStyle(ChatFormatting.AQUA))
+                .append(Component.literal(" in ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(String.valueOf(result.get("dimension"))).withStyle(ChatFormatting.WHITE))
+                .append(pos != null
+                        ? Component.literal(String.format(" (%.1f, %.1f, %.1f).",
+                                ((Number) pos.get("x")).doubleValue(),
+                                ((Number) pos.get("y")).doubleValue(),
+                                ((Number) pos.get("z")).doubleValue())).withStyle(ChatFormatting.GRAY)
+                        : Component.literal("."));
         source.sendSuccess(() -> msg, true);
         return 1;
     }

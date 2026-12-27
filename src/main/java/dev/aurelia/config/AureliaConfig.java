@@ -47,6 +47,8 @@ public final class AureliaConfig {
 
     public static final ModConfigSpec.BooleanValue SAFETY_DESTRUCTIVE_PATHFINDING;
     public static final ModConfigSpec.IntValue SAFETY_CONFIRMATION_TIMEOUT_SECONDS;
+    public static final ModConfigSpec.IntValue SAFETY_RESCUE_COOLDOWN_SECONDS;
+    public static final ModConfigSpec.IntValue SAFETY_RESCUE_COMBAT_LOCK_SECONDS;
     public static final ModConfigSpec.ConfigValue<List<? extends String>> SAFETY_RARE_ITEMS;
 
     public static final ModConfigSpec.IntValue LOCOMOTION_MAX_PATH_NODES;
@@ -54,6 +56,7 @@ public final class AureliaConfig {
 
     public static final ModConfigSpec.BooleanValue SURVIVAL_ENABLED;
     public static final ModConfigSpec.BooleanValue SURVIVAL_AUTO_COMBAT;
+    public static final ModConfigSpec.BooleanValue SURVIVAL_AUTO_RESPAWN;
     public static final ModConfigSpec.IntValue SURVIVAL_EAT_HUNGER_THRESHOLD;
     public static final ModConfigSpec.DoubleValue SURVIVAL_RETREAT_HEALTH_RATIO;
     public static final ModConfigSpec.DoubleValue SURVIVAL_COMBAT_RADIUS;
@@ -170,6 +173,14 @@ public final class AureliaConfig {
                 .comment("Default expiration time in seconds for POST /safety/request_confirmation prompts.")
                 .defineInRange("confirmationTimeoutSeconds", 60, 10, 600);
 
+        SAFETY_RESCUE_COOLDOWN_SECONDS = BUILDER
+                .comment("Cooldown in seconds between successful POST /action/rescue relocations (10 to 3600).")
+                .defineInRange("rescueCooldownSeconds", 120, 10, 3600);
+
+        SAFETY_RESCUE_COMBAT_LOCK_SECONDS = BUILDER
+                .comment("Seconds after taking damage during which POST /action/rescue is blocked to prevent combat escape (0 to 120).")
+                .defineInRange("rescueCombatLockSeconds", 10, 0, 120);
+
         SAFETY_RARE_ITEMS = BUILDER
                 .comment("Item registry IDs protected by the rare-item lock unless /aurelia trust is enabled or confirmed.")
                 .defineListAllowEmpty("rareItems", DEFAULT_RARE_ITEMS, () -> "minecraft:nether_star", obj -> obj instanceof String s && !s.isBlank());
@@ -197,6 +208,10 @@ public final class AureliaConfig {
         SURVIVAL_AUTO_COMBAT = BUILDER
                 .comment("Automatically engage nearby hostile mobs at 20 TPS. When false, Muse still defends herself against direct attackers.")
                 .define("autoCombat", true);
+
+        SURVIVAL_AUTO_RESPAWN = BUILDER
+                .comment("Automatically respawn Muse after the death animation. When false (default), Muse waits in awaiting_respawn until POST /action/respawn or /aurelia respawn.")
+                .define("autoRespawn", false);
 
         SURVIVAL_EAT_HUNGER_THRESHOLD = BUILDER
                 .comment("Food level (0-20) at or below which Muse automatically eats food from inventory.")
@@ -412,6 +427,14 @@ public final class AureliaConfig {
         return Math.clamp(SAFETY_CONFIRMATION_TIMEOUT_SECONDS.get(), 10, 600);
     }
 
+    public static int resolvedRescueCooldownSeconds() {
+        return Math.clamp(SAFETY_RESCUE_COOLDOWN_SECONDS.get(), 10, 3600);
+    }
+
+    public static int resolvedRescueCombatLockSeconds() {
+        return Math.clamp(SAFETY_RESCUE_COMBAT_LOCK_SECONDS.get(), 0, 120);
+    }
+
     public static Set<String> resolvedRareItems() {
         List<? extends String> raw = SAFETY_RARE_ITEMS.get();
         Set<String> result = new LinkedHashSet<>();
@@ -439,6 +462,10 @@ public final class AureliaConfig {
 
     public static boolean resolvedSurvivalAutoCombat() {
         return Boolean.TRUE.equals(SURVIVAL_AUTO_COMBAT.get());
+    }
+
+    public static boolean resolvedSurvivalAutoRespawn() {
+        return Boolean.TRUE.equals(SURVIVAL_AUTO_RESPAWN.get());
     }
 
     public static int resolvedEatHungerThreshold() {

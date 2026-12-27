@@ -34,7 +34,7 @@ public final class SyntheticPlayer extends ServerPlayer {
 
     private final IntSupplier maxChunkRadiusSupplier;
     private String displayUsername;
-    private boolean pendingRespawn = false;
+    private boolean awaitingRespawn = false;
     @Nullable
     private Vec3 pendingMotion = null;
 
@@ -107,20 +107,24 @@ public final class SyntheticPlayer extends ServerPlayer {
         this.deathTime++;
         boolean immediate = this.level().getGameRules().getBoolean(GameRules.RULE_DO_IMMEDIATE_RESPAWN);
         if (immediate || this.deathTime >= 20) {
-            this.pendingRespawn = true;
+            this.awaitingRespawn = true;
         }
     }
 
     /**
-     * Returns {@code true} once if the companion has finished dying and should be respawned by
-     * {@link CompanionSessionManager}.
+     * Returns {@code true} once the companion has finished dying and is waiting for respawn
+     * (either automatically when {@code [survival].autoRespawn = true} or via
+     * {@code POST /action/respawn} / {@code /aurelia respawn}).
      */
-    public boolean consumePendingRespawn() {
-        if (!pendingRespawn) {
-            return false;
-        }
-        pendingRespawn = false;
-        return true;
+    public boolean isAwaitingRespawn() {
+        return awaitingRespawn;
+    }
+
+    /**
+     * Explicitly marks the companion as awaiting respawn (e.g., if death screen state was entered).
+     */
+    public void markAwaitingRespawn() {
+        this.awaitingRespawn = true;
     }
 
     /**
@@ -132,7 +136,7 @@ public final class SyntheticPlayer extends ServerPlayer {
         this.deathTime = 0;
         this.hurtTime = 0;
         this.hurtDuration = 0;
-        this.pendingRespawn = false;
+        this.awaitingRespawn = false;
         this.setHealth(this.getMaxHealth());
         this.getFoodData().setFoodLevel(20);
         this.getFoodData().setSaturation(5.0F);
