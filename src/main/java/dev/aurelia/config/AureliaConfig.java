@@ -64,6 +64,13 @@ public final class AureliaConfig {
     public static final ModConfigSpec.IntValue KNOWLEDGE_MAX_TREE_DEPTH;
     public static final ModConfigSpec.BooleanValue KNOWLEDGE_CLIENT_SYNC_ENABLED;
 
+    public static final ModConfigSpec.BooleanValue SKILLS_ENABLED;
+    public static final ModConfigSpec.IntValue SKILLS_INSTRUCTIONS_PER_TICK;
+    public static final ModConfigSpec.LongValue SKILLS_MAX_TOTAL_INSTRUCTIONS;
+    public static final ModConfigSpec.IntValue SKILLS_DEFAULT_MAX_TICKS;
+    public static final ModConfigSpec.IntValue SKILLS_MAX_TRACE_STEPS;
+    public static final ModConfigSpec.IntValue SKILLS_MAX_CHAT_MESSAGES_PER_RUN;
+
     public static final ModConfigSpec SPEC;
 
     static {
@@ -207,6 +214,34 @@ public final class AureliaConfig {
 
         BUILDER.pop();
 
+        BUILDER.push("skills");
+
+        SKILLS_ENABLED = BUILDER
+                .comment("Enable the sandboxed Lua/Cobalt skill runtime and /skills/* REST endpoints.")
+                .define("enabled", true);
+
+        SKILLS_INSTRUCTIONS_PER_TICK = BUILDER
+                .comment("Maximum Cobalt Lua bytecode instructions executed per server tick before yielding cleanly.")
+                .defineInRange("instructionsPerTick", 50000, 1000, 500000);
+
+        SKILLS_MAX_TOTAL_INSTRUCTIONS = BUILDER
+                .comment("Hard cap on total Lua bytecode instructions executed during a single skill run.")
+                .defineInRange("maxTotalInstructions", 20000000L, 10000L, 500000000L);
+
+        SKILLS_DEFAULT_MAX_TICKS = BUILDER
+                .comment("Default wall-clock tick limit (at 20 TPS) for a single skill run.")
+                .defineInRange("defaultMaxTicks", 6000, 20, 72000);
+
+        SKILLS_MAX_TRACE_STEPS = BUILDER
+                .comment("Maximum number of recent host.* step-trace entries retained for skill_failed diagnostics.")
+                .defineInRange("maxTraceSteps", 50, 10, 200);
+
+        SKILLS_MAX_CHAT_MESSAGES_PER_RUN = BUILDER
+                .comment("Maximum number of host.chat() messages a single skill run may broadcast.")
+                .defineInRange("maxChatMessagesPerRun", 10, 0, 50);
+
+        BUILDER.pop();
+
         SPEC = BUILDER.build();
     }
 
@@ -326,5 +361,29 @@ public final class AureliaConfig {
 
     public static boolean resolvedKnowledgeClientSyncEnabled() {
         return Boolean.TRUE.equals(KNOWLEDGE_CLIENT_SYNC_ENABLED.get());
+    }
+
+    public static boolean resolvedSkillsEnabled() {
+        return Boolean.TRUE.equals(SKILLS_ENABLED.get());
+    }
+
+    public static int resolvedSkillsInstructionsPerTick() {
+        return Math.clamp(SKILLS_INSTRUCTIONS_PER_TICK.get(), 1000, 500000);
+    }
+
+    public static long resolvedSkillsMaxTotalInstructions() {
+        return Math.clamp(SKILLS_MAX_TOTAL_INSTRUCTIONS.get(), 10000L, 500000000L);
+    }
+
+    public static int resolvedSkillsDefaultMaxTicks() {
+        return Math.clamp(SKILLS_DEFAULT_MAX_TICKS.get(), 20, 72000);
+    }
+
+    public static int resolvedSkillsMaxTraceSteps() {
+        return Math.clamp(SKILLS_MAX_TRACE_STEPS.get(), 10, 200);
+    }
+
+    public static int resolvedSkillsMaxChatMessagesPerRun() {
+        return Math.clamp(SKILLS_MAX_CHAT_MESSAGES_PER_RUN.get(), 0, 50);
     }
 }

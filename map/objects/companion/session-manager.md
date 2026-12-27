@@ -5,7 +5,7 @@ description: Central orchestrator owning the synthetic player lifecycle, 20 TPS 
 cluster: companion
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-26 (m10-lua-skill-runtime)
 entity: src/main/java/dev/aurelia/player/CompanionSessionManager.java
 ---
 
@@ -19,9 +19,9 @@ Consolidating subsystem instantiation and tick ordering in one per-server coordi
 
 ## Shape
 
-- Constructs and owns `CompanionCoopHandler`, `ConfirmationManager`, `SafetyGuard`, `FlightHierarchy`, `SpellRegistry`, `TeleportRegistry` (with `NativeTeleportProvider`), `LocomotionController`, `ActionRunner`, `SurvivalReflexController`, `CombatController`, `WorldMemoryStore`, `UnifiedStorageService`, and `UpgradeUiProvider.Registry` (`CompanionSessionManager.java:108-219`).
+- Constructs and owns `CompanionCoopHandler`, `ConfirmationManager`, `SafetyGuard`, `FlightHierarchy`, `SpellRegistry`, `TeleportRegistry` (with `NativeTeleportProvider`), `LocomotionController`, `ActionRunner`, `SurvivalReflexController`, `CombatController`, `WorldMemoryStore`, `UnifiedStorageService`, `UpgradeUiProvider.Registry`, `AutonomyIdleTracker`, `OpportunitySnapshotBuilder`, and `SkillStore` (`config/aurelia/skills/`).
 - Exposes `providerContext()` for `AdapterRegistry.bindProviders(...)` (`CompanionSessionManager.java:226-236`).
-- Drives lifecycle (`join`, `leave`, `onServerTick`, `onRealPlayerLoggedIn`, `onRealPlayerChat`, `onEntityInteract`, `onLivingDamage`, `onLivingDeath`), `/muse tp`/`unstuck` (`SafeSpotFinder`), `captureWorldState`, and all action/storage/memory/adapter entrypoints (`CompanionSessionManager.java:263-1250`).
+- Drives lifecycle (`join`, `leave`, `onServerTick`, `onRealPlayerLoggedIn`, `onRealPlayerChat`, `onEntityInteract`, `onLivingDamage`, `onLivingDeath`), `/muse tp`/`unstuck` (`SafeSpotFinder`), `captureWorldState`, and all action/storage/memory/adapter/skill (`saveSkill`, `listSkills`, `runSkill`, `stopActiveSkill`) entrypoints.
 
 Citations: `src/main/java/dev/aurelia/player/CompanionSessionManager.java:98-237`, `src/main/java/dev/aurelia/player/CompanionSessionManager.java:412-465`, `src/main/java/dev/aurelia/player/CompanionSessionManager.java:1660-1739`
 

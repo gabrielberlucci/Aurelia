@@ -1,11 +1,11 @@
 ---
 type: object
 title: BrainBridgeServer
-description: Embedded JDK 21 virtual-thread HTTP/OpenAPI server exposing 33 routes to Muse
+description: Embedded JDK 21 virtual-thread HTTP/OpenAPI server exposing 36 routes to Muse
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-26 (m09-quests-apotheosis-autonomy)
+verified: 2026-12-26 (m10-lua-skill-runtime)
 entity: src/main/java/dev/aurelia/bridge/BrainBridgeServer.java
 ---
 
@@ -21,7 +21,7 @@ Zero external HTTP dependencies avoid shadowing conflicts in ~925-mod packs; vir
 
 - Enforces `X-Muse-Api-Key` on every route except `GET /health` (`BrainBridgeServer.java:144-160`), with 1 MiB max body size (`MAX_BODY_BYTES`) and 1–25s long-poll cap (`BrainBridgeServer.java:42-46`).
 - Serves `GET /openapi.yaml` directly from classpath resource `/openapi/aurelia-openapi.yaml` (`BrainBridgeServer.java:47,162-168`).
-- Routes 33 HTTP paths in `handleRequest`: health, openapi, session join/leave, events/wait (with `include_snapshot` and partner-mode `opportunity_snapshot`), chat/send, identity, adapters list/call, autonomy, world state/scan, safety confirmation, 10 `/action/*` routes, memory/world GET+POST, storage/search, container inspect/transfer, 4 `/knowledge/*` routes, and 3 `/quests/*` routes (chapters, progress, claim). The 3 read-only knowledge endpoints and `include_storage: false` tree calls execute lock-free off the server tick thread.
+- Routes 36 HTTP paths in `handleRequest`: health, openapi (`0.7.0`), session join/leave, events/wait (with `include_snapshot` and partner-mode `opportunity_snapshot`), chat/send, identity, adapters list/call, autonomy, world state/scan, safety confirmation, 10 `/action/*` routes, memory/world GET+POST (including `skill_state`), storage/search, container inspect/transfer, 4 `/knowledge/*` routes, 3 `/quests/*` routes (chapters, progress, claim), and 3 `/skills/*` routes (`POST /skills/save`, `GET /skills/list`, `POST /skills/run`). The 3 read-only knowledge endpoints and `include_storage: false` tree calls execute lock-free off the server tick thread.
 - `ServerExecutor` (`ServerExecutor.java:10-46`) abstracts `MinecraftServer::execute` vs `ServerExecutor.direct` in tests.
 
 Citations: `src/main/java/dev/aurelia/bridge/BrainBridgeServer.java:40-367`, `src/main/java/dev/aurelia/bridge/ServerExecutor.java:10-46`, `src/main/resources/openapi/aurelia-openapi.yaml:1`

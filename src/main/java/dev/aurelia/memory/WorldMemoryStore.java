@@ -42,6 +42,9 @@ public final class WorldMemoryStore {
     public static final int MAX_NOTES = 200;
     public static final int MAX_NOTE_KEY_LENGTH = 128;
     public static final int MAX_NOTE_VALUE_LENGTH = 2048;
+    public static final int MAX_SKILL_STATE_ENTRIES = 256;
+    public static final int MAX_SKILL_STATE_VALUE_BYTES = 16_384;
+    public static final int MAX_SKILL_STATE_KEY_LENGTH = 128;
 
     private static final System.Logger LOGGER = System.getLogger("aurelia-memory");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().serializeNulls().create();
@@ -52,6 +55,7 @@ public final class WorldMemoryStore {
     private final Map<String, ChestEntry> chests = new LinkedHashMap<>();
     private final List<DeathEntry> deathHistory = new ArrayList<>();
     private final Map<String, String> notes = new LinkedHashMap<>();
+    private final Map<String, Map<String, JsonElement>> skillState = new LinkedHashMap<>();
     private boolean dirty = false;
 
     public WorldMemoryStore(Path filePath) {
@@ -443,6 +447,107 @@ public final class WorldMemoryStore {
         return false;
     }
 
+    // --- Per-world Skill State (scoped by skill_id -> key -> JSON value) ---
+
+    public synchronized Optional<JsonElement> getSkillState(String skillId, String key) {
+        if (skillId == null || skillId.isBlank() || key == null || key.isBlank()) {
+            return Optional.empty();
+        }
+        Map<String, JsonElement> scope = skillState.get(normalizeKey(skillId));
+        if (scope == null) {
+            return Optional.empty();
+        }
+        JsonElement val = scope.get(key.trim());
+        return val == null || val.isJsonNull() ? Optional.empty() : Optional.of(val.deepCopy());
+    }
+
+    public synchronized void setSkillState(String skillId, String key, JsonElement value) {
+        if (skillId == null || skillId.isBlank()) {
+            throw new IllegalArgumentException("skill_id must not be blank");
+        }
+        if (key == null || key.isBlank()) {
+            throw new IllegalArgumentException("skill_state key must not be blank");
+        }
+        String normSkill = normalizeKey(skillId);
+        String trimmedKey = key.trim();
+        if (normSkill.length() > 64) {
+            throw new IllegalArgumentException("skill_id must be at most 64 characters");
+        }
+        if (trimmedKey.length() > MAX_SKILL_STATE_KEY_LENGTH) {
+            throw new IllegalArgumentException("skill_state key must be at most " + MAX_SKILL_STATE_KEY_LENGTH + " characters");
+        }
+        if (value == null || value.isJsonNull()) {
+            clearSkillState(normSkill, trimmedKey);
+            return;
+        }
+        byte[] encoded = GSON.toJson(value).getBytes(StandardCharsets.UTF_8);
+        if (encoded.length > MAX_SKILL_STATE_VALUE_BYTES) {
+            throw new IllegalArgumentException("skill_state value exceeds maximum size of " + MAX_SKILL_STATE_VALUE_BYTES + " bytes");
+        }
+
+        Map<String, JsonElement> scope = skillState.get(normSkill);
+        boolean alreadyExists = scope != null && scope.containsKey(trimmedKey);
+        if (!alreadyExists && totalSkillStateEntries() >= MAX_SKILL_STATE_ENTRIES) {
+            throw new IllegalArgumentException("Maximum skill_state entries limit reached (" + MAX_SKILL_STATE_ENTRIES + ")");
+        }
+        skillState.computeIfAbsent(normSkill, k -> new LinkedHashMap<>()).put(trimmedKey, value.deepCopy());
+        dirty = true;
+        saveNow();
+    }
+
+    public synchronized boolean clearSkillState(String skillId, String key) {
+        if (skillId == null || skillId.isBlank()) {
+            if (skillState.isEmpty()) {
+                return false;
+            }
+            skillState.clear();
+            dirty = true;
+            saveNow();
+            return true;
+        }
+        String normSkill = normalizeKey(skillId);
+        Map<String, JsonElement> scope = skillState.get(normSkill);
+        if (scope == null) {
+            return false;
+        }
+        if (key == null || key.isBlank()) {
+            skillState.remove(normSkill);
+            dirty = true;
+            saveNow();
+            return true;
+        }
+        JsonElement removed = scope.remove(key.trim());
+        if (removed != null) {
+            if (scope.isEmpty()) {
+                skillState.remove(normSkill);
+            }
+            dirty = true;
+            saveNow();
+            return true;
+        }
+        return false;
+    }
+
+    public synchronized Map<String, Map<String, Object>> listSkillState() {
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        for (Map.Entry<String, Map<String, JsonElement>> scope : skillState.entrySet()) {
+            Map<String, Object> entries = new LinkedHashMap<>();
+            for (Map.Entry<String, JsonElement> kv : scope.getValue().entrySet()) {
+                entries.put(kv.getKey(), jsonToPlainJava(kv.getValue()));
+            }
+            out.put(scope.getKey(), entries);
+        }
+        return out;
+    }
+
+    public synchronized int totalSkillStateEntries() {
+        int count = 0;
+        for (Map<String, JsonElement> scope : skillState.values()) {
+            count += scope.size();
+        }
+        return count;
+    }
+
     // --- Wire response serialization ---
 
     public synchronized Map<String, Object> toResponseMap(String sectionFilter, String dimensionFilter) {
@@ -490,6 +595,9 @@ public final class WorldMemoryStore {
         if (all || "notes".equals(section)) {
             root.put("notes", new LinkedHashMap<>(notes));
         }
+        if (all || "skill_state".equals(section)) {
+            root.put("skill_state", listSkillState());
+        }
 
         return root;
     }
@@ -524,6 +632,16 @@ public final class WorldMemoryStore {
             notesObj.addProperty(entry.getKey(), entry.getValue());
         }
         root.add("notes", notesObj);
+
+        JsonObject skillStateObj = new JsonObject();
+        for (Map.Entry<String, Map<String, JsonElement>> scope : skillState.entrySet()) {
+            JsonObject scopeObj = new JsonObject();
+            for (Map.Entry<String, JsonElement> kv : scope.getValue().entrySet()) {
+                scopeObj.add(kv.getKey(), kv.getValue().deepCopy());
+            }
+            skillStateObj.add(scope.getKey(), scopeObj);
+        }
+        root.add("skill_state", skillStateObj);
         return root;
     }
 
@@ -675,6 +793,36 @@ public final class WorldMemoryStore {
                 }
             }
         }
+
+        if (root.has("skill_state") && root.get("skill_state").isJsonObject()) {
+            int total = 0;
+            for (Map.Entry<String, JsonElement> scopeEntry : root.getAsJsonObject("skill_state").entrySet()) {
+                if (total >= MAX_SKILL_STATE_ENTRIES) {
+                    break;
+                }
+                if (!scopeEntry.getValue().isJsonObject()) {
+                    continue;
+                }
+                String normSkill = normalizeKey(scopeEntry.getKey());
+                Map<String, JsonElement> scopeMap = new LinkedHashMap<>();
+                for (Map.Entry<String, JsonElement> kv : scopeEntry.getValue().getAsJsonObject().entrySet()) {
+                    if (total >= MAX_SKILL_STATE_ENTRIES) {
+                        break;
+                    }
+                    if (kv.getValue() == null || kv.getValue().isJsonNull()) {
+                        continue;
+                    }
+                    byte[] encoded = GSON.toJson(kv.getValue()).getBytes(StandardCharsets.UTF_8);
+                    if (encoded.length <= MAX_SKILL_STATE_VALUE_BYTES) {
+                        scopeMap.put(kv.getKey(), kv.getValue().deepCopy());
+                        total++;
+                    }
+                }
+                if (!scopeMap.isEmpty()) {
+                    skillState.put(normSkill, scopeMap);
+                }
+            }
+        }
     }
 
     private void evictOldestChest() {
@@ -697,7 +845,46 @@ public final class WorldMemoryStore {
         chests.clear();
         deathHistory.clear();
         notes.clear();
+        skillState.clear();
         dirty = false;
+    }
+
+    private static Object jsonToPlainJava(JsonElement elem) {
+        if (elem == null || elem.isJsonNull()) {
+            return null;
+        }
+        if (elem.isJsonPrimitive()) {
+            var p = elem.getAsJsonPrimitive();
+            if (p.isBoolean()) {
+                return p.getAsBoolean();
+            }
+            if (p.isNumber()) {
+                double d = p.getAsDouble();
+                if (Double.isFinite(d) && Math.floor(d) == d && d >= Integer.MIN_VALUE && d <= Integer.MAX_VALUE) {
+                    return (int) d;
+                }
+                if (Double.isFinite(d) && Math.floor(d) == d && d >= Long.MIN_VALUE && d <= Long.MAX_VALUE) {
+                    return p.getAsLong();
+                }
+                return d;
+            }
+            return p.getAsString();
+        }
+        if (elem.isJsonArray()) {
+            List<Object> list = new ArrayList<>();
+            for (JsonElement child : elem.getAsJsonArray()) {
+                list.add(jsonToPlainJava(child));
+            }
+            return list;
+        }
+        if (elem.isJsonObject()) {
+            Map<String, Object> map = new LinkedHashMap<>();
+            for (Map.Entry<String, JsonElement> entry : elem.getAsJsonObject().entrySet()) {
+                map.put(entry.getKey(), jsonToPlainJava(entry.getValue()));
+            }
+            return map;
+        }
+        return elem.toString();
     }
 
     private void backupCorruptFile() {

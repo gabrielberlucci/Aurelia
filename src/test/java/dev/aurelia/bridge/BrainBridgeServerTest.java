@@ -7,6 +7,8 @@ import dev.aurelia.autonomy.OpportunityItem;
 import dev.aurelia.autonomy.OpportunityPolicy;
 import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.WorldStateSerializer;
+import dev.aurelia.skills.LuaStaticValidator;
+import dev.aurelia.skills.SkillRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -492,6 +494,67 @@ class BrainBridgeServerTest {
                 );
                 state.setLatestOpportunitySnapshot(snap);
                 return snap.toResponseMap();
+            }
+
+            @Override
+            public Map<String, Object> saveSkill(BridgeState.SkillSaveRequest request) {
+                SkillRecord.ValidationResult val = LuaStaticValidator.validate(request.source(), request.skillId());
+                if (!val.ok()) {
+                    Map<String, Object> err = new java.util.LinkedHashMap<>();
+                    err.put("ok", false);
+                    err.put("code", "validation_failed");
+                    err.put("error", "Lua skill failed static validation");
+                    err.putAll(val.toResponseMap());
+                    err.put("ok", false);
+                    return err;
+                }
+                return Map.of(
+                        "ok", true,
+                        "skill", Map.of("skill_id", request.skillId(), "mod_id", request.modId(), "mod_version", request.modVersion()),
+                        "warnings", val.toResponseMap().get("warnings")
+                );
+            }
+
+            @Override
+            public Map<String, Object> listSkills(BridgeState.SkillListRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "enabled", true,
+                        "count", 1,
+                        "total_saved", 1,
+                        "skills", List.of(Map.of("skill_id", "demo_skill", "mod_id", "vanilla", "mod_version", "*", "compatible", true)),
+                        "include_source", request.includeSource(),
+                        "compatible_only", request.compatibleOnly()
+                );
+            }
+
+            @Override
+            public Map<String, Object> runSkill(BridgeState.SkillRunRequest request) {
+                if (request.source() != null) {
+                    SkillRecord.ValidationResult val = LuaStaticValidator.validate(request.source());
+                    if (request.dryValidateOnly()) {
+                        Map<String, Object> out = new java.util.LinkedHashMap<>(val.toResponseMap());
+                        out.put("dry_validate_only", true);
+                        return out;
+                    }
+                    if (!val.ok()) {
+                        Map<String, Object> err = new java.util.LinkedHashMap<>();
+                        err.put("ok", false);
+                        err.put("code", "validation_failed");
+                        err.put("error", "Lua skill failed static validation");
+                        err.putAll(val.toResponseMap());
+                        err.put("ok", false);
+                        return err;
+                    }
+                }
+                return Map.of(
+                        "ok", true,
+                        "run_id", "skill-1",
+                        "action_id", "act-10",
+                        "skill_id", request.skillId() != null ? request.skillId() : "inline",
+                        "type", "skill_run",
+                        "status", "skill:demo"
+                );
             }
         };
 
@@ -1524,5 +1587,110 @@ class BrainBridgeServerTest {
         );
         assertEquals(200, offResp.statusCode());
         assertTrue(JsonParser.parseString(offResp.body()).getAsJsonObject().get("opportunity_snapshot").isJsonNull());
+    }
+
+    @Test
+    void skillsEndpointsValidateSaveListRunAndSupportSkillStateMemory() throws Exception {
+        // OpenAPI serves 0.7.0 with /skills/* paths
+        HttpResponse<String> openApi = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/openapi.yaml"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, openApi.statusCode());
+        assertTrue(openApi.body().contains("version: 0.7.0"));
+        assertTrue(openApi.body().contains("/skills/save:"));
+        assertTrue(openApi.body().contains("/skills/list:"));
+        assertTrue(openApi.body().contains("/skills/run:"));
+
+        // Invalid forbidden Lua source rejected with HTTP 400 + validation_errors
+        String badSaveBody = "{\"skill_id\":\"bad_skill\",\"source\":\"function run(p)\\n  os.execute('x')\\n  return { ok = true }\\nend\"}";
+        HttpResponse<String> badSave = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/skills/save"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString(badSaveBody))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badSave.statusCode());
+        JsonObject badSaveJson = JsonParser.parseString(badSave.body()).getAsJsonObject();
+        assertEquals("validation_failed", badSaveJson.get("code").getAsString());
+        assertTrue(badSaveJson.getAsJsonArray("validation_errors").size() >= 1);
+
+        // Valid save succeeds with HTTP 200
+        String goodSaveBody = "{\"skill_id\":\"demo_skill\",\"mod_id\":\"vanilla\",\"mod_version\":\"*\",\"source\":\"function run(p)\\n  return { ok = true, summary = 'hi' }\\nend\"}";
+        HttpResponse<String> goodSave = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/skills/save"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString(goodSaveBody))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, goodSave.statusCode());
+        assertTrue(JsonParser.parseString(goodSave.body()).getAsJsonObject().get("ok").getAsBoolean());
+
+        // GET /skills/list
+        HttpResponse<String> listResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/skills/list?compatible_only=true&include_source=false"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, listResp.statusCode());
+        assertEquals(1, JsonParser.parseString(listResp.body()).getAsJsonObject().get("count").getAsInt());
+
+        // POST /skills/run dry_validate_only + valid run + invalid run
+        HttpResponse<String> dryResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/skills/run"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"source\":\"function run(p) return { ok = true } end\",\"dry_validate_only\":true}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, dryResp.statusCode());
+        assertTrue(JsonParser.parseString(dryResp.body()).getAsJsonObject().get("dry_validate_only").getAsBoolean());
+
+        HttpResponse<String> badRun = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/skills/run"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"source\":\"function run(p) host.fake_method() end\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badRun.statusCode());
+
+        HttpResponse<String> goodRun = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/skills/run"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"skill_id\":\"demo_skill\",\"params\":{\"n\":1}}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, goodRun.statusCode());
+        assertEquals("skill-1", JsonParser.parseString(goodRun.body()).getAsJsonObject().get("run_id").getAsString());
+
+        // GET/POST /memory/world with section=skill_state
+        HttpResponse<String> getSkillState = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/memory/world?section=skill_state"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, getSkillState.statusCode());
+        assertEquals("skill_state", JsonParser.parseString(getSkillState.body()).getAsJsonObject().get("section").getAsString());
+
+        HttpResponse<String> postSkillState = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/memory/world"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"section\":\"skill_state\",\"op\":\"set\",\"skill_id\":\"demo_skill\",\"key\":\"cursor\",\"value\":{\"idx\":2}}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, postSkillState.statusCode());
+        assertEquals("set_skill_state", JsonParser.parseString(postSkillState.body()).getAsJsonObject().get("action").getAsString());
     }
 }

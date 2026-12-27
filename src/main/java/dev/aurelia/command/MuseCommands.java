@@ -66,6 +66,14 @@ public final class MuseCommands {
                                 .then(Commands.literal("rebuild")
                                         .requires(src -> src.hasPermission(2))
                                         .executes(context -> executeKnowledgeRebuild(context.getSource(), knowledgeSupplier.get()))))
+                        .then(Commands.literal("skills")
+                                .executes(context -> executeSkillsStatus(context.getSource(), sessionSupplier.get()))
+                                .then(Commands.literal("list")
+                                        .executes(context -> executeSkillsList(context.getSource(), sessionSupplier.get())))
+                                .then(Commands.literal("status")
+                                        .executes(context -> executeSkillsStatus(context.getSource(), sessionSupplier.get())))
+                                .then(Commands.literal("stop")
+                                        .executes(context -> executeSkillsStop(context.getSource(), sessionSupplier.get()))))
                         .then(Commands.literal("autonomy")
                                 .then(Commands.literal("snapshot")
                                         .executes(context -> executeAutonomySnapshot(
@@ -169,6 +177,76 @@ public final class MuseCommands {
         }
         service.startAsync(true);
         source.sendSuccess(() -> Component.literal("[Aurelia] Started asynchronous modpack knowledge rebuild."), true);
+        return 1;
+    }
+
+    private static int executeSkillsList(CommandSourceStack source, CompanionSessionManager session) {
+        if (session == null) {
+            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            return 0;
+        }
+        List<String> ids = session.listSavedSkillIds();
+        if (ids.isEmpty()) {
+            source.sendSuccess(() -> Component.literal("[Aurelia] Global skills: 0 saved."), false);
+            return 1;
+        }
+        source.sendSuccess(
+                () -> Component.literal("[Aurelia] Global skills (" + ids.size() + "): " + String.join(", ", ids)),
+                false
+        );
+        return 1;
+    }
+
+    private static int executeSkillsStatus(CommandSourceStack source, CompanionSessionManager session) {
+        if (session == null) {
+            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            return 0;
+        }
+        Map<String, Object> active = session.activeSkillRunSummary();
+        if (active != null) {
+            String msg = String.format(
+                    "[Aurelia] Active skill: %s (run=%s, status=%s, ticks=%s, instructions=%s, steps=%s)",
+                    active.get("skill_id"),
+                    active.get("run_id"),
+                    active.get("status"),
+                    active.get("ticks"),
+                    active.get("instructions"),
+                    active.get("steps")
+            );
+            source.sendSuccess(() -> Component.literal(msg), false);
+            return 1;
+        }
+        Map<String, Object> last = session.lastSkillRunSummary();
+        if (last != null) {
+            String msg = String.format(
+                    "[Aurelia] No active skill. Last run: %s (%s, ticks=%s, instructions=%s) — %s",
+                    last.get("run_id"),
+                    last.get("status"),
+                    last.get("ticks"),
+                    last.get("instructions"),
+                    last.get("summary_or_error")
+            );
+            source.sendSuccess(() -> Component.literal(msg), false);
+            return 1;
+        }
+        source.sendSuccess(() -> Component.literal("[Aurelia] No active skill and no previous skill runs this session."), false);
+        return 1;
+    }
+
+    private static int executeSkillsStop(CommandSourceStack source, CompanionSessionManager session) {
+        if (session == null) {
+            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            return 0;
+        }
+        Map<String, Object> res = session.stopActiveSkill();
+        if (Boolean.TRUE.equals(res.get("stopped"))) {
+            source.sendSuccess(
+                    () -> Component.literal("[Aurelia] Stopped active skill " + res.get("skill_id") + " (action=" + res.get("action_id") + ")."),
+                    true
+            );
+            return 1;
+        }
+        source.sendSuccess(() -> Component.literal("[Aurelia] No active skill is currently running."), false);
         return 1;
     }
 

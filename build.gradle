@@ -40,6 +40,14 @@ repositories {
             includeGroup 'net.blay09.mods'
         }
     }
+    maven {
+        name = 'SquidDev Maven'
+        url = 'https://squiddev.cc/maven/'
+        content {
+            includeGroup 'cc.tweaked'
+            includeGroup 'org.squiddev'
+        }
+    }
     exclusiveContent {
         forRepository {
             maven {
@@ -82,6 +90,10 @@ neoForge {
 }
 
 dependencies {
+    implementation 'cc.tweaked:cobalt:0.9.3'
+    jarJar 'cc.tweaked:cobalt:0.9.3'
+    additionalRuntimeClasspath 'cc.tweaked:cobalt:0.9.3'
+
     compileOnly 'dev.ftb.mods:ftb-teams-neoforge:2101.1.12'
     compileOnly 'dev.ftb.mods:ftb-chunks-neoforge:2101.1.25'
     compileOnly 'dev.ftb.mods:ftb-quests-neoforge:2101.1.42'

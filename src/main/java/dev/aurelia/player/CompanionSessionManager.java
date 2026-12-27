@@ -35,10 +35,18 @@ import dev.aurelia.provider.UpgradeUiProvider;
 import dev.aurelia.safety.ConfirmationManager;
 import dev.aurelia.safety.PlayerBlockTracker;
 import dev.aurelia.safety.SafetyGuard;
+import dev.aurelia.skills.LuaSandboxEngine;
+import dev.aurelia.skills.LuaStaticValidator;
+import dev.aurelia.skills.MinecraftSkillHostBridge;
+import dev.aurelia.skills.SkillRecord;
+import dev.aurelia.skills.SkillRunAction;
+import dev.aurelia.skills.SkillStore;
 import dev.aurelia.storage.BaseChestIndexer;
 import dev.aurelia.storage.ContainerInspector;
 import dev.aurelia.storage.UnifiedStorageService;
 import dev.aurelia.survival.SurvivalReflexController;
+import net.neoforged.fml.ModList;
+import net.neoforged.neoforgespi.language.IModInfo;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -88,9 +96,11 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
 import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -131,6 +141,14 @@ public final class CompanionSessionManager {
     private final IntSupplier maxScanRadiusSupplier;
     private final AutonomyIdleTracker autonomyIdleTracker;
     private final OpportunitySnapshotBuilder opportunitySnapshotBuilder;
+    private final SkillStore skillStore;
+    private final BooleanSupplier skillsEnabledSupplier;
+    private final IntSupplier skillsInstructionsPerTickSupplier;
+    private final LongSupplier skillsMaxTotalInstructionsSupplier;
+    private final IntSupplier skillsDefaultMaxTicksSupplier;
+    private final IntSupplier skillsMaxTraceStepsSupplier;
+    private final IntSupplier skillsMaxChatMessagesSupplier;
+    private final AtomicInteger nextSkillRunId = new AtomicInteger(0);
 
     @Nullable
     private SyntheticPlayer activePlayer;
@@ -138,12 +156,15 @@ public final class CompanionSessionManager {
     private SyntheticConnection activeConnection;
     @Nullable
     private volatile WorldStateSerializer.LastDeathData lastDeath;
+    @Nullable
+    private volatile SkillRecord.LastRunSummary lastSkillRun;
 
     public CompanionSessionManager(
             MinecraftServer server,
             IdentityStore identityStore,
             BridgeState bridgeState,
             AdapterRegistry adapterRegistry,
+            Path skillsDirectory,
             IntSupplier maxChunkRadiusSupplier,
             IntSupplier nearbyScanRadiusSupplier,
             IntSupplier bedSearchRadiusSupplier,
@@ -160,7 +181,13 @@ public final class CompanionSessionManager {
             BooleanSupplier preferNewFoodsSupplier,
             IntSupplier idleSnapshotSecondsSupplier,
             IntSupplier snapshotCooldownSecondsSupplier,
-            IntSupplier maxOpportunitiesSupplier
+            IntSupplier maxOpportunitiesSupplier,
+            BooleanSupplier skillsEnabledSupplier,
+            IntSupplier skillsInstructionsPerTickSupplier,
+            LongSupplier skillsMaxTotalInstructionsSupplier,
+            IntSupplier skillsDefaultMaxTicksSupplier,
+            IntSupplier skillsMaxTraceStepsSupplier,
+            IntSupplier skillsMaxChatMessagesSupplier
     ) {
         this.server = Objects.requireNonNull(server, "server");
         this.identityStore = Objects.requireNonNull(identityStore, "identityStore");
@@ -239,6 +266,14 @@ public final class CompanionSessionManager {
                 preferNewFoodsSupplier,
                 Objects.requireNonNull(maxOpportunitiesSupplier, "maxOpportunitiesSupplier")
         );
+        this.skillStore = new SkillStore(Objects.requireNonNull(skillsDirectory, "skillsDirectory"));
+        this.skillStore.load();
+        this.skillsEnabledSupplier = Objects.requireNonNull(skillsEnabledSupplier, "skillsEnabledSupplier");
+        this.skillsInstructionsPerTickSupplier = Objects.requireNonNull(skillsInstructionsPerTickSupplier, "skillsInstructionsPerTickSupplier");
+        this.skillsMaxTotalInstructionsSupplier = Objects.requireNonNull(skillsMaxTotalInstructionsSupplier, "skillsMaxTotalInstructionsSupplier");
+        this.skillsDefaultMaxTicksSupplier = Objects.requireNonNull(skillsDefaultMaxTicksSupplier, "skillsDefaultMaxTicksSupplier");
+        this.skillsMaxTraceStepsSupplier = Objects.requireNonNull(skillsMaxTraceStepsSupplier, "skillsMaxTraceStepsSupplier");
+        this.skillsMaxChatMessagesSupplier = Objects.requireNonNull(skillsMaxChatMessagesSupplier, "skillsMaxChatMessagesSupplier");
     }
 
     public TeleportRegistry teleportRegistry() {
@@ -997,6 +1032,28 @@ public final class CompanionSessionManager {
                 );
                 body.put("reloaded", true);
             }
+            case "set_skill_state" -> {
+                worldMemoryStore.setSkillState(request.skillId(), request.key(), request.jsonValue());
+                body.put("section", "skill_state");
+                body.put("op", "set");
+                body.put("skill_id", request.skillId());
+                body.put("key", request.key());
+            }
+            case "delete_skill_state" -> {
+                boolean deleted = worldMemoryStore.clearSkillState(request.skillId(), request.key());
+                body.put("section", "skill_state");
+                body.put("op", "delete");
+                body.put("skill_id", request.skillId());
+                body.put("key", request.key());
+                body.put("deleted", deleted);
+            }
+            case "clear_skill_state" -> {
+                boolean cleared = worldMemoryStore.clearSkillState(request.skillId(), null);
+                body.put("section", "skill_state");
+                body.put("op", "clear");
+                body.put("skill_id", request.skillId());
+                body.put("cleared", cleared);
+            }
             default -> throw new IllegalArgumentException("Unsupported memory action: " + action);
         }
         return body;
@@ -1084,6 +1141,241 @@ public final class CompanionSessionManager {
         body.put("type", result.type());
         body.put("event_id", result.eventId());
         return body;
+    }
+
+    // --- Sandboxed Lua/Cobalt Skill Runtime ---
+
+    /**
+     * Executes {@code POST /skills/save}.
+     */
+    public Map<String, Object> saveSkill(BridgeState.SkillSaveRequest request) {
+        if (!skillsEnabledSupplier.getAsBoolean()) {
+            Map<String, Object> disabled = new LinkedHashMap<>();
+            disabled.put("ok", false);
+            disabled.put("code", "skills_disabled");
+            disabled.put("error", "Lua skill runtime is disabled in aurelia-common.toml ([skills].enabled = false)");
+            return disabled;
+        }
+        SkillRecord.ValidationResult validation = LuaStaticValidator.validate(request.source(), request.skillId());
+        if (!validation.ok()) {
+            Map<String, Object> err = new LinkedHashMap<>();
+            err.put("ok", false);
+            err.put("code", "validation_failed");
+            err.put("error", "Lua skill failed static validation");
+            err.putAll(validation.toResponseMap());
+            err.put("ok", false);
+            return err;
+        }
+
+        SkillRecord.StoredSkill saved = skillStore.save(new SkillRecord.SkillSaveInput(
+                request.skillId(),
+                request.modId(),
+                request.modVersion(),
+                request.title(),
+                request.description(),
+                request.source(),
+                request.tags(),
+                request.paramsSchema()
+        ));
+        Map<String, String> loadedMods = loadedModsMap();
+        boolean compatible = SkillStore.isCompatible(saved.modId(), saved.modVersion(), loadedMods);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("skill", saved.toResponseMap(false, compatible));
+        body.put("warnings", validation.toResponseMap().get("warnings"));
+        body.put("source_bytes", validation.sourceBytes());
+        body.put("line_count", validation.lineCount());
+        return body;
+    }
+
+    /**
+     * Executes {@code GET /skills/list}.
+     */
+    public Map<String, Object> listSkills(BridgeState.SkillListRequest request) {
+        Map<String, String> loadedMods = loadedModsMap();
+        List<SkillRecord.StoredSkill> matched = skillStore.list(
+                request.modId(),
+                request.modVersion(),
+                request.tag(),
+                request.compatibleOnly(),
+                loadedMods,
+                request.skillId()
+        );
+        List<Map<String, Object>> skillMaps = new ArrayList<>(matched.size());
+        for (SkillRecord.StoredSkill s : matched) {
+            boolean compat = SkillStore.isCompatible(s.modId(), s.modVersion(), loadedMods);
+            skillMaps.add(s.toResponseMap(request.includeSource(), compat));
+        }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("enabled", skillsEnabledSupplier.getAsBoolean());
+        body.put("count", skillMaps.size());
+        body.put("total_saved", skillStore.size());
+        body.put("skills", skillMaps);
+        body.put("active_run", activeSkillRunSummary());
+        body.put("last_run", lastSkillRunSummary());
+        return body;
+    }
+
+    /**
+     * Executes {@code POST /skills/run}.
+     */
+    public Map<String, Object> runSkill(BridgeState.SkillRunRequest request) {
+        if (!skillsEnabledSupplier.getAsBoolean()) {
+            Map<String, Object> disabled = new LinkedHashMap<>();
+            disabled.put("ok", false);
+            disabled.put("code", "skills_disabled");
+            disabled.put("error", "Lua skill runtime is disabled in aurelia-common.toml ([skills].enabled = false)");
+            return disabled;
+        }
+
+        String resolvedSkillId = request.skillId();
+        String resolvedSource = request.source();
+        if (resolvedSource == null || resolvedSource.isBlank()) {
+            if (resolvedSkillId == null || resolvedSkillId.isBlank()) {
+                throw new IllegalArgumentException("Either skill_id or source is required");
+            }
+            String requestedId = resolvedSkillId;
+            SkillRecord.StoredSkill stored = skillStore.get(requestedId)
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown skill_id: " + requestedId));
+            resolvedSkillId = stored.skillId();
+            resolvedSource = stored.source();
+        } else if (resolvedSkillId == null || resolvedSkillId.isBlank()) {
+            resolvedSkillId = "inline";
+        } else {
+            resolvedSkillId = SkillStore.normalizeSkillId(resolvedSkillId);
+        }
+
+        SkillRecord.ValidationResult validation = LuaStaticValidator.validate(resolvedSource);
+        if (request.dryValidateOnly()) {
+            Map<String, Object> body = new LinkedHashMap<>(validation.toResponseMap());
+            body.put("dry_validate_only", true);
+            body.put("skill_id", resolvedSkillId);
+            return body;
+        }
+        if (!validation.ok()) {
+            Map<String, Object> err = new LinkedHashMap<>();
+            err.put("ok", false);
+            err.put("code", "validation_failed");
+            err.put("error", "Lua skill failed static validation");
+            err.put("skill_id", resolvedSkillId);
+            err.putAll(validation.toResponseMap());
+            err.put("ok", false);
+            return err;
+        }
+
+        SyntheticPlayer companion = requireOnlineCompanion();
+        String runId = "skill-" + nextSkillRunId.incrementAndGet();
+        SkillRecord.SkillRunConfig runConfig = new SkillRecord.SkillRunConfig(
+                skillsInstructionsPerTickSupplier.getAsInt(),
+                skillsMaxTotalInstructionsSupplier.getAsLong(),
+                skillsDefaultMaxTicksSupplier.getAsInt(),
+                skillsMaxTraceStepsSupplier.getAsInt(),
+                skillsMaxChatMessagesSupplier.getAsInt()
+        ).clamped();
+
+        MinecraftSkillHostBridge hostBridge = new MinecraftSkillHostBridge(
+                companion,
+                server,
+                safetyGuard,
+                locomotionController,
+                flightHierarchy,
+                worldMemoryStore,
+                unifiedStorageService,
+                upgradeUiRegistry,
+                adapterRegistry,
+                actionRunner,
+                bridgeState.eventQueue(),
+                maxScanRadiusSupplier,
+                destructiveDefaultSupplier,
+                msg -> broadcastChat(null, msg, null)
+        );
+
+        LuaSandboxEngine.SkillExecutionSession session;
+        try {
+            session = LuaSandboxEngine.createSession(
+                    runId,
+                    resolvedSkillId,
+                    resolvedSource,
+                    request.params(),
+                    hostBridge,
+                    runConfig,
+                    request.maxTicks()
+            );
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Failed to compile skill: " + e.getMessage());
+        }
+
+        SkillRunAction action = new SkillRunAction(
+                actionRunner.allocateActionId(),
+                session,
+                bridgeState.eventQueue(),
+                skillStore,
+                summary -> this.lastSkillRun = summary
+        );
+        ActionRunner.StartResult started = actionRunner.start(action, companion);
+        action.publishStartedEvent();
+
+        Map<String, Object> body = formatActionStart(started);
+        body.put("run_id", runId);
+        body.put("skill_id", resolvedSkillId);
+        body.put("warnings", validation.toResponseMap().get("warnings"));
+        return body;
+    }
+
+    public List<String> listSavedSkillIds() {
+        List<SkillRecord.StoredSkill> all = skillStore.list(null, null, null, false, Map.of(), null);
+        List<String> ids = new ArrayList<>(all.size());
+        for (SkillRecord.StoredSkill s : all) {
+            ids.add(s.skillId() + "(" + s.modId() + "@" + s.modVersion() + ")");
+        }
+        return ids;
+    }
+
+    @Nullable
+    public Map<String, Object> activeSkillRunSummary() {
+        if (actionRunner.activeAction() instanceof SkillRunAction skillAction) {
+            return skillAction.summary();
+        }
+        return null;
+    }
+
+    @Nullable
+    public Map<String, Object> lastSkillRunSummary() {
+        SkillRecord.LastRunSummary lr = this.lastSkillRun;
+        return lr != null ? lr.toResponseMap() : null;
+    }
+
+    public Map<String, Object> stopActiveSkill() {
+        if (actionRunner.activeAction() instanceof SkillRunAction skillAction) {
+            String skillId = skillAction.session().skillId();
+            ActionRunner.StopResult stop = actionRunner.stop(activePlayer(), "command_skills_stop");
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            out.put("stopped", stop.stopped());
+            out.put("skill_id", skillId);
+            out.put("action_id", stop.actionId());
+            return out;
+        }
+        return Map.of("ok", true, "stopped", false);
+    }
+
+    private static Map<String, String> loadedModsMap() {
+        Map<String, String> map = new LinkedHashMap<>();
+        try {
+            ModList modList = ModList.get();
+            if (modList != null) {
+                for (IModInfo info : modList.getMods()) {
+                    if (info != null && info.getModId() != null) {
+                        map.put(info.getModId().toLowerCase(Locale.ROOT), info.getVersion().toString());
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return map;
     }
 
     private SyntheticPlayer requireOnlineCompanion() {

@@ -1,5 +1,7 @@
 package dev.aurelia.memory;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -11,6 +13,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorldMemoryStoreTest {
@@ -137,5 +140,43 @@ class WorldMemoryStoreTest {
         recovered.load();
         assertTrue(Files.exists(tempDir.resolve(WorldMemoryStore.FILE_NAME + ".corrupt")));
         assertTrue(recovered.listDeathHistory(null).isEmpty());
+    }
+
+    @Test
+    void persistsPerWorldSkillStateWithScopingBoundsAndClear() {
+        Path file = tempDir.resolve("data").resolve(WorldMemoryStore.FILE_NAME);
+        WorldMemoryStore store = new WorldMemoryStore(file);
+        store.load();
+
+        JsonObject cursor = new JsonObject();
+        cursor.addProperty("last_slot_index", 5);
+        store.setSkillState("chest_sorter", "sorter_cursor", cursor);
+        store.setSkillState("chest_sorter", "runs", new JsonPrimitive(3));
+        store.setSkillState("smelt_loop", "runs", new JsonPrimitive(9));
+
+        assertEquals(3, store.totalSkillStateEntries());
+        assertEquals(5, store.getSkillState("chest_sorter", "sorter_cursor").orElseThrow().getAsJsonObject().get("last_slot_index").getAsInt());
+        assertEquals(9, store.getSkillState("smelt_loop", "runs").orElseThrow().getAsInt());
+
+        // Oversized value rejected
+        assertThrows(IllegalArgumentException.class, () ->
+                store.setSkillState("chest_sorter", "huge", new JsonPrimitive("x".repeat(WorldMemoryStore.MAX_SKILL_STATE_VALUE_BYTES + 10))));
+
+        // Reload from disk preserves skill_state
+        WorldMemoryStore reloaded = new WorldMemoryStore(file);
+        reloaded.load();
+        assertEquals(3, reloaded.totalSkillStateEntries());
+        assertEquals(5, reloaded.getSkillState("chest_sorter", "sorter_cursor").orElseThrow().getAsJsonObject().get("last_slot_index").getAsInt());
+        Map<String, Object> sectionResp = reloaded.toResponseMap("skill_state", null);
+        assertTrue(sectionResp.containsKey("skill_state"));
+        assertFalse(sectionResp.containsKey("waypoints"));
+
+        // Delete single key and clear whole skill scope
+        assertTrue(reloaded.clearSkillState("chest_sorter", "runs"));
+        assertTrue(reloaded.getSkillState("chest_sorter", "runs").isEmpty());
+        assertTrue(reloaded.getSkillState("chest_sorter", "sorter_cursor").isPresent());
+        assertTrue(reloaded.clearSkillState("chest_sorter", null));
+        assertTrue(reloaded.getSkillState("chest_sorter", "sorter_cursor").isEmpty());
+        assertEquals(9, reloaded.getSkillState("smelt_loop", "runs").orElseThrow().getAsInt());
     }
 }

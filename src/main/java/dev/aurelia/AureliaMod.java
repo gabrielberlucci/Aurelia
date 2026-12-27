@@ -116,11 +116,14 @@ public final class AureliaMod {
         IdentityStore identityStore = new IdentityStore(identityPath);
         identityStore.loadOrCreate();
 
+        Path skillsDir = FMLPaths.CONFIGDIR.get().resolve(MOD_ID).resolve("skills");
+
         sessionManager = new CompanionSessionManager(
                 server,
                 identityStore,
                 bridgeState,
                 adapterRegistry,
+                skillsDir,
                 AureliaConfig::resolvedMaxChunkRadius,
                 AureliaConfig::resolvedNearbyScanRadius,
                 AureliaConfig::resolvedBedSearchRadius,
@@ -137,7 +140,13 @@ public final class AureliaMod {
                 AureliaConfig::resolvedPreferNewFoods,
                 AureliaConfig::resolvedIdleSnapshotSeconds,
                 AureliaConfig::resolvedSnapshotCooldownSeconds,
-                AureliaConfig::resolvedMaxOpportunities
+                AureliaConfig::resolvedMaxOpportunities,
+                AureliaConfig::resolvedSkillsEnabled,
+                AureliaConfig::resolvedSkillsInstructionsPerTick,
+                AureliaConfig::resolvedSkillsMaxTotalInstructions,
+                AureliaConfig::resolvedSkillsDefaultMaxTicks,
+                AureliaConfig::resolvedSkillsMaxTraceSteps,
+                AureliaConfig::resolvedSkillsMaxChatMessagesPerRun
         );
         adapterRegistry.bindProviders(sessionManager.providerContext());
 
@@ -438,6 +447,21 @@ public final class AureliaMod {
         @Override
         public Map<String, Object> buildOpportunitySnapshot() {
             return sessionManager.buildOpportunitySnapshot();
+        }
+
+        @Override
+        public Map<String, Object> saveSkill(BridgeState.SkillSaveRequest request) {
+            return sessionManager.saveSkill(request);
+        }
+
+        @Override
+        public Map<String, Object> listSkills(BridgeState.SkillListRequest request) {
+            return sessionManager.listSkills(request);
+        }
+
+        @Override
+        public Map<String, Object> runSkill(BridgeState.SkillRunRequest request) {
+            return sessionManager.runSkill(request);
         }
     }
 }

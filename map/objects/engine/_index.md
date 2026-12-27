@@ -4,5 +4,6 @@
 - [ActionRunner and CompanionActions](action-runner-and-actions.md) - Single-slot 20 TPS action runner plus interruptible and synchronous gameplay actions (verified)
 - [CombatController and GearEvaluator](combat-and-gear.md) - 20 TPS real-attribute melee/ranged/shield/spell combat engine and pure-Java gear scorer (verified)
 - [Locomotion, Pathfinder, and WorldScanner](locomotion-and-scanner.md) - 20 TPS 3D movement controller, pure-Java bounded A* pathfinder, and radius block/chest scanner (verified)
+- [Lua Skill Runtime and Global Skill Store](lua-skill-runtime.md) - Sandboxed Cobalt Lua 5.2 tick-sliced skill runtime, static validator, step-trace diagnostics, and global skill store (verified)
 - [SafetyGuard, ConfirmationManager, and PlayerBlockTracker](safety-guard.md) - Three-tier safety policy (foreign FTB claims hard-deny, player/functional blocks, rare items) and confirmation lifecycle (verified)
 - [SurvivalReflexController and FoodSelector](survival-reflexes.md) - Highest-priority 20 TPS survival reflexes (lava/drowning/suffocation escape, auto-eat, totem/potions, retreat) (verified)

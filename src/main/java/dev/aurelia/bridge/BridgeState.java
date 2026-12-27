@@ -1,5 +1,7 @@
 package dev.aurelia.bridge;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import dev.aurelia.autonomy.OpportunityItem;
 import dev.aurelia.autonomy.OpportunityPolicy;
 import dev.aurelia.player.IdentityValidator;
@@ -375,7 +377,54 @@ public final class BridgeState {
             String category,
             String note,
             String key,
-            String value
+            String value,
+            String skillId,
+            JsonElement jsonValue
+    ) {
+        public WorldMemoryMutationRequest(
+                String action,
+                String dimension,
+                Double x,
+                Double y,
+                Double z,
+                String name,
+                String category,
+                String note,
+                String key,
+                String value
+        ) {
+            this(action, dimension, x, y, z, name, category, note, key, value, null, null);
+        }
+    }
+
+    public record SkillSaveRequest(
+            String skillId,
+            String modId,
+            String modVersion,
+            String title,
+            String description,
+            String source,
+            List<String> tags,
+            JsonObject paramsSchema
+    ) {
+    }
+
+    public record SkillListRequest(
+            String modId,
+            String modVersion,
+            String tag,
+            boolean compatibleOnly,
+            boolean includeSource,
+            String skillId
+    ) {
+    }
+
+    public record SkillRunRequest(
+            String skillId,
+            String source,
+            JsonObject params,
+            Integer maxTicks,
+            boolean dryValidateOnly
     ) {
     }
 
@@ -581,5 +630,11 @@ public final class BridgeState {
         Map<String, Object> claimQuestRewards(QuestClaimRequest request);
 
         Map<String, Object> buildOpportunitySnapshot();
+
+        Map<String, Object> saveSkill(SkillSaveRequest request);
+
+        Map<String, Object> listSkills(SkillListRequest request);
+
+        Map<String, Object> runSkill(SkillRunRequest request);
     }
 }

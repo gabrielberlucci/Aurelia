@@ -5,7 +5,7 @@ description: Server-safe NeoForge entrypoint wiring events, config, session mana
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-26 (m08-modpack-knowledge-indexer)
+verified: 2026-12-26 (m10-lua-skill-runtime)
 entity: src/main/java/dev/aurelia/AureliaMod.java
 ---
 
@@ -21,7 +21,7 @@ Separating `AureliaMod` from `AureliaClientMod` guarantees dedicated servers nev
 
 - Owns `BridgeState` and `AdapterRegistry` for the mod lifetime; creates `CompanionSessionManager`, `ModpackKnowledgeService` (registering `AureliaPayloads.registerKnowledgeServerHandler` and starting async indexing), and `BrainBridgeServer` on `ServerStartedEvent` and tears them down on `ServerStoppingEvent`.
 - Registers NeoForge bus listeners for commands, tick (`ServerTickEvent.Post`), chat, player login, entity interact, damage/death, and block place/break (`PlayerBlockTracker`).
-- Contains private `MinecraftWorldOperations`, the single concrete implementation of `BridgeState.WorldOperations` translating HTTP bridge calls to `CompanionSessionManager` and `AdapterRegistry`.
+- Contains private `MinecraftWorldOperations`, the single concrete implementation of `BridgeState.WorldOperations` translating HTTP bridge calls to `CompanionSessionManager` (including `/skills/*`), `AdapterRegistry`, and `ModpackKnowledgeService`. Passes `config/aurelia/skills/` and `[skills]` config suppliers into `CompanionSessionManager`.
 
 Citations: `src/main/java/dev/aurelia/AureliaMod.java:46-214`, `src/main/java/dev/aurelia/AureliaMod.java:216-366`
 

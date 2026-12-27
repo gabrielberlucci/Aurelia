@@ -1,11 +1,11 @@
 ---
 type: object
 title: WorldMemoryStore
-description: Per-world atomic JSON spatial memory (base center, waypoints, indexed chests, death history, notes)
+description: Per-world atomic JSON spatial memory (base center, waypoints, indexed chests, death history, notes, skill_state)
 cluster: storage-memory
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-26 (m10-lua-skill-runtime)
 entity: src/main/java/dev/aurelia/memory/WorldMemoryStore.java
 ---
 
@@ -19,7 +19,7 @@ Separating per-world memory from global identity (`config/muse_identity.json`) k
 
 ## Shape
 
-- Persists 5 sections (`SCHEMA_VERSION = 1`) with hard bounds: `base_center`, `waypoints` (`MAX_WAYPOINTS = 256`), `chests` (`MAX_CHESTS = 1024`), `death_history` (`MAX_DEATH_HISTORY = 20`), and `notes` (`MAX_NOTES = 200`) (`WorldMemoryStore.java:36-56`).
+- Persists 6 sections (`SCHEMA_VERSION = 1`) with hard bounds: `base_center`, `waypoints` (`MAX_WAYPOINTS = 256`), `chests` (`MAX_CHESTS = 1024`), `death_history` (`MAX_DEATH_HISTORY = 20`), `notes` (`MAX_NOTES = 200`), and `skill_state` (`MAX_SKILL_STATE_ENTRIES = 256`, `MAX_SKILL_STATE_VALUE_BYTES = 16384`, scoped `skill_id -> key -> JSON value`).
 - Recovers from empty/corrupt JSON by backing up the corrupt file and starting clean; batches writes via `dirty` flag + `flushIfDirty()` (`WorldMemoryStore.java:68-107`).
 - Exposed via `GET /memory/world` and `POST /memory/world` (`CompanionSessionManager.java:790-870`).
 

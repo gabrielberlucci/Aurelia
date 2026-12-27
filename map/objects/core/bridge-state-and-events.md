@@ -5,7 +5,7 @@ description: Pure-Java shared runtime state, WorldOperations contract, and long-
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-26 (m09-quests-apotheosis-autonomy)
+verified: 2026-12-26 (m10-lua-skill-runtime)
 entity: src/main/java/dev/aurelia/bridge/BridgeState.java
 ---
 
@@ -20,7 +20,7 @@ Keeping `BridgeState` and `EventQueue` free of Minecraft classes allows `BrainBr
 ## Shape
 
 - `BridgeState` holds atomic flags/refs: `autonomyMode` (`off`/`assist`/`partner`), `serverRunning`, `companionOnline`, `worldPaused`, `trustedMode`, `bindAddress`, `activeActionSummary`, `latestOpportunitySnapshot`, and `snapshotUnread` (`BridgeState.java:20-185`). Switching away from `partner` clears cached snapshots; toggling `trustedMode` re-applies `OpportunityPolicy` live.
-- Declares all request/result DTO records (including `/knowledge/*` and `QuestClaimRequest`) and the `WorldOperations` interface (including `/quests/*` and `buildOpportunitySnapshot`).
+- Declares all request/result DTO records (including `/knowledge/*`, `QuestClaimRequest`, `SkillSaveRequest`, `SkillListRequest`, `SkillRunRequest`, and `skill_state` mutations) and the `WorldOperations` interface (including `/quests/*`, `/skills/*`, and `buildOpportunitySnapshot`).
 - `EventQueue` maintains a bounded FIFO ring buffer (`DEFAULT_CAPACITY = 500`) with monotonic `nextEventId` and `ReentrantLock`/`Condition` wake-up for `waitForEvents(sinceId, timeout)` (`EventQueue.java:20-90`).
 
 Citations: `src/main/java/dev/aurelia/bridge/BridgeState.java:18-175`, `src/main/java/dev/aurelia/bridge/EventQueue.java:18-126`

@@ -60,13 +60,14 @@ public final class BrainBridgeServer implements AutoCloseable {
     private static final Set<String> VALID_SPELL_MODES = Set.of("cast", "list");
     private static final Set<String> VALID_TELEPORT_MODES = Set.of("list", "teleport");
     private static final Set<String> VALID_MEMORY_SECTIONS = Set.of(
-            "all", "base_center", "waypoints", "chests", "death_history", "notes"
+            "all", "base_center", "waypoints", "chests", "death_history", "notes", "skill_state"
     );
     private static final Set<String> VALID_MEMORY_ACTIONS = Set.of(
             "set_base_center", "clear_base_center",
             "upsert_waypoint", "delete_waypoint",
             "upsert_note", "delete_note",
-            "prune_chests", "delete_chest", "reload"
+            "prune_chests", "delete_chest", "reload",
+            "set_skill_state", "delete_skill_state", "clear_skill_state"
     );
     private static final Set<String> VALID_TRANSFER_DIRECTIONS = Set.of("deposit", "withdraw", "install_upgrade");
     private static final Set<String> VALID_STORAGE_TIERS = Set.of("inventory", "backpack", "network", "base_chest_map");
@@ -403,6 +404,27 @@ public final class BrainBridgeServer implements AutoCloseable {
                         return;
                     }
                     handleQuestsClaim(exchange);
+                }
+                case "/skills/save" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleSkillsSave(exchange);
+                }
+                case "/skills/list" -> {
+                    if (!"GET".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleSkillsList(exchange);
+                }
+                case "/skills/run" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleSkillsRun(exchange);
                 }
                 default -> sendError(exchange, 404, "Endpoint not found: " + path, "not_found");
             }
@@ -1150,12 +1172,28 @@ public final class BrainBridgeServer implements AutoCloseable {
 
     private void handleMemoryWorldPost(HttpExchange exchange) throws IOException {
         JsonObject json = readJsonObject(exchange);
+        String section = getOptionalString(json, "section")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .orElse(null);
         String action = getOptionalString(json, "action")
                 .map(s -> s.trim().toLowerCase(Locale.ROOT))
                 .orElse("");
+
+        if ("skill_state".equals(section) && action.isEmpty()) {
+            String op = getOptionalString(json, "op")
+                    .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                    .orElse("");
+            action = switch (op) {
+                case "set" -> "set_skill_state";
+                case "delete" -> "delete_skill_state";
+                case "clear" -> "clear_skill_state";
+                default -> throw new BadRequestException("For section=skill_state, op must be one of: set, delete, clear");
+            };
+        }
+
         if (!VALID_MEMORY_ACTIONS.contains(action)) {
             throw new BadRequestException(
-                    "action must be one of: set_base_center, clear_base_center, upsert_waypoint, delete_waypoint, upsert_note, delete_note, prune_chests, delete_chest, reload"
+                    "action must be one of: set_base_center, clear_base_center, upsert_waypoint, delete_waypoint, upsert_note, delete_note, prune_chests, delete_chest, reload, set_skill_state, delete_skill_state, clear_skill_state (or section=skill_state with op=set|delete|clear)"
             );
         }
         String dimension = getOptionalString(json, "dimension").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
@@ -1166,7 +1204,11 @@ public final class BrainBridgeServer implements AutoCloseable {
         String category = getOptionalString(json, "category").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
         String note = getOptionalString(json, "note").orElse(null);
         String key = getOptionalString(json, "key").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
-        String value = getOptionalString(json, "value").orElse(null);
+        String skillId = getOptionalString(json, "skill_id").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        JsonElement jsonValue = json.has("value") ? json.get("value") : null;
+        String value = ("set_skill_state".equals(action) || "delete_skill_state".equals(action) || "clear_skill_state".equals(action))
+                ? null
+                : getOptionalString(json, "value").orElse(null);
 
         switch (action) {
             case "set_base_center", "delete_chest" -> {
@@ -1197,15 +1239,104 @@ public final class BrainBridgeServer implements AutoCloseable {
                     throw new BadRequestException("key is required for action=delete_note");
                 }
             }
+            case "set_skill_state" -> {
+                if (skillId == null || key == null) {
+                    throw new BadRequestException("skill_id and key are required for skill_state set");
+                }
+            }
+            case "delete_skill_state" -> {
+                if (skillId == null || key == null) {
+                    throw new BadRequestException("skill_id and key are required for skill_state delete");
+                }
+            }
             default -> {
             }
         }
 
         BridgeState.WorldMemoryMutationRequest req = new BridgeState.WorldMemoryMutationRequest(
-                action, dimension, x, y, z, name, category, note, key, value
+                action, dimension, x, y, z, name, category, note, key, value, skillId, jsonValue
         );
         Map<String, Object> result = executeOnServer(() -> worldOperations.mutateWorldMemory(req));
         sendJson(exchange, 200, result);
+    }
+
+    private void handleSkillsSave(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String skillId = getOptionalString(json, "skill_id").map(String::trim).orElse("");
+        if (skillId.isEmpty()) {
+            throw new BadRequestException("skill_id must be a non-empty string");
+        }
+        String source = getOptionalString(json, "source").orElse("");
+        if (source.isBlank()) {
+            throw new BadRequestException("source must be a non-empty Lua string");
+        }
+        String modId = getOptionalString(json, "mod_id").map(String::trim).filter(s -> !s.isEmpty()).orElse("vanilla");
+        String modVersion = getOptionalString(json, "mod_version").map(String::trim).filter(s -> !s.isEmpty()).orElse("*");
+        String title = getOptionalString(json, "title").orElse(null);
+        String description = getOptionalString(json, "description").orElse(null);
+        List<String> tags = getOptionalStringList(json, "tags");
+        JsonObject paramsSchema = null;
+        if (json.has("params_schema") && !json.get("params_schema").isJsonNull()) {
+            if (!json.get("params_schema").isJsonObject()) {
+                throw new BadRequestException("params_schema must be a JSON object");
+            }
+            paramsSchema = json.getAsJsonObject("params_schema");
+        }
+
+        BridgeState.SkillSaveRequest req = new BridgeState.SkillSaveRequest(
+                skillId, modId, modVersion, title, description, source, tags, paramsSchema
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.saveSkill(req));
+        int status = Boolean.FALSE.equals(result.get("ok")) && "validation_failed".equals(result.get("code"))
+                ? 400
+                : 200;
+        sendJson(exchange, status, result);
+    }
+
+    private void handleSkillsList(HttpExchange exchange) throws IOException {
+        Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
+        String modId = trimToNull(query.get("mod_id"));
+        String modVersion = trimToNull(query.get("mod_version"));
+        String tag = trimToNull(query.get("tag"));
+        String skillId = trimToNull(query.get("skill_id"));
+        boolean compatibleOnly = Boolean.TRUE.equals(parseOptionalBoolParam(query.get("compatible_only"), "compatible_only"));
+        boolean includeSource = Boolean.TRUE.equals(parseOptionalBoolParam(query.get("include_source"), "include_source"));
+
+        BridgeState.SkillListRequest req = new BridgeState.SkillListRequest(
+                modId, modVersion, tag, compatibleOnly, includeSource, skillId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.listSkills(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleSkillsRun(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String skillId = getOptionalString(json, "skill_id").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        String source = getOptionalString(json, "source").filter(s -> !s.isBlank()).orElse(null);
+        if (skillId == null && source == null) {
+            throw new BadRequestException("Either skill_id or source is required");
+        }
+        JsonObject params = new JsonObject();
+        if (json.has("params") && !json.get("params").isJsonNull()) {
+            if (!json.get("params").isJsonObject()) {
+                throw new BadRequestException("params must be a JSON object");
+            }
+            params = json.getAsJsonObject("params");
+        }
+        Integer maxTicks = getOptionalInt(json, "max_ticks").orElse(null);
+        if (maxTicks != null && (maxTicks < 20 || maxTicks > 72000)) {
+            throw new BadRequestException("max_ticks must be between 20 and 72000");
+        }
+        boolean dryValidateOnly = getOptionalBoolean(json, "dry_validate_only").orElse(false);
+
+        BridgeState.SkillRunRequest req = new BridgeState.SkillRunRequest(
+                skillId, source, params, maxTicks, dryValidateOnly
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.runSkill(req));
+        int status = !dryValidateOnly && Boolean.FALSE.equals(result.get("ok")) && "validation_failed".equals(result.get("code"))
+                ? 400
+                : 200;
+        sendJson(exchange, status, result);
     }
 
     private void handleStorageSearch(HttpExchange exchange) throws IOException {

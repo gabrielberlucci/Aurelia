@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 0.6.0
+  version: 0.7.0
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Funnel,
@@ -11,8 +11,10 @@ info:
     and villager trading endpoints, Phase 2 (m06) per-world spatial memory, Base Chest Map,
     generic container/slot introspection, and 4-tier unified storage search endpoints,
     Phase 3 (m08) async modpack knowledge endpoints (recipes, crafting trees, guidebooks,
-    and decorative block RGB/HSL palette), and Phase 3 (m09) FTB Quests endpoints,
-    Apotheosis World Tier/affix/reforging RPCs, and partner-mode OpportunitySnapshot.
+    and decorative block RGB/HSL palette), Phase 3 (m09) FTB Quests endpoints,
+    Apotheosis World Tier/affix/reforging RPCs, and partner-mode OpportunitySnapshot, and
+    Phase 4 (m10) sandboxed Lua 5.2 / Cobalt skill runtime, static validation, structured
+    step-trace failure diagnostics, global mod+version skill store, and per-world skill_state.
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -673,7 +675,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [all, base_center, waypoints, chests, death_history, notes]
+            enum: [all, base_center, waypoints, chests, death_history, notes, skill_state]
             default: all
         - name: dimension
           in: query
@@ -697,7 +699,8 @@ paths:
       operationId: mutateWorldMemory
       summary: Mutate per-world spatial memory
       description: >
-        Updates base center, waypoints, notes, prunes stale Base Chest Map entries, deletes a chest entry,
+        Updates base center, waypoints, notes, per-world skill_state (`section: "skill_state"`,
+        `op: "set" | "delete" | "clear"`), prunes stale Base Chest Map entries, deletes a chest entry,
         or reloads spatial memory directly from disk. Persisted atomically to `<world>/data/aurelia_world_memory.json`.
       requestBody:
         required: true
@@ -1200,6 +1203,126 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /skills/save:
+    post:
+      operationId: saveSkill
+      summary: Validate and persist a reusable global Lua 5.2 skill
+      description: >
+        Runs static pre-validation (Cobalt syntax check, forbidden sandbox API scan, canonical
+        `function run(params)` entry-point check, Host API v1 allow-list check) and atomically
+        persists the skill under `config/aurelia/skills/` keyed by `(mod_id, mod_version, skill_id)`.
+        Returns HTTP 400 with line-numbered `validation_errors` if static validation fails.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SkillSaveRequest"
+      responses:
+        "200":
+          description: Skill validated and persisted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillSaveResponse"
+        "400":
+          description: Static validation or parameter error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillValidationErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /skills/list:
+    get:
+      operationId: listSkills
+      summary: List global saved Lua skills and active/last run status
+      description: >
+        Returns global skills from `config/aurelia/skills/` with optional filtering by `mod_id`,
+        `mod_version`, `tag`, `skill_id`, and `compatible_only`, plus active/last skill run summaries.
+      parameters:
+        - name: mod_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: mod_version
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: tag
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: skill_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: compatible_only
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+        - name: include_source
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Matching global skills and runtime status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /skills/run:
+    post:
+      operationId: runSkill
+      summary: Validate and execute a saved or inline Lua 5.2 skill inside the Cobalt sandbox
+      description: >
+        Validates the referenced saved `skill_id` or inline `source` statically and starts a
+        tick-sliced `SkillRunAction` inside `ActionRunner` (or returns static validation results
+        only when `dry_validate_only: true`). Emits `skill_started`, `skill_completed`,
+        `skill_failed` (with line number, source snippet, step-trace, and live world/capability/slot
+        diagnostics), or `skill_cancelled` events on `GET /events/wait`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SkillRunRequest"
+      responses:
+        "200":
+          description: Skill execution started (or dry validation completed).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillRunResponse"
+        "400":
+          description: Static validation or parameter error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillValidationErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 components:
@@ -2420,8 +2543,6 @@ components:
           description: Automatically pull missing ingredients from StorageProviders or nearby indexed Base Chest Map containers (respecting SafetyGuard).
     WorldMemoryMutationRequest:
       type: object
-      required:
-        - action
       properties:
         action:
           type: string
@@ -2435,6 +2556,17 @@ components:
             - prune_chests
             - delete_chest
             - reload
+            - set_skill_state
+            - delete_skill_state
+            - clear_skill_state
+        section:
+          type: string
+          enum: [skill_state]
+        op:
+          type: string
+          enum: [set, delete, clear]
+        skill_id:
+          type: string
         dimension:
           type: string
         x:
@@ -2455,7 +2587,7 @@ components:
         key:
           type: string
         value:
-          type: string
+          description: String note value, or any JSON value when mutating skill_state.
     WorldMemoryResponse:
       type: object
       required:
@@ -2493,6 +2625,12 @@ components:
           type: object
           additionalProperties:
             type: string
+        skill_state:
+          type: object
+          description: Per-world persistent Lua skill state scoped by skill_id -> key -> JSON value.
+          additionalProperties:
+            type: object
+            additionalProperties: true
     StorageSearchResponse:
       type: object
       required:
@@ -2774,7 +2912,7 @@ components:
           type: string
         type:
           type: string
-          enum: [move, follow, board_vehicle, mine, interact, craft, trade, container_transfer]
+          enum: [move, follow, board_vehicle, mine, interact, craft, trade, container_transfer, skill_run]
         status:
           type: string
         replaced_action_id:
@@ -3196,3 +3334,269 @@ components:
           items:
             type: object
             additionalProperties: true
+    SkillValidationIssue:
+      type: object
+      required:
+        - code
+        - message
+        - line
+        - severity
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        line:
+          type: integer
+        severity:
+          type: string
+          enum: [error, warning]
+    SkillValidationErrorResponse:
+      type: object
+      required:
+        - ok
+        - code
+        - error
+        - validation_errors
+      properties:
+        ok:
+          type: boolean
+        code:
+          type: string
+        error:
+          type: string
+        source_bytes:
+          type: integer
+        line_count:
+          type: integer
+        validation_errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/SkillValidationIssue"
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/SkillValidationIssue"
+    SkillSaveRequest:
+      type: object
+      required:
+        - skill_id
+        - source
+      properties:
+        skill_id:
+          type: string
+          pattern: "^[a-z0-9_-]{1,64}$"
+        mod_id:
+          type: string
+          default: vanilla
+        mod_version:
+          type: string
+          default: "*"
+        title:
+          type: string
+        description:
+          type: string
+        source:
+          type: string
+          description: Self-contained Lua 5.2 skill script defining global `function run(params)`.
+        tags:
+          type: array
+          items:
+            type: string
+        params_schema:
+          type: object
+          additionalProperties: true
+    SkillRecordSummary:
+      type: object
+      required:
+        - skill_id
+        - mod_id
+        - mod_version
+        - compatible
+        - title
+        - content_hash
+      properties:
+        skill_id:
+          type: string
+        mod_id:
+          type: string
+        mod_version:
+          type: string
+        compatible:
+          type: boolean
+        title:
+          type: string
+        description:
+          type: string
+        content_hash:
+          type: string
+        source_bytes:
+          type: integer
+        tags:
+          type: array
+          items:
+            type: string
+        params_schema:
+          type: ["object", "null"]
+          additionalProperties: true
+        created_at:
+          type: string
+        updated_at:
+          type: string
+        last_run:
+          type: ["object", "null"]
+          additionalProperties: true
+        source:
+          type: string
+    SkillSaveResponse:
+      type: object
+      required:
+        - ok
+        - skill
+        - warnings
+      properties:
+        ok:
+          type: boolean
+        skill:
+          $ref: "#/components/schemas/SkillRecordSummary"
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/SkillValidationIssue"
+        source_bytes:
+          type: integer
+        line_count:
+          type: integer
+    SkillListResponse:
+      type: object
+      required:
+        - ok
+        - enabled
+        - count
+        - total_saved
+        - skills
+      properties:
+        ok:
+          type: boolean
+        enabled:
+          type: boolean
+        count:
+          type: integer
+        total_saved:
+          type: integer
+        skills:
+          type: array
+          items:
+            $ref: "#/components/schemas/SkillRecordSummary"
+        active_run:
+          type: ["object", "null"]
+          additionalProperties: true
+        last_run:
+          type: ["object", "null"]
+          additionalProperties: true
+    SkillRunRequest:
+      type: object
+      properties:
+        skill_id:
+          type: string
+        source:
+          type: string
+        params:
+          type: object
+          additionalProperties: true
+        max_ticks:
+          type: integer
+          minimum: 20
+          maximum: 72000
+        dry_validate_only:
+          type: boolean
+          default: false
+    SkillRunResponse:
+      type: object
+      required:
+        - ok
+      properties:
+        ok:
+          type: boolean
+        run_id:
+          type: string
+        action_id:
+          type: string
+        skill_id:
+          type: string
+        type:
+          type: string
+        status:
+          type: string
+        replaced_action_id:
+          type: ["string", "null"]
+        event_id:
+          type: integer
+          format: int64
+        dry_validate_only:
+          type: boolean
+        validation_errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/SkillValidationIssue"
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/SkillValidationIssue"
+    SkillFailedEventPayload:
+      type: object
+      description: >
+        Structured diagnostics payload emitted on `skill_failed` events (and stored in `last_run.diagnostics`)
+        when a Lua skill throws a runtime error, calls `host.abort`, times out, or exceeds its instruction budget.
+      required:
+        - run_id
+        - skill_id
+        - error_code
+        - error_message
+        - lua_line
+        - stack_trace
+        - source_snippet
+        - step_trace
+        - environment_diagnostics
+      properties:
+        run_id:
+          type: string
+        action_id:
+          type: string
+        skill_id:
+          type: string
+        ticks:
+          type: integer
+        instructions:
+          type: integer
+          format: int64
+        steps:
+          type: integer
+        error_code:
+          type: string
+          enum: [lua_runtime_error, aborted, timeout, instruction_budget_exceeded, invalid_return, missing_entry_point, internal_error]
+        error_message:
+          type: string
+        lua_line:
+          type: integer
+        stack_trace:
+          type: string
+        source_snippet:
+          type: array
+          items:
+            type: object
+            properties:
+              line:
+                type: integer
+              current:
+                type: boolean
+              text:
+                type: string
+        step_trace:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        environment_diagnostics:
+          type: object
+          additionalProperties: true

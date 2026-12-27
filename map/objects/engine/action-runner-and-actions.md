@@ -5,7 +5,7 @@ description: Single-slot 20 TPS action runner plus interruptible and synchronous
 cluster: engine
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-26 (m10-lua-skill-runtime)
 entity: src/main/java/dev/aurelia/action/ActionRunner.java
 ---
 
@@ -20,7 +20,7 @@ Enforcing one active long-running action at a time prevents competing movement o
 ## Shape
 
 - `ActionRunner` holds one `activeAction`, syncs HUD status via `CompanionCoopHandler`, mirrors `activeActionSummary` to `BridgeState`, and only ticks when survival reflexes and combat do not hold control (`ActionRunner.java:28-140`, `CompanionSessionManager.java:445-447`).
-- Tick-based `CompanionAction` implementations (`CompanionAction.java:16-90`): `MoveAction`, `FollowAction`, `BoardVehicleAction`, `MineAction`, `InteractAction`, `CraftAction` (1,417 lines: crafting, smelting, enchanting, anvil), `TradeAction`, `ContainerTransferAction` (plus ad-hoc recovery actions from `GraveAdapter` / `CorpseAdapter`).
+- Tick-based `CompanionAction` implementations (`CompanionAction.java:16-90`): `MoveAction`, `FollowAction`, `BoardVehicleAction`, `MineAction`, `InteractAction`, `CraftAction` (1,417 lines: crafting, smelting, enchanting, anvil), `TradeAction`, `ContainerTransferAction`, and `SkillRunAction` (`type = "skill_run"`, stepping Cobalt `LuaSandboxEngine` sessions at 20 TPS) plus ad-hoc recovery actions from `GraveAdapter` / `CorpseAdapter`.
 - Synchronous one-shot actions dispatched on the server thread without occupying the runner slot: `EquipAction` and `TeleportAction` (`TeleportAction.java:20-119`).
 
 Citations: `src/main/java/dev/aurelia/action/ActionRunner.java:28-140`, `src/main/java/dev/aurelia/action/CompanionAction.java:16-90`, `src/main/java/dev/aurelia/action/TeleportAction.java:20-119`
