@@ -21,7 +21,8 @@ public record StatusSyncPayload(
         float health,
         float maxHealth,
         int armor,
-        int foodLevel
+        int foodLevel,
+        int experienceLevel
 ) implements CustomPacketPayload {
 
     public static final int MAX_STATUS_LENGTH = 64;
@@ -39,6 +40,7 @@ public record StatusSyncPayload(
                 ByteBufCodecs.FLOAT.encode(buf, payload.maxHealth());
                 ByteBufCodecs.INT.encode(buf, payload.armor());
                 ByteBufCodecs.INT.encode(buf, payload.foodLevel());
+                ByteBufCodecs.INT.encode(buf, payload.experienceLevel());
             },
             buf -> new StatusSyncPayload(
                     UUIDUtil.STREAM_CODEC.decode(buf),
@@ -47,12 +49,13 @@ public record StatusSyncPayload(
                     ByteBufCodecs.FLOAT.decode(buf),
                     ByteBufCodecs.FLOAT.decode(buf),
                     ByteBufCodecs.INT.decode(buf),
+                    ByteBufCodecs.INT.decode(buf),
                     ByteBufCodecs.INT.decode(buf)
             )
     );
 
     public StatusSyncPayload(UUID companionUuid, boolean companionOnline, String statusText) {
-        this(companionUuid, companionOnline, statusText, 0f, 20f, 0, 20);
+        this(companionUuid, companionOnline, statusText, 0f, 20f, 0, 20, 0);
     }
 
     public StatusSyncPayload {
@@ -64,6 +67,7 @@ public record StatusSyncPayload(
         maxHealth = Math.max(1f, maxHealth);
         armor = Math.max(0, armor);
         foodLevel = Math.max(0, foodLevel);
+        experienceLevel = Math.max(0, experienceLevel);
     }
 
     @Override

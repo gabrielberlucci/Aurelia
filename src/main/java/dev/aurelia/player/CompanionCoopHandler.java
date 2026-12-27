@@ -72,6 +72,7 @@ public final class CompanionCoopHandler {
     private float currentMaxHealth = 20f;
     private int currentArmor = 0;
     private int currentFoodLevel = 20;
+    private int currentExperienceLevel = 0;
     private int transientStatusTicksRemaining = 0;
     private boolean lastBroadcastOnline = false;
     private String lastBroadcastStatus = "";
@@ -79,6 +80,7 @@ public final class CompanionCoopHandler {
     private int lastBroadcastMaxHealth = -1;
     private int lastBroadcastArmor = -1;
     private int lastBroadcastFoodLevel = -1;
+    private int lastBroadcastExperienceLevel = -1;
 
     public CompanionCoopHandler(MinecraftServer server, IntSupplier bedSearchRadiusSupplier) {
         this.server = server;
@@ -123,6 +125,7 @@ public final class CompanionCoopHandler {
         this.currentMaxHealth = 20f;
         this.currentArmor = 0;
         this.currentFoodLevel = 20;
+        this.currentExperienceLevel = 0;
         broadcastStatus(companionUuid, false, "", true);
     }
 
@@ -139,7 +142,8 @@ public final class CompanionCoopHandler {
                         currentHealth,
                         currentMaxHealth,
                         currentArmor,
-                        currentFoodLevel
+                        currentFoodLevel,
+                        currentExperienceLevel
                 )
         );
     }
@@ -244,14 +248,17 @@ public final class CompanionCoopHandler {
         float maxHealth = Math.max(1f, companion.getMaxHealth());
         int armor = Math.max(0, companion.getArmorValue());
         int foodLevel = Math.max(0, companion.getFoodData().getFoodLevel());
+        int experienceLevel = Math.max(0, companion.experienceLevel);
         if (Math.round(health * 2f) != Math.round(currentHealth * 2f)
                 || Math.round(maxHealth) != Math.round(currentMaxHealth)
                 || armor != currentArmor
-                || foodLevel != currentFoodLevel) {
+                || foodLevel != currentFoodLevel
+                || experienceLevel != currentExperienceLevel) {
             currentHealth = health;
             currentMaxHealth = maxHealth;
             currentArmor = armor;
             currentFoodLevel = foodLevel;
+            currentExperienceLevel = experienceLevel;
             broadcastStatus(companion.getUUID(), true, currentStatus, false);
         }
     }
@@ -445,7 +452,8 @@ public final class CompanionCoopHandler {
                 && healthHalf == lastBroadcastHealthHalf
                 && maxHealthInt == lastBroadcastMaxHealth
                 && currentArmor == lastBroadcastArmor
-                && currentFoodLevel == lastBroadcastFoodLevel) {
+                && currentFoodLevel == lastBroadcastFoodLevel
+                && currentExperienceLevel == lastBroadcastExperienceLevel) {
             return;
         }
         lastBroadcastOnline = online;
@@ -454,6 +462,7 @@ public final class CompanionCoopHandler {
         lastBroadcastMaxHealth = maxHealthInt;
         lastBroadcastArmor = currentArmor;
         lastBroadcastFoodLevel = currentFoodLevel;
+        lastBroadcastExperienceLevel = currentExperienceLevel;
         AureliaPayloads.broadcastToRealPlayers(server, new StatusSyncPayload(
                 companionUuid,
                 online,
@@ -461,7 +470,8 @@ public final class CompanionCoopHandler {
                 currentHealth,
                 currentMaxHealth,
                 currentArmor,
-                currentFoodLevel
+                currentFoodLevel,
+                currentExperienceLevel
         ));
     }
 
