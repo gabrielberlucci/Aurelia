@@ -8,10 +8,12 @@ import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.knowledge.ModpackKnowledgeService;
 import dev.aurelia.player.CompanionSessionManager;
 import dev.aurelia.safety.ConfirmationManager;
+import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
@@ -156,219 +158,254 @@ public final class MuseCommands {
     }
 
     private static int executeStatus(CommandSourceStack source, BridgeState state, CompanionSessionManager session) {
-        String bridgeStatus = state.isServerRunning() ? "online" : "offline";
-        String companionStatus = state.isCompanionOnline() ? "online" : "offline";
-        String trustStatus = state.isTrustedMode() ? "on" : "off";
+        boolean bridgeOnline = state.isServerRunning();
+        boolean companionOnline = state.isCompanionOnline();
+        boolean trusted = state.isTrustedMode();
         Map<String, Object> activeAction = state.activeActionSummary();
-        String actionText = activeAction == null
-                ? "idle"
-                : activeAction.get("type") + "(" + activeAction.get("id") + ":" + activeAction.get("status") + ")";
 
-        String visionText = "unknown";
+        MutableComponent visionLine = Component.literal("unknown").withStyle(ChatFormatting.DARK_GRAY);
         if (session != null) {
             Map<String, Object> vs = session.visionStatusSummary();
-            visionText = (Boolean.TRUE.equals(vs.get("enabled")) ? "on" : "off")
-                    + "(" + vs.get("vision_capable_clients") + " clients)";
+            boolean visionOn = Boolean.TRUE.equals(vs.get("enabled"));
+            visionLine = Component.literal(visionOn ? "on" : "off")
+                    .withStyle(visionOn ? ChatFormatting.GREEN : ChatFormatting.RED)
+                    .append(Component.literal(" (" + vs.get("vision_capable_clients") + " clients)").withStyle(ChatFormatting.GRAY));
         }
 
-        String message = String.format(
-                "[Aurelia] bridge=%s (%s) | autonomy=%s | trust=%s | companion=%s | vision=%s | action=%s | events=%d",
-                bridgeStatus,
-                state.bindAddress(),
-                state.autonomyMode().wireName(),
-                trustStatus,
-                companionStatus,
-                visionText,
-                actionText,
-                state.eventQueue().latestEventId()
-        );
-        source.sendSuccess(() -> Component.literal(message), false);
+        MutableComponent actionLine = activeAction == null
+                ? Component.literal("idle").withStyle(ChatFormatting.GRAY)
+                : Component.literal(String.valueOf(activeAction.get("type"))).withStyle(ChatFormatting.AQUA)
+                        .append(Component.literal(" (" + activeAction.get("id") + ": " + activeAction.get("status") + ")").withStyle(ChatFormatting.GRAY));
+
+        MutableComponent msg = prefix()
+                .append(Component.literal("Status").withStyle(ChatFormatting.WHITE, ChatFormatting.BOLD))
+                .append(Component.literal("\n  Bridge: ").withStyle(ChatFormatting.GRAY))
+                .append(onOff(bridgeOnline, "online", "offline"))
+                .append(Component.literal(" (" + state.bindAddress() + ")").withStyle(ChatFormatting.DARK_GRAY))
+                .append(Component.literal("\n  Companion: ").withStyle(ChatFormatting.GRAY))
+                .append(onOff(companionOnline, "online", "offline"))
+                .append(Component.literal(" | ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(Component.literal("Autonomy: ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(state.autonomyMode().wireName()).withStyle(ChatFormatting.AQUA))
+                .append(Component.literal(" | ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(Component.literal("Trust: ").withStyle(ChatFormatting.GRAY))
+                .append(onOff(trusted, "on", "off"))
+                .append(Component.literal("\n  Vision: ").withStyle(ChatFormatting.GRAY))
+                .append(visionLine)
+                .append(Component.literal(" | ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(Component.literal("Events: ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(String.valueOf(state.eventQueue().latestEventId())).withStyle(ChatFormatting.WHITE))
+                .append(Component.literal("\n  Action: ").withStyle(ChatFormatting.GRAY))
+                .append(actionLine);
+
+        source.sendSuccess(() -> msg, false);
         return 1;
     }
 
     private static int executeVisionStatus(CommandSourceStack source, CompanionSessionManager session) {
         if (session == null) {
-            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            fail(source, "Companion session manager is not ready.");
             return 0;
         }
         Map<String, Object> vs = session.visionStatusSummary();
-        String message = String.format(
-                "[Aurelia] vision=%s | capable_clients=%s | pending=%s | cached_hotkey_shares=%s",
-                Boolean.TRUE.equals(vs.get("enabled")) ? "enabled" : "disabled",
-                vs.get("vision_capable_clients"),
-                vs.get("pending_captures"),
-                vs.get("cached_hotkey_shares")
-        );
-        source.sendSuccess(() -> Component.literal(message), false);
+        boolean enabled = Boolean.TRUE.equals(vs.get("enabled"));
+        MutableComponent msg = prefix()
+                .append(Component.literal("Vision: ").withStyle(ChatFormatting.GRAY))
+                .append(onOff(enabled, "enabled", "disabled"))
+                .append(kv(" | clients=", vs.get("vision_capable_clients")))
+                .append(kv(" | pending=", vs.get("pending_captures")))
+                .append(kv(" | cached_shares=", vs.get("cached_hotkey_shares")));
+        source.sendSuccess(() -> msg, false);
         return 1;
     }
 
     private static int executeVisionToggle(CommandSourceStack source, CompanionSessionManager session, boolean enable) {
         if (session == null) {
-            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            fail(source, "Companion session manager is not ready.");
             return 0;
         }
         session.setVisionEnabled(enable);
-        source.sendSuccess(
-                () -> Component.literal("[Aurelia] Player vision capture " + (enable ? "enabled" : "disabled") + " on server."),
-                true
-        );
+        MutableComponent msg = prefix()
+                .append(Component.literal("Player vision capture ").withStyle(ChatFormatting.GRAY))
+                .append(onOff(enable, "enabled", "disabled"))
+                .append(Component.literal(" on server.").withStyle(ChatFormatting.GRAY));
+        source.sendSuccess(() -> msg, true);
         return 1;
     }
 
     private static int executeKnowledgeStatus(CommandSourceStack source, ModpackKnowledgeService service) {
         if (service == null) {
-            source.sendFailure(Component.literal("[Aurelia] Knowledge indexer is not initialized yet."));
+            fail(source, "Knowledge indexer is not initialized yet.");
             return 0;
         }
         Map<String, Object> s = service.statusSummary();
-        String message = String.format(
-                "[Aurelia] knowledge status=%s | sig=%s | cache_hit=%s | recipes=%s | books=%s | blocks=%s | client_enriched=%s | elapsed=%sms",
-                s.get("status"),
-                s.get("signature_short"),
-                s.get("cache_hit"),
-                s.get("recipe_count"),
-                s.get("book_entry_count"),
-                s.get("block_count"),
-                s.get("client_enriched"),
-                s.get("elapsed_ms")
-        );
-        source.sendSuccess(() -> Component.literal(message), false);
+        MutableComponent msg = prefix()
+                .append(Component.literal("Knowledge").withStyle(ChatFormatting.WHITE, ChatFormatting.BOLD))
+                .append(kv(" ", s.get("status")))
+                .append(Component.literal("\n  Recipes: ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(String.valueOf(s.get("recipe_count"))).withStyle(ChatFormatting.WHITE))
+                .append(kv(" | Books: ", s.get("book_entry_count")))
+                .append(kv(" | Blocks: ", s.get("block_count")))
+                .append(Component.literal("\n  Sig: ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(String.valueOf(s.get("signature_short"))).withStyle(ChatFormatting.AQUA))
+                .append(kv(" | Cache hit: ", s.get("cache_hit")))
+                .append(kv(" | Client enriched: ", s.get("client_enriched")))
+                .append(kv(" | Elapsed: ", s.get("elapsed_ms") + "ms"));
+        source.sendSuccess(() -> msg, false);
         return 1;
     }
 
     private static int executeKnowledgeRebuild(CommandSourceStack source, ModpackKnowledgeService service) {
         if (service == null) {
-            source.sendFailure(Component.literal("[Aurelia] Knowledge indexer is not initialized yet."));
+            fail(source, "Knowledge indexer is not initialized yet.");
             return 0;
         }
         service.startAsync(true);
-        source.sendSuccess(() -> Component.literal("[Aurelia] Started asynchronous modpack knowledge rebuild."), true);
+        source.sendSuccess(
+                () -> prefix().append(Component.literal("Started asynchronous modpack knowledge rebuild.").withStyle(ChatFormatting.GREEN)),
+                true
+        );
         return 1;
     }
 
     private static int executeSkillsList(CommandSourceStack source, CompanionSessionManager session) {
         if (session == null) {
-            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            fail(source, "Companion session manager is not ready.");
             return 0;
         }
         List<String> ids = session.listSavedSkillIds();
         if (ids.isEmpty()) {
-            source.sendSuccess(() -> Component.literal("[Aurelia] Global skills: 0 saved."), false);
+            source.sendSuccess(
+                    () -> prefix().append(Component.literal("Global skills: 0 saved.").withStyle(ChatFormatting.GRAY)),
+                    false
+            );
             return 1;
         }
-        source.sendSuccess(
-                () -> Component.literal("[Aurelia] Global skills (" + ids.size() + "): " + String.join(", ", ids)),
-                false
-        );
+        MutableComponent msg = prefix()
+                .append(Component.literal("Global skills (" + ids.size() + "): ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(String.join(", ", ids)).withStyle(ChatFormatting.AQUA));
+        source.sendSuccess(() -> msg, false);
         return 1;
     }
 
     private static int executeSkillsStatus(CommandSourceStack source, CompanionSessionManager session) {
         if (session == null) {
-            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            fail(source, "Companion session manager is not ready.");
             return 0;
         }
         Map<String, Object> active = session.activeSkillRunSummary();
         if (active != null) {
-            String msg = String.format(
-                    "[Aurelia] Active skill: %s (run=%s, status=%s, ticks=%s, instructions=%s, steps=%s)",
-                    active.get("skill_id"),
-                    active.get("run_id"),
-                    active.get("status"),
-                    active.get("ticks"),
-                    active.get("instructions"),
-                    active.get("steps")
-            );
-            source.sendSuccess(() -> Component.literal(msg), false);
+            MutableComponent msg = prefix()
+                    .append(Component.literal("Active skill: ").withStyle(ChatFormatting.GRAY))
+                    .append(Component.literal(String.valueOf(active.get("skill_id"))).withStyle(ChatFormatting.AQUA))
+                    .append(kv(" | run=", active.get("run_id")))
+                    .append(kv(" | status=", active.get("status")))
+                    .append(kv(" | ticks=", active.get("ticks")))
+                    .append(kv(" | instructions=", active.get("instructions")))
+                    .append(kv(" | steps=", active.get("steps")));
+            source.sendSuccess(() -> msg, false);
             return 1;
         }
         Map<String, Object> last = session.lastSkillRunSummary();
         if (last != null) {
-            String msg = String.format(
-                    "[Aurelia] No active skill. Last run: %s (%s, ticks=%s, instructions=%s) — %s",
-                    last.get("run_id"),
-                    last.get("status"),
-                    last.get("ticks"),
-                    last.get("instructions"),
-                    last.get("summary_or_error")
-            );
-            source.sendSuccess(() -> Component.literal(msg), false);
+            MutableComponent msg = prefix()
+                    .append(Component.literal("No active skill. Last run: ").withStyle(ChatFormatting.GRAY))
+                    .append(Component.literal(String.valueOf(last.get("run_id"))).withStyle(ChatFormatting.AQUA))
+                    .append(Component.literal(" (" + last.get("status") + ", ticks=" + last.get("ticks")
+                            + ", instructions=" + last.get("instructions") + ")").withStyle(ChatFormatting.GRAY))
+                    .append(Component.literal(" — " + last.get("summary_or_error")).withStyle(ChatFormatting.WHITE));
+            source.sendSuccess(() -> msg, false);
             return 1;
         }
-        source.sendSuccess(() -> Component.literal("[Aurelia] No active skill and no previous skill runs this session."), false);
+        source.sendSuccess(
+                () -> prefix().append(Component.literal("No active skill and no previous skill runs this session.").withStyle(ChatFormatting.GRAY)),
+                false
+        );
         return 1;
     }
 
     private static int executeSkillsStop(CommandSourceStack source, CompanionSessionManager session) {
         if (session == null) {
-            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            fail(source, "Companion session manager is not ready.");
             return 0;
         }
         Map<String, Object> res = session.stopActiveSkill();
         if (Boolean.TRUE.equals(res.get("stopped"))) {
-            source.sendSuccess(
-                    () -> Component.literal("[Aurelia] Stopped active skill " + res.get("skill_id") + " (action=" + res.get("action_id") + ")."),
-                    true
-            );
+            MutableComponent msg = prefix()
+                    .append(Component.literal("Stopped active skill ").withStyle(ChatFormatting.YELLOW))
+                    .append(Component.literal(String.valueOf(res.get("skill_id"))).withStyle(ChatFormatting.AQUA))
+                    .append(Component.literal(" (action=" + res.get("action_id") + ").").withStyle(ChatFormatting.GRAY));
+            source.sendSuccess(() -> msg, true);
             return 1;
         }
-        source.sendSuccess(() -> Component.literal("[Aurelia] No active skill is currently running."), false);
+        source.sendSuccess(
+                () -> prefix().append(Component.literal("No active skill is currently running.").withStyle(ChatFormatting.GRAY)),
+                false
+        );
         return 1;
     }
 
     private static int executeBuildStatus(CommandSourceStack source, CompanionSessionManager session) {
         if (session == null) {
-            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            fail(source, "Companion session manager is not ready.");
             return 0;
         }
         Map<String, Object> active = session.activeBuildSummary();
         if (active != null) {
-            String msg = String.format(
-                    "[Aurelia] Active build: %s (%s) | %s/%s placed (skipped=%s, layerY=%s)",
-                    active.get("build_id"),
-                    active.get("blueprint_id"),
-                    active.get("placed_count"),
-                    active.get("total_blocks"),
-                    active.get("skipped_count"),
-                    active.get("current_layer_y")
-            );
-            source.sendSuccess(() -> Component.literal(msg), false);
+            MutableComponent msg = prefix()
+                    .append(Component.literal("Active build: ").withStyle(ChatFormatting.GRAY))
+                    .append(Component.literal(String.valueOf(active.get("build_id"))).withStyle(ChatFormatting.AQUA))
+                    .append(Component.literal(" (" + active.get("blueprint_id") + ")").withStyle(ChatFormatting.DARK_GRAY))
+                    .append(Component.literal(" | ").withStyle(ChatFormatting.DARK_GRAY))
+                    .append(Component.literal(active.get("placed_count") + "/" + active.get("total_blocks")).withStyle(ChatFormatting.GREEN))
+                    .append(Component.literal(" placed").withStyle(ChatFormatting.GRAY))
+                    .append(kv(" | skipped=", active.get("skipped_count")))
+                    .append(kv(" | layerY=", active.get("current_layer_y")));
+            source.sendSuccess(() -> msg, false);
             return 1;
         }
         Map<String, Object> cp = session.getBuildCheckpoint(null);
         Object count = cp.getOrDefault("count", 0);
-        source.sendSuccess(() -> Component.literal("[Aurelia] No active build. Saved checkpoints: " + count + "."), false);
+        MutableComponent msg = prefix()
+                .append(Component.literal("No active build. Saved checkpoints: ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(String.valueOf(count)).withStyle(ChatFormatting.WHITE));
+        source.sendSuccess(() -> msg, false);
         return 1;
     }
 
     private static int executeBuildPreviewClear(CommandSourceStack source, CompanionSessionManager session) {
         if (session == null) {
-            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            fail(source, "Companion session manager is not ready.");
             return 0;
         }
         int notified = session.clearBuildPreview();
-        source.sendSuccess(() -> Component.literal("[Aurelia] Cleared ghost preview (clients notified: " + notified + ")."), true);
+        MutableComponent msg = prefix()
+                .append(Component.literal("Cleared ghost preview ").withStyle(ChatFormatting.GREEN))
+                .append(Component.literal("(clients notified: " + notified + ").").withStyle(ChatFormatting.GRAY));
+        source.sendSuccess(() -> msg, true);
         return 1;
     }
 
     private static int executeBuildPause(CommandSourceStack source, CompanionSessionManager session) {
         if (session == null) {
-            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            fail(source, "Companion session manager is not ready.");
             return 0;
         }
         Map<String, Object> res = session.pauseActiveBuild();
         if (!Boolean.TRUE.equals(res.get("ok"))) {
-            source.sendFailure(Component.literal("[Aurelia] " + res.getOrDefault("error", "No active build to pause.")));
+            fail(source, String.valueOf(res.getOrDefault("error", "No active build to pause.")));
             return 0;
         }
-        source.sendSuccess(() -> Component.literal("[Aurelia] Active build paused and checkpoint saved."), true);
+        source.sendSuccess(
+                () -> prefix().append(Component.literal("Active build paused and checkpoint saved.").withStyle(ChatFormatting.YELLOW)),
+                true
+        );
         return 1;
     }
 
     private static int executeBuildResume(CommandSourceStack source, CompanionSessionManager session, String buildId) {
         if (session == null || !session.isOnline()) {
-            source.sendFailure(Component.literal("[Aurelia] Companion is offline. Run /muse join first."));
+            fail(source, "Companion is offline. Run /muse join first.");
             return 0;
         }
         String targetId = buildId;
@@ -376,32 +413,40 @@ public final class MuseCommands {
             targetId = session.latestResumableBuildId();
         }
         if (targetId == null || targetId.isBlank()) {
-            source.sendFailure(Component.literal("[Aurelia] No paused or in-progress build checkpoint found."));
+            fail(source, "No paused or in-progress build checkpoint found.");
             return 0;
         }
         Map<String, Object> res = session.executeBuild(new BridgeState.BuildExecuteRequest(
                 null, targetId, null, null, 0, "none", Map.of(), false, null
         ));
         if (!Boolean.TRUE.equals(res.get("ok"))) {
-            source.sendFailure(Component.literal("[Aurelia] Failed to resume build: " + res.getOrDefault("error", res.get("code"))));
+            fail(source, "Failed to resume build: " + res.getOrDefault("error", res.get("code")));
             return 0;
         }
         String finalId = targetId;
-        source.sendSuccess(() -> Component.literal("[Aurelia] Resumed build '" + finalId + "' (action=" + res.get("action_id") + ")."), true);
+        MutableComponent msg = prefix()
+                .append(Component.literal("Resumed build ").withStyle(ChatFormatting.GREEN))
+                .append(Component.literal("'" + finalId + "'").withStyle(ChatFormatting.AQUA))
+                .append(Component.literal(" (action=" + res.get("action_id") + ").").withStyle(ChatFormatting.GRAY));
+        source.sendSuccess(() -> msg, true);
         return 1;
     }
 
     private static int executeBuildCancel(CommandSourceStack source, CompanionSessionManager session) {
         if (session == null) {
-            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            fail(source, "Companion session manager is not ready.");
             return 0;
         }
         Map<String, Object> res = session.cancelActiveBuild();
         if (!Boolean.TRUE.equals(res.get("ok"))) {
-            source.sendFailure(Component.literal("[Aurelia] " + res.getOrDefault("error", "No active build to cancel.")));
+            fail(source, String.valueOf(res.getOrDefault("error", "No active build to cancel.")));
             return 0;
         }
-        source.sendSuccess(() -> Component.literal("[Aurelia] Cancelled build '" + res.get("build_id") + "' and cleared preview."), true);
+        MutableComponent msg = prefix()
+                .append(Component.literal("Cancelled build ").withStyle(ChatFormatting.YELLOW))
+                .append(Component.literal("'" + res.get("build_id") + "'").withStyle(ChatFormatting.AQUA))
+                .append(Component.literal(" and cleared preview.").withStyle(ChatFormatting.GRAY));
+        source.sendSuccess(() -> msg, true);
         return 1;
     }
 
@@ -409,28 +454,33 @@ public final class MuseCommands {
         String normalized = rawState == null ? "status" : rawState.trim().toLowerCase(Locale.ROOT);
         switch (normalized) {
             case "status" -> {
-                String current = state.isTrustedMode() ? "on" : "off";
-                source.sendSuccess(() -> Component.literal("[Aurelia] Trust mode is currently: " + current + "."), false);
+                boolean trusted = state.isTrustedMode();
+                MutableComponent msg = prefix()
+                        .append(Component.literal("Trust mode: ").withStyle(ChatFormatting.GRAY))
+                        .append(onOff(trusted, "on", "off"));
+                source.sendSuccess(() -> msg, false);
                 return 1;
             }
             case "on", "true", "enable" -> {
                 BridgeState.TrustChange change = state.setTrustedMode(true, "command");
-                source.sendSuccess(
-                        () -> Component.literal("[Aurelia] Trust mode enabled (event #" + change.eventId() + "). Foreign FTB Chunks claims remain protected."),
-                        true
-                );
+                MutableComponent msg = prefix()
+                        .append(Component.literal("Trust mode ").withStyle(ChatFormatting.GRAY))
+                        .append(Component.literal("enabled").withStyle(ChatFormatting.GREEN))
+                        .append(Component.literal(" (event #" + change.eventId() + "). Foreign FTB Chunks claims remain protected.").withStyle(ChatFormatting.GRAY));
+                source.sendSuccess(() -> msg, true);
                 return 1;
             }
             case "off", "false", "disable" -> {
                 BridgeState.TrustChange change = state.setTrustedMode(false, "command");
-                source.sendSuccess(
-                        () -> Component.literal("[Aurelia] Trust mode disabled (event #" + change.eventId() + "). Player blocks and rare items require confirmation."),
-                        true
-                );
+                MutableComponent msg = prefix()
+                        .append(Component.literal("Trust mode ").withStyle(ChatFormatting.GRAY))
+                        .append(Component.literal("disabled").withStyle(ChatFormatting.YELLOW))
+                        .append(Component.literal(" (event #" + change.eventId() + "). Player blocks and rare items require confirmation.").withStyle(ChatFormatting.GRAY));
+                source.sendSuccess(() -> msg, true);
                 return 1;
             }
             default -> {
-                source.sendFailure(Component.literal("[Aurelia] Invalid trust option. Use: on, off, or status."));
+                fail(source, "Invalid trust option. Use: on, off, or status.");
                 return 0;
             }
         }
@@ -450,28 +500,23 @@ public final class MuseCommands {
         ConfirmationManager.ResolutionResult result = session.resolveConfirmation(id, approved, actor, "command");
         if (!result.ok()) {
             if ("no_pending_confirmation".equals(result.errorCode())) {
-                source.sendFailure(Component.literal("[Aurelia] There are no pending safety confirmations."));
+                fail(source, "There are no pending safety confirmations.");
             } else if ("ambiguous_confirmation".equals(result.errorCode())) {
-                source.sendFailure(Component.literal(
-                        "[Aurelia] Multiple confirmations are pending (" + String.join(", ", result.pendingIds())
-                                + "). Specify an ID: /muse " + (approved ? "confirm" : "deny") + " <id>"
-                ));
+                fail(source, "Multiple confirmations are pending (" + String.join(", ", result.pendingIds())
+                        + "). Specify an ID: /muse " + (approved ? "confirm" : "deny") + " <id>");
             } else {
-                source.sendFailure(Component.literal("[Aurelia] Unknown or expired confirmation ID: " + id));
+                fail(source, "Unknown or expired confirmation ID: " + id);
             }
             return 0;
         }
         String verb = approved ? "Approved" : "Denied";
-        source.sendSuccess(
-                () -> Component.literal(String.format(
-                        "[Aurelia] %s confirmation %s (%s) [event #%d].",
-                        verb,
-                        result.request().id(),
-                        result.request().summary(),
-                        result.eventId()
-                )),
-                true
-        );
+        MutableComponent msg = prefix()
+                .append(Component.literal(verb + " ").withStyle(approved ? ChatFormatting.GREEN : ChatFormatting.YELLOW))
+                .append(Component.literal("confirmation ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(result.request().id()).withStyle(ChatFormatting.AQUA))
+                .append(Component.literal(" (" + result.request().summary() + ") ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal("[event #" + result.eventId() + "]").withStyle(ChatFormatting.DARK_GRAY));
+        source.sendSuccess(() -> msg, true);
         return 1;
     }
 
@@ -481,32 +526,30 @@ public final class MuseCommands {
             CompanionSessionManager session
     ) {
         if (session == null || !session.isOnline()) {
-            source.sendFailure(Component.literal("[Aurelia] Companion is offline. Run /muse join first."));
+            fail(source, "Companion is offline. Run /muse join first.");
             return 0;
         }
         OpportunityItem.OpportunitySnapshot snap = session.buildOpportunitySnapshotObject();
         if (snap == null) {
-            source.sendFailure(Component.literal("[Aurelia] Could not build OpportunitySnapshot."));
+            fail(source, "Could not build OpportunitySnapshot.");
             return 0;
         }
         Map<String, Integer> counts = snap.summaryCounts();
-        String header = String.format(
-                "[Aurelia] OpportunitySnapshot mode=%s trust=%s idle=%ds cooldown=%ds | total=%d (low=%d, expensive=%d, exec=%d, propose=%d)",
-                state.autonomyMode().wireName(),
-                snap.trustedMode() ? "on" : "off",
-                snap.idleSeconds(),
-                session.autonomyIdleTracker().cooldownSeconds(),
-                counts.getOrDefault("total", 0),
-                counts.getOrDefault("personal_low_impact", 0),
-                counts.getOrDefault("base_expensive", 0),
-                counts.getOrDefault("execute_and_report", 0),
-                counts.getOrDefault("propose_in_chat", 0)
-        );
-        source.sendSuccess(() -> Component.literal(header), false);
+        MutableComponent header = prefix()
+                .append(Component.literal("Opportunities").withStyle(ChatFormatting.WHITE, ChatFormatting.BOLD))
+                .append(kv(" mode=", state.autonomyMode().wireName()))
+                .append(Component.literal(" | trust=").withStyle(ChatFormatting.GRAY))
+                .append(onOff(snap.trustedMode(), "on", "off"))
+                .append(kv(" | idle=", snap.idleSeconds() + "s"))
+                .append(kv(" | cooldown=", session.autonomyIdleTracker().cooldownSeconds() + "s"))
+                .append(kv(" | total=", counts.getOrDefault("total", 0)));
+        source.sendSuccess(() -> header, false);
         for (OpportunityItem item : snap.opportunities()) {
-            String line = String.format("  - [%s | %s -> %s] %s",
-                    item.category(), item.impact(), item.actionPolicy(), item.title());
-            source.sendSuccess(() -> Component.literal(line), false);
+            MutableComponent line = Component.literal("  • ").withStyle(ChatFormatting.DARK_GRAY)
+                    .append(Component.literal("[" + item.category() + "] ").withStyle(ChatFormatting.AQUA))
+                    .append(Component.literal(item.impact() + " → " + item.actionPolicy() + " ").withStyle(ChatFormatting.GRAY))
+                    .append(Component.literal(item.title()).withStyle(ChatFormatting.WHITE));
+            source.sendSuccess(() -> line, false);
         }
         return 1;
     }
@@ -514,72 +557,70 @@ public final class MuseCommands {
     private static int executeAutonomy(CommandSourceStack source, BridgeState state, String rawMode) {
         var parsed = BridgeState.AutonomyMode.fromWire(rawMode);
         if (parsed.isEmpty()) {
-            source.sendFailure(Component.literal("[Aurelia] Invalid autonomy mode. Use: off, assist, or partner."));
+            fail(source, "Invalid autonomy mode. Use: off, assist, or partner.");
             return 0;
         }
         BridgeState.AutonomyChange change = state.setAutonomyMode(parsed.get(), "command");
-        String message = String.format(
-                "[Aurelia] Autonomy mode changed: %s -> %s (event #%d)",
-                change.previousMode().wireName(),
-                change.newMode().wireName(),
-                change.eventId()
-        );
-        source.sendSuccess(() -> Component.literal(message), true);
+        MutableComponent msg = prefix()
+                .append(Component.literal("Autonomy mode: ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(change.previousMode().wireName()).withStyle(ChatFormatting.WHITE))
+                .append(Component.literal(" → ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(Component.literal(change.newMode().wireName()).withStyle(ChatFormatting.AQUA))
+                .append(Component.literal(" (event #" + change.eventId() + ")").withStyle(ChatFormatting.DARK_GRAY));
+        source.sendSuccess(() -> msg, true);
         return 1;
     }
 
     private static int executeJoin(CommandSourceStack source, CompanionSessionManager session) {
         if (session == null) {
-            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            fail(source, "Companion session manager is not ready.");
             return 0;
         }
         BridgeState.SessionJoinResult result = session.join("command");
         if (result.alreadyOnline()) {
-            String message = String.format(
-                    "[Aurelia] %s is already online in %s at (%.2f, %.2f, %.2f).",
-                    result.username(),
-                    result.dimension(),
-                    result.x(),
-                    result.y(),
-                    result.z()
-            );
-            source.sendSuccess(() -> Component.literal(message), false);
+            MutableComponent msg = prefix()
+                    .append(Component.literal(result.username()).withStyle(ChatFormatting.AQUA))
+                    .append(Component.literal(" is already online in ").withStyle(ChatFormatting.GRAY))
+                    .append(Component.literal(result.dimension()).withStyle(ChatFormatting.WHITE))
+                    .append(Component.literal(String.format(" at (%.1f, %.1f, %.1f).", result.x(), result.y(), result.z()))
+                            .withStyle(ChatFormatting.GRAY));
+            source.sendSuccess(() -> msg, false);
             return 1;
         }
-        String message = String.format(
-                "[Aurelia] %s joined in %s at (%.2f, %.2f, %.2f) [uuid=%s, restored=%s].",
-                result.username(),
-                result.dimension(),
-                result.x(),
-                result.y(),
-                result.z(),
-                result.uuid(),
-                result.restoredFromSave()
-        );
-        source.sendSuccess(() -> Component.literal(message), true);
+        MutableComponent msg = prefix()
+                .append(Component.literal(result.username()).withStyle(ChatFormatting.GREEN))
+                .append(Component.literal(" joined in ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(result.dimension()).withStyle(ChatFormatting.WHITE))
+                .append(Component.literal(String.format(" at (%.1f, %.1f, %.1f)", result.x(), result.y(), result.z()))
+                        .withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(" [restored=" + result.restoredFromSave() + "]").withStyle(ChatFormatting.DARK_GRAY));
+        source.sendSuccess(() -> msg, true);
         return 1;
     }
 
     private static int executeLeave(CommandSourceStack source, CompanionSessionManager session) {
         if (session == null) {
-            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            fail(source, "Companion session manager is not ready.");
             return 0;
         }
         BridgeState.SessionLeaveResult result = session.leave("command");
         if (result.alreadyOffline()) {
-            source.sendSuccess(() -> Component.literal("[Aurelia] " + result.username() + " is already offline."), false);
+            MutableComponent msg = prefix()
+                    .append(Component.literal(result.username()).withStyle(ChatFormatting.AQUA))
+                    .append(Component.literal(" is already offline.").withStyle(ChatFormatting.GRAY));
+            source.sendSuccess(() -> msg, false);
             return 1;
         }
-        source.sendSuccess(
-                () -> Component.literal("[Aurelia] " + result.username() + " saved and left the world."),
-                true
-        );
+        MutableComponent msg = prefix()
+                .append(Component.literal(result.username()).withStyle(ChatFormatting.YELLOW))
+                .append(Component.literal(" saved and left the world.").withStyle(ChatFormatting.GRAY));
+        source.sendSuccess(() -> msg, true);
         return 1;
     }
 
     private static int executeTp(CommandSourceStack source, CompanionSessionManager session) {
         if (session == null || !session.isOnline()) {
-            source.sendFailure(Component.literal("[Aurelia] Companion is offline. Run /muse join first."));
+            fail(source, "Companion is offline. Run /muse join first.");
             return 0;
         }
         Vec3 pos = source.getPosition();
@@ -593,42 +634,58 @@ public final class MuseCommands {
                 rot.x
         );
         if (moved.isEmpty()) {
-            source.sendFailure(Component.literal("[Aurelia] Failed to teleport companion."));
+            fail(source, "Failed to teleport companion.");
             return 0;
         }
         CompanionSessionManager.TeleportResult dest = moved.get();
-        String message = String.format(
-                "[Aurelia] Teleported %s to %s (%.2f, %.2f, %.2f).",
-                session.activeUsername(),
-                dest.dimension(),
-                dest.x(),
-                dest.y(),
-                dest.z()
-        );
-        source.sendSuccess(() -> Component.literal(message), true);
+        MutableComponent msg = prefix()
+                .append(Component.literal("Teleported ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(session.activeUsername()).withStyle(ChatFormatting.AQUA))
+                .append(Component.literal(" to ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(dest.dimension()).withStyle(ChatFormatting.WHITE))
+                .append(Component.literal(String.format(" (%.1f, %.1f, %.1f).", dest.x(), dest.y(), dest.z()))
+                        .withStyle(ChatFormatting.GRAY));
+        source.sendSuccess(() -> msg, true);
         return 1;
     }
 
     private static int executeUnstuck(CommandSourceStack source, CompanionSessionManager session) {
         if (session == null || !session.isOnline()) {
-            source.sendFailure(Component.literal("[Aurelia] Companion is offline. Run /muse join first."));
+            fail(source, "Companion is offline. Run /muse join first.");
             return 0;
         }
         Optional<CompanionSessionManager.TeleportResult> moved = session.unstuck();
         if (moved.isEmpty()) {
-            source.sendFailure(Component.literal("[Aurelia] Could not find a safe nearby standing spot."));
+            fail(source, "Could not find a safe nearby standing spot.");
             return 0;
         }
         CompanionSessionManager.TeleportResult dest = moved.get();
-        String message = String.format(
-                "[Aurelia] Relocated %s to safe spot in %s (%.2f, %.2f, %.2f).",
-                session.activeUsername(),
-                dest.dimension(),
-                dest.x(),
-                dest.y(),
-                dest.z()
-        );
-        source.sendSuccess(() -> Component.literal(message), true);
+        MutableComponent msg = prefix()
+                .append(Component.literal("Relocated ").withStyle(ChatFormatting.GREEN))
+                .append(Component.literal(session.activeUsername()).withStyle(ChatFormatting.AQUA))
+                .append(Component.literal(" to safe spot in ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(dest.dimension()).withStyle(ChatFormatting.WHITE))
+                .append(Component.literal(String.format(" (%.1f, %.1f, %.1f).", dest.x(), dest.y(), dest.z()))
+                        .withStyle(ChatFormatting.GRAY));
+        source.sendSuccess(() -> msg, true);
         return 1;
+    }
+
+    private static MutableComponent prefix() {
+        return Component.literal("[Aurelia] ").withStyle(ChatFormatting.GOLD);
+    }
+
+    private static void fail(CommandSourceStack source, String message) {
+        source.sendFailure(prefix().append(Component.literal(message).withStyle(ChatFormatting.RED)));
+    }
+
+    private static MutableComponent onOff(boolean value, String onLabel, String offLabel) {
+        return Component.literal(value ? onLabel : offLabel)
+                .withStyle(value ? ChatFormatting.GREEN : ChatFormatting.RED);
+    }
+
+    private static MutableComponent kv(String label, Object value) {
+        return Component.literal(label).withStyle(ChatFormatting.GRAY)
+                .append(Component.literal(String.valueOf(value)).withStyle(ChatFormatting.WHITE));
     }
 }
