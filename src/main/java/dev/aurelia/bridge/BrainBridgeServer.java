@@ -50,6 +50,7 @@ public final class BrainBridgeServer implements AutoCloseable {
     public static final int MIN_WAIT_TIMEOUT_SECONDS = 1;
     public static final int MAX_WAIT_TIMEOUT_SECONDS = 25;
     public static final int MAX_BODY_BYTES = 1024 * 1024;
+    public static final int MAX_SCHEMATIC_UPLOAD_BODY_BYTES = 4 * 1024 * 1024;
     private static final String OPENAPI_RESOURCE = "/openapi/aurelia-openapi.yaml";
     private static final Set<String> VALID_VEHICLE_TYPES = Set.of("boat", "minecart", "mount", "any");
     private static final Set<String> VALID_FACES = Set.of("up", "down", "north", "south", "east", "west");
@@ -425,6 +426,55 @@ public final class BrainBridgeServer implements AutoCloseable {
                         return;
                     }
                     handleSkillsRun(exchange);
+                }
+                case "/build/blueprint/create" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleBuildBlueprintCreate(exchange);
+                }
+                case "/build/schematic/upload" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleBuildSchematicUpload(exchange);
+                }
+                case "/build/schematic/list" -> {
+                    if (!"GET".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleBuildSchematicList(exchange);
+                }
+                case "/build/bom" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleBuildBom(exchange);
+                }
+                case "/build/preview" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleBuildPreview(exchange);
+                }
+                case "/build/execute" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleBuildExecute(exchange);
+                }
+                case "/build/checkpoint" -> {
+                    if (!"GET".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleBuildCheckpoint(exchange);
                 }
                 default -> sendError(exchange, 404, "Endpoint not found: " + path, "not_found");
             }
@@ -1339,6 +1389,177 @@ public final class BrainBridgeServer implements AutoCloseable {
         sendJson(exchange, status, result);
     }
 
+    private void handleBuildBlueprintCreate(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        boolean overwrite = getOptionalBoolean(json, "overwrite").orElse(true);
+        BridgeState.BuildBlueprintCreateRequest req = new BridgeState.BuildBlueprintCreateRequest(json, overwrite);
+        Map<String, Object> result = executeOnServer(() -> worldOperations.createBlueprint(req));
+        int status = Boolean.FALSE.equals(result.get("ok")) && "invalid_blueprint".equals(result.get("code")) ? 400 : 200;
+        sendJson(exchange, status, result);
+    }
+
+    private void handleBuildSchematicUpload(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange, MAX_SCHEMATIC_UPLOAD_BODY_BYTES);
+        String filename = getOptionalString(json, "filename")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElseThrow(() -> new BadRequestException("filename must be a non-empty string"));
+        String format = getOptionalString(json, "format").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        String contentBase64 = getOptionalString(json, "content_base64")
+                .filter(s -> !s.isBlank())
+                .orElseThrow(() -> new BadRequestException("content_base64 must be a non-empty base64 string"));
+        boolean overwrite = getOptionalBoolean(json, "overwrite").orElse(false);
+
+        BridgeState.BuildSchematicUploadRequest req = new BridgeState.BuildSchematicUploadRequest(
+                filename, format, contentBase64, overwrite
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.uploadSchematic(req));
+        int status = Boolean.FALSE.equals(result.get("ok"))
+                && ("invalid_base64".equals(result.get("code")) || "invalid_schematic".equals(result.get("code")) || "parse_error".equals(result.get("code")))
+                ? 400
+                : 200;
+        sendJson(exchange, status, result);
+    }
+
+    private void handleBuildSchematicList(HttpExchange exchange) throws IOException {
+        Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
+        String format = trimToNull(query.get("format"));
+        String q = trimToNull(query.get("query"));
+        if (q == null) {
+            q = trimToNull(query.get("q"));
+        }
+        String finalQuery = q;
+        boolean includePalette = Optional.ofNullable(parseOptionalBoolParam(query.get("include_palette"), "include_palette")).orElse(false);
+        Map<String, Object> result = executeOnServer(() -> worldOperations.listSchematics(format, finalQuery, includePalette));
+        int status = Boolean.FALSE.equals(result.get("ok")) && "invalid_filter".equals(result.get("code")) ? 400 : 200;
+        sendJson(exchange, status, result);
+    }
+
+    private void handleBuildBom(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String blueprintId = getOptionalString(json, "blueprint_id")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElseThrow(() -> new BadRequestException("blueprint_id must be a non-empty string"));
+        BridgeState.BlockPosInput origin = parseOptionalBlockPos(json, "origin");
+        String dimension = getOptionalString(json, "dimension").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        int rotation = getOptionalInt(json, "rotation").orElse(0);
+        String mirror = getOptionalString(json, "mirror").map(String::trim).filter(s -> !s.isEmpty()).orElse("none");
+        Map<String, String> remap = getOptionalStringMap(json, "palette_remap");
+        boolean suggestRemaps = getOptionalBoolean(json, "suggest_remaps").orElse(true);
+
+        BridgeState.BuildBomRequest req = new BridgeState.BuildBomRequest(
+                blueprintId, origin, dimension, rotation, mirror, remap, suggestRemaps
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.calculateBom(req));
+        int status = Boolean.FALSE.equals(result.get("ok")) && "blueprint_not_found".equals(result.get("code")) ? 404 : 200;
+        sendJson(exchange, status, result);
+    }
+
+    private void handleBuildPreview(HttpExchange exchange) throws IOException {
+        JsonObject json = readOptionalJsonObject(exchange);
+        String action = getOptionalString(json, "action").map(s -> s.trim().toLowerCase(Locale.ROOT)).orElse("show");
+        if (!"show".equals(action) && !"clear".equals(action)) {
+            throw new BadRequestException("action must be 'show' or 'clear'");
+        }
+        String blueprintId = getOptionalString(json, "blueprint_id").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        BridgeState.BlockPosInput origin = parseOptionalBlockPos(json, "origin");
+        String dimension = getOptionalString(json, "dimension").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        int rotation = getOptionalInt(json, "rotation").orElse(0);
+        String mirror = getOptionalString(json, "mirror").map(String::trim).filter(s -> !s.isEmpty()).orElse("none");
+        Map<String, String> remap = getOptionalStringMap(json, "palette_remap");
+
+        if ("show".equals(action)) {
+            if (blueprintId == null) {
+                throw new BadRequestException("blueprint_id is required when action is 'show'");
+            }
+            if (origin == null) {
+                throw new BadRequestException("origin {x, y, z} is required when action is 'show'");
+            }
+        }
+
+        BridgeState.BuildPreviewRequest req = new BridgeState.BuildPreviewRequest(
+                action, blueprintId, origin, dimension, rotation, mirror, remap
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.previewBuild(req));
+        int status = 200;
+        if (Boolean.FALSE.equals(result.get("ok"))) {
+            String code = String.valueOf(result.get("code"));
+            if ("foreign_claim".equals(code)) status = 403;
+            else if ("blueprint_not_found".equals(code)) status = 404;
+            else if ("invalid_request".equals(code)) status = 400;
+        }
+        sendJson(exchange, status, result);
+    }
+
+    private void handleBuildExecute(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String blueprintId = getOptionalString(json, "blueprint_id").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        String resumeBuildId = getOptionalString(json, "resume_build_id").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        if (blueprintId == null && resumeBuildId == null) {
+            throw new BadRequestException("Either blueprint_id or resume_build_id is required");
+        }
+        BridgeState.BlockPosInput origin = parseOptionalBlockPos(json, "origin");
+        if (resumeBuildId == null && origin == null) {
+            throw new BadRequestException("origin {x, y, z} is required when starting a new build");
+        }
+        String dimension = getOptionalString(json, "dimension").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+        int rotation = getOptionalInt(json, "rotation").orElse(0);
+        String mirror = getOptionalString(json, "mirror").map(String::trim).filter(s -> !s.isEmpty()).orElse("none");
+        Map<String, String> remap = getOptionalStringMap(json, "palette_remap");
+        boolean clearObstructions = getOptionalBoolean(json, "clear_obstructions").orElse(false);
+        String confirmationId = getOptionalString(json, "confirmation_id").map(String::trim).filter(s -> !s.isEmpty()).orElse(null);
+
+        BridgeState.BuildExecuteRequest req = new BridgeState.BuildExecuteRequest(
+                blueprintId, resumeBuildId, origin, dimension, rotation, mirror, remap, clearObstructions, confirmationId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.executeBuild(req));
+        int status = 200;
+        if (Boolean.FALSE.equals(result.get("ok"))) {
+            String code = String.valueOf(result.get("code"));
+            if ("foreign_claim".equals(code)) status = 403;
+            else if ("confirmation_required".equals(code)) status = 409;
+            else if ("blueprint_not_found".equals(code) || "checkpoint_not_found".equals(code)) status = 404;
+            else if ("unloaded_blocks".equals(code) || "invalid_request".equals(code)) status = 400;
+        }
+        sendJson(exchange, status, result);
+    }
+
+    private void handleBuildCheckpoint(HttpExchange exchange) throws IOException {
+        Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
+        String buildId = trimToNull(query.get("build_id"));
+        Map<String, Object> result = executeOnServer(() -> worldOperations.getBuildCheckpoint(buildId));
+        int status = Boolean.FALSE.equals(result.get("ok")) && "checkpoint_not_found".equals(result.get("code")) ? 404 : 200;
+        sendJson(exchange, status, result);
+    }
+
+    private static BridgeState.BlockPosInput parseOptionalBlockPos(JsonObject json, String key) {
+        if (!json.has(key) || json.get(key).isJsonNull()) {
+            return null;
+        }
+        if (!json.get(key).isJsonObject()) {
+            throw new BadRequestException(key + " must be a JSON object with x, y, z");
+        }
+        return parseBlockPos(json.getAsJsonObject(key));
+    }
+
+    private static Map<String, String> getOptionalStringMap(JsonObject json, String key) {
+        if (!json.has(key) || json.get(key).isJsonNull()) {
+            return Map.of();
+        }
+        if (!json.get(key).isJsonObject()) {
+            throw new BadRequestException(key + " must be a JSON object mapping strings to strings");
+        }
+        Map<String, String> map = new LinkedHashMap<>();
+        for (Map.Entry<String, JsonElement> e : json.getAsJsonObject(key).entrySet()) {
+            if (!e.getValue().isJsonPrimitive() || !e.getValue().getAsJsonPrimitive().isString()) {
+                throw new BadRequestException(key + "." + e.getKey() + " must be a string");
+            }
+            map.put(e.getKey(), e.getValue().getAsString());
+        }
+        return map;
+    }
+
     private void handleStorageSearch(HttpExchange exchange) throws IOException {
         Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
         String q = Optional.ofNullable(query.get("query")).orElse("");
@@ -1671,7 +1892,11 @@ public final class BrainBridgeServer implements AutoCloseable {
     }
 
     private static JsonObject readJsonObject(HttpExchange exchange) throws IOException {
-        byte[] raw = readBodyBounded(exchange.getRequestBody());
+        return readJsonObject(exchange, MAX_BODY_BYTES);
+    }
+
+    private static JsonObject readJsonObject(HttpExchange exchange, int maxBytes) throws IOException {
+        byte[] raw = readBodyBounded(exchange.getRequestBody(), maxBytes);
         if (raw.length == 0) {
             throw new BadRequestException("Request body must be a JSON object");
         }
@@ -1688,8 +1913,12 @@ public final class BrainBridgeServer implements AutoCloseable {
     }
 
     private static byte[] readBodyBounded(InputStream input) throws IOException {
-        byte[] bytes = input.readNBytes(MAX_BODY_BYTES + 1);
-        if (bytes.length > MAX_BODY_BYTES) {
+        return readBodyBounded(input, MAX_BODY_BYTES);
+    }
+
+    private static byte[] readBodyBounded(InputStream input, int maxBytes) throws IOException {
+        byte[] bytes = input.readNBytes(maxBytes + 1);
+        if (bytes.length > maxBytes) {
             throw new BadRequestException("Request body exceeds maximum allowed size");
         }
         return bytes;

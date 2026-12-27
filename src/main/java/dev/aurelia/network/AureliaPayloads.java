@@ -25,6 +25,7 @@ public final class AureliaPayloads {
 
     private static volatile Consumer<IdentitySyncPayload> identityClientHandler;
     private static volatile Consumer<StatusSyncPayload> statusClientHandler;
+    private static volatile Consumer<GhostPreviewPayload> ghostPreviewClientHandler;
     private static volatile BiConsumer<ServerPlayer, KnowledgeClientSyncPayload> knowledgeServerHandler;
 
     private AureliaPayloads() {
@@ -40,6 +41,13 @@ public final class AureliaPayloads {
     ) {
         identityClientHandler = identityHandler;
         statusClientHandler = statusHandler;
+    }
+
+    /**
+     * Registers the optional dist-isolated client handler for {@link GhostPreviewPayload}.
+     */
+    public static void registerGhostPreviewClientHandler(Consumer<GhostPreviewPayload> handler) {
+        ghostPreviewClientHandler = handler;
     }
 
     /**
@@ -62,6 +70,11 @@ public final class AureliaPayloads {
                 StatusSyncPayload.TYPE,
                 StatusSyncPayload.STREAM_CODEC,
                 AureliaPayloads::handleStatusSync
+        );
+        registrar.playToClient(
+                GhostPreviewPayload.TYPE,
+                GhostPreviewPayload.STREAM_CODEC,
+                AureliaPayloads::handleGhostPreview
         );
         registrar.playToServer(
                 KnowledgeClientSyncPayload.TYPE,
@@ -92,6 +105,14 @@ public final class AureliaPayloads {
 
     private static void handleStatusSync(StatusSyncPayload payload, IPayloadContext context) {
         Consumer<StatusSyncPayload> handler = statusClientHandler;
+        if (handler == null) {
+            return;
+        }
+        context.enqueueWork(() -> handler.accept(payload));
+    }
+
+    private static void handleGhostPreview(GhostPreviewPayload payload, IPayloadContext context) {
+        Consumer<GhostPreviewPayload> handler = ghostPreviewClientHandler;
         if (handler == null) {
             return;
         }

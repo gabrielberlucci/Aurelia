@@ -71,6 +71,13 @@ public final class AureliaConfig {
     public static final ModConfigSpec.IntValue SKILLS_MAX_TRACE_STEPS;
     public static final ModConfigSpec.IntValue SKILLS_MAX_CHAT_MESSAGES_PER_RUN;
 
+    public static final ModConfigSpec.BooleanValue BUILDER_ENABLED;
+    public static final ModConfigSpec.IntValue BUILDER_MAX_BLUEPRINT_BLOCKS;
+    public static final ModConfigSpec.IntValue BUILDER_PLACE_COOLDOWN_TICKS;
+    public static final ModConfigSpec.IntValue BUILDER_CHECKPOINT_EVERY_BLOCKS;
+    public static final ModConfigSpec.BooleanValue BUILDER_REQUIRE_PREVIEW_CONFIRMATION;
+    public static final ModConfigSpec.DoubleValue BUILDER_RESTOCK_MAX_DISTANCE;
+
     public static final ModConfigSpec SPEC;
 
     static {
@@ -242,6 +249,34 @@ public final class AureliaConfig {
 
         BUILDER.pop();
 
+        BUILDER.push("builder");
+
+        BUILDER_ENABLED = BUILDER
+                .comment("Enable the Blueprint & Schematics builder engine and /build/* endpoints.")
+                .define("enabled", true);
+
+        BUILDER_MAX_BLUEPRINT_BLOCKS = BUILDER
+                .comment("Maximum non-air blocks allowed in any compiled blueprint or uploaded schematic.")
+                .defineInRange("maxBlueprintBlocks", 65536, 16, 65536);
+
+        BUILDER_PLACE_COOLDOWN_TICKS = BUILDER
+                .comment("Minimum server ticks between consecutive survival block placements.")
+                .defineInRange("placeCooldownTicks", 4, 1, 40);
+
+        BUILDER_CHECKPOINT_EVERY_BLOCKS = BUILDER
+                .comment("Flush atomic build checkpoints to disk after this many placed/skipped blocks.")
+                .defineInRange("checkpointEveryBlocks", 16, 1, 256);
+
+        BUILDER_REQUIRE_PREVIEW_CONFIRMATION = BUILDER
+                .comment("Require player confirmation from POST /build/preview before executing builds unless /muse trust is active.")
+                .define("requirePreviewConfirmation", true);
+
+        BUILDER_RESTOCK_MAX_DISTANCE = BUILDER
+                .comment("Maximum distance in blocks to walk to an indexed base_chest_map chest when restocking during a build.")
+                .defineInRange("restockMaxDistance", 48.0, 8.0, 128.0);
+
+        BUILDER.pop();
+
         SPEC = BUILDER.build();
     }
 
@@ -385,5 +420,29 @@ public final class AureliaConfig {
 
     public static int resolvedSkillsMaxChatMessagesPerRun() {
         return Math.clamp(SKILLS_MAX_CHAT_MESSAGES_PER_RUN.get(), 0, 50);
+    }
+
+    public static boolean resolvedBuilderEnabled() {
+        return Boolean.TRUE.equals(BUILDER_ENABLED.get());
+    }
+
+    public static int resolvedBuilderMaxBlueprintBlocks() {
+        return Math.clamp(BUILDER_MAX_BLUEPRINT_BLOCKS.get(), 16, 65536);
+    }
+
+    public static int resolvedBuilderPlaceCooldownTicks() {
+        return Math.clamp(BUILDER_PLACE_COOLDOWN_TICKS.get(), 1, 40);
+    }
+
+    public static int resolvedBuilderCheckpointEveryBlocks() {
+        return Math.clamp(BUILDER_CHECKPOINT_EVERY_BLOCKS.get(), 1, 256);
+    }
+
+    public static boolean resolvedBuilderRequirePreviewConfirmation() {
+        return Boolean.TRUE.equals(BUILDER_REQUIRE_PREVIEW_CONFIRMATION.get());
+    }
+
+    public static double resolvedBuilderRestockMaxDistance() {
+        return Math.clamp(BUILDER_RESTOCK_MAX_DISTANCE.get(), 8.0, 128.0);
     }
 }

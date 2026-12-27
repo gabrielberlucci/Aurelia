@@ -428,6 +428,55 @@ public final class BridgeState {
     ) {
     }
 
+    public record BuildBlueprintCreateRequest(
+            JsonObject spec,
+            boolean overwrite
+    ) {
+    }
+
+    public record BuildSchematicUploadRequest(
+            String filename,
+            String format,
+            String contentBase64,
+            boolean overwrite
+    ) {
+    }
+
+    public record BuildBomRequest(
+            String blueprintId,
+            BlockPosInput origin,
+            String dimension,
+            int rotation,
+            String mirror,
+            Map<String, String> paletteRemap,
+            boolean suggestRemaps
+    ) {
+    }
+
+    public record BuildPreviewRequest(
+            String action,
+            String blueprintId,
+            BlockPosInput origin,
+            String dimension,
+            int rotation,
+            String mirror,
+            Map<String, String> paletteRemap
+    ) {
+    }
+
+    public record BuildExecuteRequest(
+            String blueprintId,
+            String resumeBuildId,
+            BlockPosInput origin,
+            String dimension,
+            int rotation,
+            String mirror,
+            Map<String, String> paletteRemap,
+            boolean clearObstructions,
+            String confirmationId
+    ) {
+    }
+
     public record StorageSearchRequest(
             String query,
             String dimension,
@@ -636,5 +685,19 @@ public final class BridgeState {
         Map<String, Object> listSkills(SkillListRequest request);
 
         Map<String, Object> runSkill(SkillRunRequest request);
+
+        Map<String, Object> createBlueprint(BuildBlueprintCreateRequest request);
+
+        Map<String, Object> uploadSchematic(BuildSchematicUploadRequest request);
+
+        Map<String, Object> listSchematics(String format, String query, boolean includePalette);
+
+        Map<String, Object> calculateBom(BuildBomRequest request);
+
+        Map<String, Object> previewBuild(BuildPreviewRequest request);
+
+        Map<String, Object> executeBuild(BuildExecuteRequest request);
+
+        Map<String, Object> getBuildCheckpoint(String buildId);
     }
 }

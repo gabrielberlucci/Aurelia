@@ -74,6 +74,25 @@ public final class MuseCommands {
                                         .executes(context -> executeSkillsStatus(context.getSource(), sessionSupplier.get())))
                                 .then(Commands.literal("stop")
                                         .executes(context -> executeSkillsStop(context.getSource(), sessionSupplier.get()))))
+                        .then(Commands.literal("build")
+                                .executes(context -> executeBuildStatus(context.getSource(), sessionSupplier.get()))
+                                .then(Commands.literal("status")
+                                        .executes(context -> executeBuildStatus(context.getSource(), sessionSupplier.get())))
+                                .then(Commands.literal("preview")
+                                        .then(Commands.literal("clear")
+                                                .executes(context -> executeBuildPreviewClear(context.getSource(), sessionSupplier.get()))))
+                                .then(Commands.literal("pause")
+                                        .executes(context -> executeBuildPause(context.getSource(), sessionSupplier.get())))
+                                .then(Commands.literal("resume")
+                                        .executes(context -> executeBuildResume(context.getSource(), sessionSupplier.get(), null))
+                                        .then(Commands.argument("build_id", StringArgumentType.word())
+                                                .executes(context -> executeBuildResume(
+                                                        context.getSource(),
+                                                        sessionSupplier.get(),
+                                                        StringArgumentType.getString(context, "build_id")
+                                                ))))
+                                .then(Commands.literal("cancel")
+                                        .executes(context -> executeBuildCancel(context.getSource(), sessionSupplier.get()))))
                         .then(Commands.literal("autonomy")
                                 .then(Commands.literal("snapshot")
                                         .executes(context -> executeAutonomySnapshot(
@@ -247,6 +266,94 @@ public final class MuseCommands {
             return 1;
         }
         source.sendSuccess(() -> Component.literal("[Aurelia] No active skill is currently running."), false);
+        return 1;
+    }
+
+    private static int executeBuildStatus(CommandSourceStack source, CompanionSessionManager session) {
+        if (session == null) {
+            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            return 0;
+        }
+        Map<String, Object> active = session.activeBuildSummary();
+        if (active != null) {
+            String msg = String.format(
+                    "[Aurelia] Active build: %s (%s) | %s/%s placed (skipped=%s, layerY=%s)",
+                    active.get("build_id"),
+                    active.get("blueprint_id"),
+                    active.get("placed_count"),
+                    active.get("total_blocks"),
+                    active.get("skipped_count"),
+                    active.get("current_layer_y")
+            );
+            source.sendSuccess(() -> Component.literal(msg), false);
+            return 1;
+        }
+        Map<String, Object> cp = session.getBuildCheckpoint(null);
+        Object count = cp.getOrDefault("count", 0);
+        source.sendSuccess(() -> Component.literal("[Aurelia] No active build. Saved checkpoints: " + count + "."), false);
+        return 1;
+    }
+
+    private static int executeBuildPreviewClear(CommandSourceStack source, CompanionSessionManager session) {
+        if (session == null) {
+            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            return 0;
+        }
+        int notified = session.clearBuildPreview();
+        source.sendSuccess(() -> Component.literal("[Aurelia] Cleared ghost preview (clients notified: " + notified + ")."), true);
+        return 1;
+    }
+
+    private static int executeBuildPause(CommandSourceStack source, CompanionSessionManager session) {
+        if (session == null) {
+            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            return 0;
+        }
+        Map<String, Object> res = session.pauseActiveBuild();
+        if (!Boolean.TRUE.equals(res.get("ok"))) {
+            source.sendFailure(Component.literal("[Aurelia] " + res.getOrDefault("error", "No active build to pause.")));
+            return 0;
+        }
+        source.sendSuccess(() -> Component.literal("[Aurelia] Active build paused and checkpoint saved."), true);
+        return 1;
+    }
+
+    private static int executeBuildResume(CommandSourceStack source, CompanionSessionManager session, String buildId) {
+        if (session == null || !session.isOnline()) {
+            source.sendFailure(Component.literal("[Aurelia] Companion is offline. Run /muse join first."));
+            return 0;
+        }
+        String targetId = buildId;
+        if (targetId == null || targetId.isBlank()) {
+            targetId = session.latestResumableBuildId();
+        }
+        if (targetId == null || targetId.isBlank()) {
+            source.sendFailure(Component.literal("[Aurelia] No paused or in-progress build checkpoint found."));
+            return 0;
+        }
+        Map<String, Object> res = session.executeBuild(new BridgeState.BuildExecuteRequest(
+                null, targetId, null, null, 0, "none", Map.of(), false, null
+        ));
+        if (!Boolean.TRUE.equals(res.get("ok"))) {
+            source.sendFailure(Component.literal("[Aurelia] Failed to resume build: " + res.getOrDefault("error", res.get("code"))));
+            return 0;
+        }
+        String finalId = targetId;
+        source.sendSuccess(() -> Component.literal("[Aurelia] Resumed build '" + finalId + "' (action=" + res.get("action_id") + ")."), true);
+        return 1;
+    }
+
+    private static int executeBuildCancel(CommandSourceStack source, CompanionSessionManager session) {
+        if (session == null) {
+            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            return 0;
+        }
+        Map<String, Object> res = session.cancelActiveBuild();
+        if (!Boolean.TRUE.equals(res.get("ok"))) {
+            source.sendFailure(Component.literal("[Aurelia] " + res.getOrDefault("error", "No active build to cancel.")));
+            return 0;
+        }
+        source.sendSuccess(() -> Component.literal("[Aurelia] Cancelled build '" + res.get("build_id") + "' and cleared preview."), true);
         return 1;
     }
 

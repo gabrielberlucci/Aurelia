@@ -117,6 +117,7 @@ public final class AureliaMod {
         identityStore.loadOrCreate();
 
         Path skillsDir = FMLPaths.CONFIGDIR.get().resolve(MOD_ID).resolve("skills");
+        Path schematicsDir = FMLPaths.CONFIGDIR.get().resolve(MOD_ID).resolve("schematics");
 
         sessionManager = new CompanionSessionManager(
                 server,
@@ -124,6 +125,8 @@ public final class AureliaMod {
                 bridgeState,
                 adapterRegistry,
                 skillsDir,
+                schematicsDir,
+                () -> knowledgeService,
                 AureliaConfig::resolvedMaxChunkRadius,
                 AureliaConfig::resolvedNearbyScanRadius,
                 AureliaConfig::resolvedBedSearchRadius,
@@ -146,7 +149,13 @@ public final class AureliaMod {
                 AureliaConfig::resolvedSkillsMaxTotalInstructions,
                 AureliaConfig::resolvedSkillsDefaultMaxTicks,
                 AureliaConfig::resolvedSkillsMaxTraceSteps,
-                AureliaConfig::resolvedSkillsMaxChatMessagesPerRun
+                AureliaConfig::resolvedSkillsMaxChatMessagesPerRun,
+                AureliaConfig::resolvedBuilderEnabled,
+                AureliaConfig::resolvedBuilderMaxBlueprintBlocks,
+                AureliaConfig::resolvedBuilderPlaceCooldownTicks,
+                AureliaConfig::resolvedBuilderCheckpointEveryBlocks,
+                AureliaConfig::resolvedBuilderRequirePreviewConfirmation,
+                AureliaConfig::resolvedBuilderRestockMaxDistance
         );
         adapterRegistry.bindProviders(sessionManager.providerContext());
 
@@ -462,6 +471,41 @@ public final class AureliaMod {
         @Override
         public Map<String, Object> runSkill(BridgeState.SkillRunRequest request) {
             return sessionManager.runSkill(request);
+        }
+
+        @Override
+        public Map<String, Object> createBlueprint(BridgeState.BuildBlueprintCreateRequest request) {
+            return sessionManager.createBlueprint(request);
+        }
+
+        @Override
+        public Map<String, Object> uploadSchematic(BridgeState.BuildSchematicUploadRequest request) {
+            return sessionManager.uploadSchematic(request);
+        }
+
+        @Override
+        public Map<String, Object> listSchematics(String format, String query, boolean includePalette) {
+            return sessionManager.listSchematics(format, query, includePalette);
+        }
+
+        @Override
+        public Map<String, Object> calculateBom(BridgeState.BuildBomRequest request) {
+            return sessionManager.calculateBom(request);
+        }
+
+        @Override
+        public Map<String, Object> previewBuild(BridgeState.BuildPreviewRequest request) {
+            return sessionManager.previewBuild(request);
+        }
+
+        @Override
+        public Map<String, Object> executeBuild(BridgeState.BuildExecuteRequest request) {
+            return sessionManager.executeBuild(request);
+        }
+
+        @Override
+        public Map<String, Object> getBuildCheckpoint(String buildId) {
+            return sessionManager.getBuildCheckpoint(buildId);
         }
     }
 }

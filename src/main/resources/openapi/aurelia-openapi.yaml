@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 0.7.0
+  version: 0.8.0
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Funnel,
@@ -12,9 +12,12 @@ info:
     generic container/slot introspection, and 4-tier unified storage search endpoints,
     Phase 3 (m08) async modpack knowledge endpoints (recipes, crafting trees, guidebooks,
     and decorative block RGB/HSL palette), Phase 3 (m09) FTB Quests endpoints,
-    Apotheosis World Tier/affix/reforging RPCs, and partner-mode OpportunitySnapshot, and
+    Apotheosis World Tier/affix/reforging RPCs, and partner-mode OpportunitySnapshot,
     Phase 4 (m10) sandboxed Lua 5.2 / Cobalt skill runtime, static validation, structured
-    step-trace failure diagnostics, global mod+version skill store, and per-world skill_state.
+    step-trace failure diagnostics, global mod+version skill store, and per-world skill_state,
+    and Phase 4 (m11) Blueprint & Schematics engine (.nbt/.litematic/.schem), BOM & palette
+    remapping, optional 3D Ghost Preview with confirmation gate, Survival builder with
+    anti-crash checkpoints, and /build/* endpoints.
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -1323,6 +1326,329 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "409":
           $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /build/blueprint/create:
+    post:
+      operationId: createBlueprint
+      summary: Compile and store a declarative JSON blueprint
+      description: >
+        Compiles geometric primitives (box, hollow_box, walls, floor, line, pillar, cylinder,
+        dome, roof_gable, stairs_run, frame), symbolic palettes (literal block states or
+        BlockPaletteIndex color/hue/shape lookups), and point overrides into a normalized
+        blueprint persisted under config/aurelia/schematics/.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                blueprint_id:
+                  type: string
+                name:
+                  type: string
+                author:
+                  type: string
+                tags:
+                  type: array
+                  items:
+                    type: string
+                overwrite:
+                  type: boolean
+                  default: true
+                palette:
+                  type: object
+                  additionalProperties: true
+                primitives:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: true
+                overrides:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: true
+      responses:
+        "200":
+          description: Compiled blueprint metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /build/schematic/upload:
+    post:
+      operationId: uploadSchematic
+      summary: Upload and parse a .nbt, .litematic, .schem, or .blueprint.json file
+      description: >
+        Accepts Base64-encoded binary schematics up to 4 MiB body size, parses and validates
+        them strictly before persisting under config/aurelia/schematics/, and reports any
+        unloaded_blocks absent from the current modpack registry.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - filename
+                - content_base64
+              properties:
+                filename:
+                  type: string
+                format:
+                  type: string
+                  enum: [blueprint, nbt, litematic, schem]
+                content_base64:
+                  type: string
+                overwrite:
+                  type: boolean
+                  default: false
+      responses:
+        "200":
+          description: Parsed schematic metadata and unloaded block list.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /build/schematic/list:
+    get:
+      operationId: listSchematics
+      summary: List blueprints and schematics in config/aurelia/schematics/
+      parameters:
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [blueprint, nbt, litematic, schem]
+        - name: query
+          in: query
+          schema:
+            type: string
+        - name: include_palette
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Matching schematics metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /build/bom:
+    post:
+      operationId: calculateBuildBom
+      summary: Calculate Bill of Materials (BOM) cross-referenced with Unified Storage
+      description: >
+        Applies optional rotation, mirror, palette_remap, and world-origin diffing, then
+        cross-references required items against inventory, backpack, network, and base_chest_map.
+        Flags rare items, unloaded blocks, and suggests visually similar in-stock remaps.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - blueprint_id
+              properties:
+                blueprint_id:
+                  type: string
+                origin:
+                  $ref: "#/components/schemas/BlockPos"
+                dimension:
+                  type: string
+                rotation:
+                  type: integer
+                  enum: [0, 90, 180, 270]
+                  default: 0
+                mirror:
+                  type: string
+                  enum: [none, x, z]
+                  default: none
+                palette_remap:
+                  type: object
+                  additionalProperties:
+                    type: string
+                suggest_remaps:
+                  type: boolean
+                  default: true
+      responses:
+        "200":
+          description: Itemized BOM report.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Unknown blueprint_id.
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /build/preview:
+    post:
+      operationId: previewBuild
+      summary: Show or clear the optional 3D Ghost Preview and create confirmation prompt
+      description: >
+        Validates SafetyGuard foreign FTB Chunks claims across the entire blueprint footprint,
+        broadcasts optional chunked S2C GhostPreviewPayload to Aurelia clients, and issues a
+        ConfirmationManager prompt unless /muse trust is active or requirePreviewConfirmation is false.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action:
+                  type: string
+                  enum: [show, clear]
+                  default: show
+                blueprint_id:
+                  type: string
+                origin:
+                  $ref: "#/components/schemas/BlockPos"
+                dimension:
+                  type: string
+                rotation:
+                  type: integer
+                  enum: [0, 90, 180, 270]
+                  default: 0
+                mirror:
+                  type: string
+                  enum: [none, x, z]
+                  default: none
+                palette_remap:
+                  type: object
+                  additionalProperties:
+                    type: string
+      responses:
+        "200":
+          description: Preview broadcast result and confirmation status.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Hard-denied due to overlapping foreign FTB Chunks claim.
+        "404":
+          description: Unknown blueprint_id.
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /build/execute:
+    post:
+      operationId: executeBuild
+      summary: Start or resume a Survival block-by-block blueprint build
+      description: >
+        Validates foreign claims, unloaded blocks, and preview confirmation (unless resuming
+        an existing checkpoint, /muse trust is enabled, or requirePreviewConfirmation is false),
+        then launches BuildBlueprintAction on ActionRunner with atomic checkpoint persistence.
+        Emits build_started, build_checkpoint_saved, build_paused, build_completed, build_failed,
+        and build_cancelled events.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                blueprint_id:
+                  type: string
+                resume_build_id:
+                  type: string
+                origin:
+                  $ref: "#/components/schemas/BlockPos"
+                dimension:
+                  type: string
+                rotation:
+                  type: integer
+                  enum: [0, 90, 180, 270]
+                  default: 0
+                mirror:
+                  type: string
+                  enum: [none, x, z]
+                  default: none
+                palette_remap:
+                  type: object
+                  additionalProperties:
+                    type: string
+                clear_obstructions:
+                  type: boolean
+                  default: false
+                confirmation_id:
+                  type: string
+      responses:
+        "200":
+          description: Build started or resumed.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Hard-denied due to overlapping foreign FTB Chunks claim.
+        "404":
+          description: Unknown blueprint_id or checkpoint build_id.
+        "409":
+          description: Preview confirmation required or companion offline.
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /build/checkpoint:
+    get:
+      operationId: getBuildCheckpoint
+      summary: Inspect active or saved per-world build checkpoints
+      parameters:
+        - name: build_id
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Active/specific checkpoint or list of saved checkpoints.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Unknown build_id.
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 components:

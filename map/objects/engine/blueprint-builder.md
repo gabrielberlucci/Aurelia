@@ -1,0 +1,57 @@
+---
+type: object
+title: Blueprint & Schematics Builder Engine
+description: Pure-Java blueprint/schematic parsers (.nbt/.litematic/.schem), BOM/remap, survival builder with anti-crash checkpoints, and optional 3D Ghost Preview
+cluster: engine
+universe: live
+status: verified
+verified: 2026-12-26 (m11-blueprint-schematics-builder)
+entity: src/main/java/dev/aurelia/builder/BlueprintManager.java
+---
+
+# Blueprint & Schematics Builder Engine
+
+Phase 4 Building & Schematics subsystem combining a pure-Java blueprint compiler and binary schematic parsers (`.nbt`, `.litematic`, `.schem`), Bill of Materials (BOM) & palette remapping cross-referenced with `UnifiedStorageService`, optional dist-isolated client **3D Ghost Preview** with confirmation gating, and a Survival 20 TPS `BuildBlueprintAction` with atomic anti-crash checkpoints.
+
+## Why this shape
+
+Splitting 9 pure-Java classes (`Blueprint`, `BlockStateTransform`, `BlueprintPrimitiveCompiler`, `PureNbtReader`, `SchematicParser`, `BlueprintStore`, `BomCalculator`, `BuildCheckpointStore`, `BuildPlanOrderer`) from Minecraft wiring keeps parsing, rotation/mirroring, BOM math, and checkpoint recovery fast and offline-testable in JUnit 5 with zero external dependencies, while keeping `GhostPreviewRenderer` strictly under `Dist.CLIENT` so vanilla clients and headless dedicated servers remain unaffected.
+
+## Shape
+
+- **Pure-Java core (`dev.aurelia.builder`):**
+  - `Blueprint` & `BlockStateTransform`: immutable normalized model (`maxBlueprintBlocks = 65536`, `MAX_AXIS_LENGTH = 128`), SHA-256 `contentHash`, deterministic clockwise Y-rotations (`0|90|180|270`) and X/Z mirrors updating directional properties (`facing`, `axis`, `rotation`, `hinge`, `north/south/east/west`, `shape`).
+  - `BlueprintPrimitiveCompiler`: compiles 11 primitives (`box`, `hollow_box`, `walls`, `floor`, `line`, `pillar`, `cylinder`, `dome`, `roof_gable`, `stairs_run`, `frame`), symbolic palettes (with `PaletteResolver` wired to `BlockPaletteIndex`), and overrides.
+  - `PureNbtReader` + `SchematicParser`: bounded GZIP-aware NBT reader (32 MiB decompressed cap, depth 64) parsing vanilla `.nbt`, Litematica `.litematic` (negative region sizes + cross-64-bit-word packed `BlockStates`), and Sponge `.schem` v2/v3 varint `BlockData`.
+  - `BlueprintStore`: manages `config/aurelia/schematics/` with strict path-traversal rejection, atomic writes, and mtime/size metadata cache.
+  - `BomCalculator`, `BuildCheckpointStore`, `BuildPlanOrderer`: multi-part item counts (double slabs, doors, beds), world-origin diffing, storage tier cross-reference, rare-item flags, bottom-up serpentine/solid-before-attached ordering, and atomic `<world>/data/aurelia_build_checkpoints.json` persistence (`MAX_CHECKPOINTS = 32`, Base64 bitmask, corrupt-file backup).
+- **Server builder & coordinator:** `BuildBlueprintAction` (`CompanionAction` in `ActionRunner`) enforces reach (`<= 4.5`), `SafetyGuard` claim/rare-item/player-block rules, `FlightHierarchy` + auto-cleaned temporary scaffolding, real item consumption with backpack/`base_chest_map` restocking, exact `BlockState` placement, incremental `GhostPreviewPayload.UPDATE_PLACED` updates, and `build_*` events. `BlueprintManager` wires store, BOM, checkpoints, preview broadcasts, and `ConfirmationManager` gating.
+
+Citations: `src/main/java/dev/aurelia/builder/BlueprintManager.java:1-120`, `src/main/java/dev/aurelia/builder/BuildBlueprintAction.java:1-160`, `src/main/java/dev/aurelia/builder/SchematicParser.java:1-120`, `src/main/java/dev/aurelia/builder/BuildCheckpointStore.java:1-90`
+
+## Connected to
+
+- **owns:** `BlueprintStore`, `BuildCheckpointStore`, `BuildBlueprintAction`, `Blueprint`, `BlockStateTransform`, `BlueprintPrimitiveCompiler`, `PureNbtReader`, `SchematicParser`, `BomCalculator`, `BuildPlanOrderer`
+- **owned-by:** [CompanionSessionManager](../companion/session-manager.md)
+- **joins:** [ActionRunner and CompanionActions](action-runner-and-actions.md), [SafetyGuard](safety-guard.md), [UnifiedStorageService](../storage-memory/unified-storage-service.md), [ModpackKnowledgeService](../core/modpack-knowledge.md), [Client Module, Payloads, and Mixins](../companion/client-module-and-mixins.md) (`GhostPreviewPayload`, `GhostPreviewRenderer`), [BrainBridgeServer](../core/brain-bridge-server.md) (`/build/*`), [Config and Commands](../core/config-and-commands.md) (`[builder]`, `/muse build`)
+- **looks-like-but-is-not:** Creative `/fill` or block-entity cloning (strictly Survival item consumption and authentic `BlockState` placement)
+
+## If you change this
+
+- **Hits:** Changing checkpoint schema requires updating `BuildCheckpointStore` serialization and `GET /build/checkpoint` OpenAPI schema; changing `GhostPreviewPayload` format must stay compatible with `GhostPreviewRenderer` and `AureliaPayloads.PROTOCOL_VERSION`. Keep all pure-Java builder classes free of `net.minecraft.*`, `org.slf4j.*`, and `net.neoforged.*` imports.
+- **Does not hit:** Vanilla clients lacking Aurelia (`GhostPreviewPayload` is registered on `optional()`).
+
+## Surfaces
+
+| Surface | Role |
+|---|---|
+| `POST /build/blueprint/create`, `POST /build/schematic/upload`, `GET /build/schematic/list`, `POST /build/bom`, `POST /build/preview`, `POST /build/execute`, `GET /build/checkpoint` | 7 REST endpoints (4 MiB body cap on upload) |
+| `/muse build <status\|preview clear\|pause\|resume [build_id]\|cancel>` | operator status and lifecycle controls |
+| `config/aurelia/schematics/` & `<world>/data/aurelia_build_checkpoints.json` | disk persistence |
+
+## See
+
+- Manager: [BlueprintManager.java](../../../src/main/java/dev/aurelia/builder/BlueprintManager.java)
+- Action: [BuildBlueprintAction.java](../../../src/main/java/dev/aurelia/builder/BuildBlueprintAction.java)
+- Parsers: [SchematicParser.java](../../../src/main/java/dev/aurelia/builder/SchematicParser.java), [PureNbtReader.java](../../../src/main/java/dev/aurelia/builder/PureNbtReader.java)
+- Tests: [BlueprintPrimitiveAndTransformTest.java](../../../src/test/java/dev/aurelia/builder/BlueprintPrimitiveAndTransformTest.java), [SchematicParserTest.java](../../../src/test/java/dev/aurelia/builder/SchematicParserTest.java), [BomAndCheckpointTest.java](../../../src/test/java/dev/aurelia/builder/BomAndCheckpointTest.java)

@@ -556,6 +556,53 @@ class BrainBridgeServerTest {
                         "status", "skill:demo"
                 );
             }
+
+            @Override
+            public Map<String, Object> createBlueprint(BridgeState.BuildBlueprintCreateRequest request) {
+                return Map.of("ok", true, "blueprint_id", "demo_bp", "block_count", 12);
+            }
+
+            @Override
+            public Map<String, Object> uploadSchematic(BridgeState.BuildSchematicUploadRequest request) {
+                return Map.of("ok", true, "blueprint_id", "uploaded_schem", "format", "schem", "unloaded_blocks", List.of());
+            }
+
+            @Override
+            public Map<String, Object> listSchematics(String format, String query, boolean includePalette) {
+                return Map.of("ok", true, "count", 2, "schematics", List.of(
+                        Map.of("blueprint_id", "demo_bp", "format", "blueprint"),
+                        Map.of("blueprint_id", "uploaded_schem", "format", "schem")
+                ));
+            }
+
+            @Override
+            public Map<String, Object> calculateBom(BridgeState.BuildBomRequest request) {
+                return Map.of("ok", true, "blueprint_id", request.blueprintId(), "has_all_materials", true, "items", List.of());
+            }
+
+            @Override
+            public Map<String, Object> previewBuild(BridgeState.BuildPreviewRequest request) {
+                if ("clear".equals(request.action())) {
+                    return Map.of("ok", true, "action", "clear", "clients_notified", 0);
+                }
+                return Map.of("ok", true, "action", "show", "preview_id", "prv-1", "requires_confirmation", true, "confirmation_id", "c9");
+            }
+
+            @Override
+            public Map<String, Object> executeBuild(BridgeState.BuildExecuteRequest request) {
+                if (request.resumeBuildId() == null && request.confirmationId() == null) {
+                    return Map.of("ok", false, "code", "confirmation_required", "error", "confirm first");
+                }
+                return Map.of("ok", true, "build_id", "bld-1", "action_id", "act-11", "resumed", request.resumeBuildId() != null);
+            }
+
+            @Override
+            public Map<String, Object> getBuildCheckpoint(String buildId) {
+                if ("missing".equals(buildId)) {
+                    return Map.of("ok", false, "code", "checkpoint_not_found", "error", "not found");
+                }
+                return Map.of("ok", true, "count", 1, "checkpoints", List.of(Map.of("build_id", "bld-1", "status", "paused")));
+            }
         };
 
         server = new BrainBridgeServer("127.0.0.1", 0, API_KEY, state, fakeExecutor, fakeWorld);
@@ -1591,7 +1638,7 @@ class BrainBridgeServerTest {
 
     @Test
     void skillsEndpointsValidateSaveListRunAndSupportSkillStateMemory() throws Exception {
-        // OpenAPI serves 0.7.0 with /skills/* paths
+        // OpenAPI serves 0.8.0 with /skills/* and /build/* paths
         HttpResponse<String> openApi = client.send(
                 HttpRequest.newBuilder(URI.create(baseUrl + "/openapi.yaml"))
                         .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
@@ -1600,7 +1647,7 @@ class BrainBridgeServerTest {
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(200, openApi.statusCode());
-        assertTrue(openApi.body().contains("version: 0.7.0"));
+        assertTrue(openApi.body().contains("version: 0.8.0"));
         assertTrue(openApi.body().contains("/skills/save:"));
         assertTrue(openApi.body().contains("/skills/list:"));
         assertTrue(openApi.body().contains("/skills/run:"));
@@ -1692,5 +1739,123 @@ class BrainBridgeServerTest {
         );
         assertEquals(200, postSkillState.statusCode());
         assertEquals("set_skill_state", JsonParser.parseString(postSkillState.body()).getAsJsonObject().get("action").getAsString());
+    }
+
+    @Test
+    void buildEndpointsCreateUploadListBomPreviewExecuteAndCheckpoint() throws Exception {
+        HttpResponse<String> openApi = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/openapi.yaml"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, openApi.statusCode());
+        assertTrue(openApi.body().contains("/build/blueprint/create:"));
+        assertTrue(openApi.body().contains("/build/schematic/upload:"));
+        assertTrue(openApi.body().contains("/build/schematic/list:"));
+        assertTrue(openApi.body().contains("/build/bom:"));
+        assertTrue(openApi.body().contains("/build/preview:"));
+        assertTrue(openApi.body().contains("/build/execute:"));
+        assertTrue(openApi.body().contains("/build/checkpoint:"));
+
+        HttpResponse<String> createResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/build/blueprint/create"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"blueprint_id\":\"demo_bp\",\"primitives\":[]}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, createResp.statusCode());
+        assertEquals("demo_bp", JsonParser.parseString(createResp.body()).getAsJsonObject().get("blueprint_id").getAsString());
+
+        HttpResponse<String> uploadResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/build/schematic/upload"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"filename\":\"test.schem\",\"content_base64\":\"AAAA\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, uploadResp.statusCode());
+
+        HttpResponse<String> listResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/build/schematic/list"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, listResp.statusCode());
+        assertEquals(2, JsonParser.parseString(listResp.body()).getAsJsonObject().get("count").getAsInt());
+
+        HttpResponse<String> bomResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/build/bom"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"blueprint_id\":\"demo_bp\",\"rotation\":90,\"mirror\":\"none\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, bomResp.statusCode());
+        assertTrue(JsonParser.parseString(bomResp.body()).getAsJsonObject().get("has_all_materials").getAsBoolean());
+
+        HttpResponse<String> previewResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/build/preview"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"blueprint_id\":\"demo_bp\",\"origin\":{\"x\":0,\"y\":64,\"z\":0}}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, previewResp.statusCode());
+        assertEquals("prv-1", JsonParser.parseString(previewResp.body()).getAsJsonObject().get("preview_id").getAsString());
+
+        // Without confirmation -> HTTP 409 confirmation_required
+        HttpResponse<String> unconfirmed = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/build/execute"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"blueprint_id\":\"demo_bp\",\"origin\":{\"x\":0,\"y\":64,\"z\":0}}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(409, unconfirmed.statusCode());
+
+        // With confirmation -> HTTP 200
+        HttpResponse<String> confirmed = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/build/execute"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"blueprint_id\":\"demo_bp\",\"origin\":{\"x\":0,\"y\":64,\"z\":0},\"confirmation_id\":\"c9\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, confirmed.statusCode());
+        assertEquals("bld-1", JsonParser.parseString(confirmed.body()).getAsJsonObject().get("build_id").getAsString());
+
+        HttpResponse<String> cpResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/build/checkpoint"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, cpResp.statusCode());
+        assertEquals(1, JsonParser.parseString(cpResp.body()).getAsJsonObject().get("count").getAsInt());
+
+        HttpResponse<String> cpMissing = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/build/checkpoint?build_id=missing"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(404, cpMissing.statusCode());
+
+        // Body validation checks
+        HttpResponse<String> badPreview = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/build/preview"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"action\":\"show\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badPreview.statusCode());
     }
 }

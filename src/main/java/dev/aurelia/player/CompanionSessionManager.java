@@ -19,7 +19,11 @@ import dev.aurelia.autonomy.OpportunityItem;
 import dev.aurelia.autonomy.OpportunitySnapshotBuilder;
 import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.bridge.EventQueue;
+import dev.aurelia.builder.BlueprintManager;
+import dev.aurelia.builder.BuildBlueprintAction;
+import dev.aurelia.builder.BuildCheckpointStore;
 import dev.aurelia.combat.CombatController;
+import dev.aurelia.knowledge.ModpackKnowledgeService;
 import dev.aurelia.locomotion.LocomotionController;
 import dev.aurelia.locomotion.WorldScanner;
 import dev.aurelia.memory.WorldMemoryStore;
@@ -149,6 +153,7 @@ public final class CompanionSessionManager {
     private final IntSupplier skillsMaxTraceStepsSupplier;
     private final IntSupplier skillsMaxChatMessagesSupplier;
     private final AtomicInteger nextSkillRunId = new AtomicInteger(0);
+    private final BlueprintManager blueprintManager;
 
     @Nullable
     private SyntheticPlayer activePlayer;
@@ -188,6 +193,60 @@ public final class CompanionSessionManager {
             IntSupplier skillsDefaultMaxTicksSupplier,
             IntSupplier skillsMaxTraceStepsSupplier,
             IntSupplier skillsMaxChatMessagesSupplier
+    ) {
+        this(
+                server, identityStore, bridgeState, adapterRegistry, skillsDirectory,
+                skillsDirectory.resolveSibling("schematics"), () -> null,
+                maxChunkRadiusSupplier, nearbyScanRadiusSupplier, bedSearchRadiusSupplier,
+                destructiveDefaultSupplier, confirmationTimeoutSupplier, rareItemsSupplier,
+                maxPathNodesSupplier, maxScanRadiusSupplier, survivalEnabledSupplier,
+                autoCombatSupplier, eatHungerThresholdSupplier, retreatHealthRatioSupplier,
+                combatRadiusSupplier, preferNewFoodsSupplier, idleSnapshotSecondsSupplier,
+                snapshotCooldownSecondsSupplier, maxOpportunitiesSupplier,
+                skillsEnabledSupplier, skillsInstructionsPerTickSupplier,
+                skillsMaxTotalInstructionsSupplier, skillsDefaultMaxTicksSupplier,
+                skillsMaxTraceStepsSupplier, skillsMaxChatMessagesSupplier,
+                () -> true, () -> 65536, () -> 4, () -> 16, () -> true, () -> 48.0
+        );
+    }
+
+    public CompanionSessionManager(
+            MinecraftServer server,
+            IdentityStore identityStore,
+            BridgeState bridgeState,
+            AdapterRegistry adapterRegistry,
+            Path skillsDirectory,
+            Path schematicsDirectory,
+            Supplier<ModpackKnowledgeService> knowledgeServiceSupplier,
+            IntSupplier maxChunkRadiusSupplier,
+            IntSupplier nearbyScanRadiusSupplier,
+            IntSupplier bedSearchRadiusSupplier,
+            BooleanSupplier destructiveDefaultSupplier,
+            IntSupplier confirmationTimeoutSupplier,
+            Supplier<Set<String>> rareItemsSupplier,
+            IntSupplier maxPathNodesSupplier,
+            IntSupplier maxScanRadiusSupplier,
+            BooleanSupplier survivalEnabledSupplier,
+            BooleanSupplier autoCombatSupplier,
+            IntSupplier eatHungerThresholdSupplier,
+            DoubleSupplier retreatHealthRatioSupplier,
+            DoubleSupplier combatRadiusSupplier,
+            BooleanSupplier preferNewFoodsSupplier,
+            IntSupplier idleSnapshotSecondsSupplier,
+            IntSupplier snapshotCooldownSecondsSupplier,
+            IntSupplier maxOpportunitiesSupplier,
+            BooleanSupplier skillsEnabledSupplier,
+            IntSupplier skillsInstructionsPerTickSupplier,
+            LongSupplier skillsMaxTotalInstructionsSupplier,
+            IntSupplier skillsDefaultMaxTicksSupplier,
+            IntSupplier skillsMaxTraceStepsSupplier,
+            IntSupplier skillsMaxChatMessagesSupplier,
+            BooleanSupplier builderEnabledSupplier,
+            IntSupplier builderMaxBlocksSupplier,
+            IntSupplier builderPlaceCooldownTicksSupplier,
+            IntSupplier builderCheckpointEveryBlocksSupplier,
+            BooleanSupplier builderRequirePreviewConfirmationSupplier,
+            DoubleSupplier builderRestockMaxDistanceSupplier
     ) {
         this.server = Objects.requireNonNull(server, "server");
         this.identityStore = Objects.requireNonNull(identityStore, "identityStore");
@@ -274,6 +333,25 @@ public final class CompanionSessionManager {
         this.skillsDefaultMaxTicksSupplier = Objects.requireNonNull(skillsDefaultMaxTicksSupplier, "skillsDefaultMaxTicksSupplier");
         this.skillsMaxTraceStepsSupplier = Objects.requireNonNull(skillsMaxTraceStepsSupplier, "skillsMaxTraceStepsSupplier");
         this.skillsMaxChatMessagesSupplier = Objects.requireNonNull(skillsMaxChatMessagesSupplier, "skillsMaxChatMessagesSupplier");
+        Path checkpointsPath = server.getWorldPath(LevelResource.ROOT).resolve("data").resolve(BuildCheckpointStore.FILE_NAME);
+        this.blueprintManager = new BlueprintManager(
+                server,
+                Objects.requireNonNull(schematicsDirectory, "schematicsDirectory"),
+                checkpointsPath,
+                bridgeState,
+                this.safetyGuard,
+                this.confirmationManager,
+                this.actionRunner,
+                this.unifiedStorageService,
+                this.worldMemoryStore,
+                Objects.requireNonNull(knowledgeServiceSupplier, "knowledgeServiceSupplier"),
+                Objects.requireNonNull(builderEnabledSupplier, "builderEnabledSupplier"),
+                Objects.requireNonNull(builderMaxBlocksSupplier, "builderMaxBlocksSupplier"),
+                Objects.requireNonNull(builderPlaceCooldownTicksSupplier, "builderPlaceCooldownTicksSupplier"),
+                Objects.requireNonNull(builderCheckpointEveryBlocksSupplier, "builderCheckpointEveryBlocksSupplier"),
+                Objects.requireNonNull(builderRequirePreviewConfirmationSupplier, "builderRequirePreviewConfirmationSupplier"),
+                Objects.requireNonNull(builderRestockMaxDistanceSupplier, "builderRestockMaxDistanceSupplier")
+        );
     }
 
     public TeleportRegistry teleportRegistry() {
@@ -419,6 +497,7 @@ public final class CompanionSessionManager {
 
         survivalReflexController.reset(player);
         combatController.reset(player);
+        blueprintManager.flushOnShutdown(player);
         actionRunner.stop(player, "companion_left");
         worldMemoryStore.flushIfDirty();
         adapterRegistry.dispatchCompanionLeave(player, server);
@@ -1360,6 +1439,64 @@ public final class CompanionSessionManager {
             return out;
         }
         return Map.of("ok", true, "stopped", false);
+    }
+
+    public BlueprintManager blueprintManager() {
+        return blueprintManager;
+    }
+
+    public Map<String, Object> createBlueprint(BridgeState.BuildBlueprintCreateRequest request) {
+        return blueprintManager.createBlueprint(request);
+    }
+
+    public Map<String, Object> uploadSchematic(BridgeState.BuildSchematicUploadRequest request) {
+        return blueprintManager.uploadSchematic(request);
+    }
+
+    public Map<String, Object> listSchematics(String format, String query, boolean includePalette) {
+        return blueprintManager.listSchematics(format, query, includePalette);
+    }
+
+    public Map<String, Object> calculateBom(BridgeState.BuildBomRequest request) {
+        return blueprintManager.calculateBom(activePlayer(), request);
+    }
+
+    public Map<String, Object> previewBuild(BridgeState.BuildPreviewRequest request) {
+        return blueprintManager.previewBuild(activePlayer(), request);
+    }
+
+    public Map<String, Object> executeBuild(BridgeState.BuildExecuteRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        return blueprintManager.executeBuild(companion, request);
+    }
+
+    public Map<String, Object> getBuildCheckpoint(@Nullable String buildId) {
+        return blueprintManager.getCheckpoint(buildId);
+    }
+
+    @Nullable
+    public Map<String, Object> activeBuildSummary() {
+        BuildBlueprintAction active = blueprintManager.activeBuildAction();
+        return active != null ? active.summary() : null;
+    }
+
+    public int clearBuildPreview() {
+        return blueprintManager.clearActivePreview();
+    }
+
+    public Map<String, Object> pauseActiveBuild() {
+        return blueprintManager.pauseActiveBuild(activePlayer());
+    }
+
+    public Map<String, Object> cancelActiveBuild() {
+        return blueprintManager.cancelActiveBuild(activePlayer());
+    }
+
+    @Nullable
+    public String latestResumableBuildId() {
+        return blueprintManager.checkpointStore().latestActive()
+                .map(BuildCheckpointStore.BuildCheckpoint::buildId)
+                .orElse(null);
     }
 
     private static Map<String, String> loadedModsMap() {
