@@ -17,7 +17,11 @@ import java.util.UUID;
 public record StatusSyncPayload(
         UUID companionUuid,
         boolean companionOnline,
-        String statusText
+        String statusText,
+        float health,
+        float maxHealth,
+        int armor,
+        int foodLevel
 ) implements CustomPacketPayload {
 
     public static final int MAX_STATUS_LENGTH = 64;
@@ -26,21 +30,40 @@ public record StatusSyncPayload(
             ResourceLocation.fromNamespaceAndPath(AureliaMod.MOD_ID, "status_sync")
     );
 
-    public static final StreamCodec<RegistryFriendlyByteBuf, StatusSyncPayload> STREAM_CODEC = StreamCodec.composite(
-            UUIDUtil.STREAM_CODEC,
-            StatusSyncPayload::companionUuid,
-            ByteBufCodecs.BOOL,
-            StatusSyncPayload::companionOnline,
-            ByteBufCodecs.stringUtf8(MAX_STATUS_LENGTH),
-            StatusSyncPayload::statusText,
-            StatusSyncPayload::new
+    public static final StreamCodec<RegistryFriendlyByteBuf, StatusSyncPayload> STREAM_CODEC = StreamCodec.of(
+            (buf, payload) -> {
+                UUIDUtil.STREAM_CODEC.encode(buf, payload.companionUuid());
+                ByteBufCodecs.BOOL.encode(buf, payload.companionOnline());
+                ByteBufCodecs.stringUtf8(MAX_STATUS_LENGTH).encode(buf, payload.statusText());
+                ByteBufCodecs.FLOAT.encode(buf, payload.health());
+                ByteBufCodecs.FLOAT.encode(buf, payload.maxHealth());
+                ByteBufCodecs.INT.encode(buf, payload.armor());
+                ByteBufCodecs.INT.encode(buf, payload.foodLevel());
+            },
+            buf -> new StatusSyncPayload(
+                    UUIDUtil.STREAM_CODEC.decode(buf),
+                    ByteBufCodecs.BOOL.decode(buf),
+                    ByteBufCodecs.stringUtf8(MAX_STATUS_LENGTH).decode(buf),
+                    ByteBufCodecs.FLOAT.decode(buf),
+                    ByteBufCodecs.FLOAT.decode(buf),
+                    ByteBufCodecs.INT.decode(buf),
+                    ByteBufCodecs.INT.decode(buf)
+            )
     );
+
+    public StatusSyncPayload(UUID companionUuid, boolean companionOnline, String statusText) {
+        this(companionUuid, companionOnline, statusText, 0f, 20f, 0, 20);
+    }
 
     public StatusSyncPayload {
         statusText = statusText == null ? "" : statusText.trim();
         if (statusText.length() > MAX_STATUS_LENGTH) {
             statusText = statusText.substring(0, MAX_STATUS_LENGTH);
         }
+        health = Math.max(0f, health);
+        maxHealth = Math.max(1f, maxHealth);
+        armor = Math.max(0, armor);
+        foodLevel = Math.max(0, foodLevel);
     }
 
     @Override

@@ -68,9 +68,17 @@ public final class CompanionCoopHandler {
     private int greetingTicksRemaining = 0;
     private int sleepRetryCooldown = 0;
     private String currentStatus = STATUS_IDLE;
+    private float currentHealth = 0f;
+    private float currentMaxHealth = 20f;
+    private int currentArmor = 0;
+    private int currentFoodLevel = 20;
     private int transientStatusTicksRemaining = 0;
     private boolean lastBroadcastOnline = false;
     private String lastBroadcastStatus = "";
+    private int lastBroadcastHealthHalf = -1;
+    private int lastBroadcastMaxHealth = -1;
+    private int lastBroadcastArmor = -1;
+    private int lastBroadcastFoodLevel = -1;
 
     public CompanionCoopHandler(MinecraftServer server, IntSupplier bedSearchRadiusSupplier) {
         this.server = server;
@@ -111,6 +119,10 @@ public final class CompanionCoopHandler {
         this.sleepRetryCooldown = 0;
         this.transientStatusTicksRemaining = 0;
         this.currentStatus = "";
+        this.currentHealth = 0f;
+        this.currentMaxHealth = 20f;
+        this.currentArmor = 0;
+        this.currentFoodLevel = 20;
         broadcastStatus(companionUuid, false, "", true);
     }
 
@@ -120,7 +132,15 @@ public final class CompanionCoopHandler {
     public void syncStatusToPlayer(ServerPlayer realPlayer, UUID companionUuid, boolean companionOnline) {
         AureliaPayloads.sendToRealPlayer(
                 realPlayer,
-                new StatusSyncPayload(companionUuid, companionOnline, companionOnline ? currentStatus : "")
+                new StatusSyncPayload(
+                        companionUuid,
+                        companionOnline,
+                        companionOnline ? currentStatus : "",
+                        currentHealth,
+                        currentMaxHealth,
+                        currentArmor,
+                        currentFoodLevel
+                )
         );
     }
 
@@ -216,6 +236,24 @@ public final class CompanionCoopHandler {
         tickItemPickup(companion);
         tickSmartBedSleep(companion);
         tickStatusDecay(companion);
+        tickVitalsSync(companion);
+    }
+
+    private void tickVitalsSync(SyntheticPlayer companion) {
+        float health = Math.max(0f, companion.getHealth());
+        float maxHealth = Math.max(1f, companion.getMaxHealth());
+        int armor = Math.max(0, companion.getArmorValue());
+        int foodLevel = Math.max(0, companion.getFoodData().getFoodLevel());
+        if (Math.round(health * 2f) != Math.round(currentHealth * 2f)
+                || Math.round(maxHealth) != Math.round(currentMaxHealth)
+                || armor != currentArmor
+                || foodLevel != currentFoodLevel) {
+            currentHealth = health;
+            currentMaxHealth = maxHealth;
+            currentArmor = armor;
+            currentFoodLevel = foodLevel;
+            broadcastStatus(companion.getUUID(), true, currentStatus, false);
+        }
     }
 
     private void tickGreetingAnimation(SyntheticPlayer companion) {
@@ -399,12 +437,32 @@ public final class CompanionCoopHandler {
 
     private void broadcastStatus(UUID companionUuid, boolean online, String status, boolean force) {
         String safeStatus = status == null ? "" : status;
-        if (!force && lastBroadcastOnline == online && safeStatus.equals(lastBroadcastStatus)) {
+        int healthHalf = Math.round(currentHealth * 2f);
+        int maxHealthInt = Math.round(currentMaxHealth);
+        if (!force
+                && lastBroadcastOnline == online
+                && safeStatus.equals(lastBroadcastStatus)
+                && healthHalf == lastBroadcastHealthHalf
+                && maxHealthInt == lastBroadcastMaxHealth
+                && currentArmor == lastBroadcastArmor
+                && currentFoodLevel == lastBroadcastFoodLevel) {
             return;
         }
         lastBroadcastOnline = online;
         lastBroadcastStatus = safeStatus;
-        AureliaPayloads.broadcastToRealPlayers(server, new StatusSyncPayload(companionUuid, online, safeStatus));
+        lastBroadcastHealthHalf = healthHalf;
+        lastBroadcastMaxHealth = maxHealthInt;
+        lastBroadcastArmor = currentArmor;
+        lastBroadcastFoodLevel = currentFoodLevel;
+        AureliaPayloads.broadcastToRealPlayers(server, new StatusSyncPayload(
+                companionUuid,
+                online,
+                safeStatus,
+                currentHealth,
+                currentMaxHealth,
+                currentArmor,
+                currentFoodLevel
+        ));
     }
 
     @Nullable

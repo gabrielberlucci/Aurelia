@@ -36,6 +36,10 @@ public final class CompanionHudOverlay {
     private static volatile UUID companionUuid;
     private static volatile boolean companionOnline = false;
     private static volatile String currentStatus = "";
+    private static volatile float companionHealth = 20f;
+    private static volatile float companionMaxHealth = 20f;
+    private static volatile int companionArmor = 0;
+    private static volatile int companionFoodLevel = 20;
     private static volatile long visionIndicatorUntilMs = 0L;
     private static volatile String visionIndicatorText = "";
 
@@ -46,6 +50,10 @@ public final class CompanionHudOverlay {
         companionUuid = payload.companionUuid();
         companionOnline = payload.companionOnline();
         currentStatus = payload.statusText();
+        companionHealth = payload.health();
+        companionMaxHealth = payload.maxHealth();
+        companionArmor = payload.armor();
+        companionFoodLevel = payload.foodLevel();
     }
 
     public static void notifyVisionCapture(String source, @Nullable String reason) {
@@ -72,6 +80,10 @@ public final class CompanionHudOverlay {
         companionUuid = null;
         companionOnline = false;
         currentStatus = "";
+        companionHealth = 20f;
+        companionMaxHealth = 20f;
+        companionArmor = 0;
+        companionFoodLevel = 20;
         visionIndicatorUntilMs = 0L;
         visionIndicatorText = "";
     }
@@ -120,9 +132,21 @@ public final class CompanionHudOverlay {
             String status = (currentStatus == null || currentStatus.isBlank()) ? "idle" : currentStatus;
             String text = name + " \u00B7 " + status;
 
+            int hp = Math.round(companionHealth);
+            int maxHp = Math.max(1, Math.round(companionMaxHealth));
+            String hpText = "HP " + hp + "/" + maxHp;
+            String armorText = "ARM " + companionArmor;
+            String foodText = "FOOD " + companionFoodLevel + "/20";
+            String vitalsSep = "  ";
+            int vitalsWidth = font.width(hpText) + font.width(vitalsSep)
+                    + font.width(armorText) + font.width(vitalsSep)
+                    + font.width(foodText);
+
             int textWidth = font.width(text);
-            int boxWidth = padX + dotSize + 5 + textWidth + padX;
-            int boxHeight = font.lineHeight + padY * 2;
+            int row1Width = padX + dotSize + 5 + textWidth + padX;
+            int row2Width = padX + vitalsWidth + padX;
+            int boxWidth = Math.max(row1Width, row2Width);
+            int boxHeight = padY + font.lineHeight + 3 + font.lineHeight + padY;
 
             // Subtle translucent dark pill + thin border
             graphics.fill(x, y, x + boxWidth, y + boxHeight, 0x8810141C);
@@ -130,10 +154,19 @@ public final class CompanionHudOverlay {
 
             int dotColor = pickAccentColor(status);
             int dotX = x + padX;
-            int dotY = y + (boxHeight - dotSize) / 2;
+            int dotY = y + padY + (font.lineHeight - dotSize) / 2;
             graphics.fill(dotX, dotY, dotX + dotSize, dotY + dotSize, dotColor);
 
             graphics.drawString(font, text, dotX + dotSize + 5, y + padY, 0xFFE6ECF5, true);
+
+            int vitalsX = x + padX;
+            int vitalsY = y + padY + font.lineHeight + 3;
+            graphics.drawString(font, hpText, vitalsX, vitalsY, 0xFFFF6B6B, true);
+            vitalsX += font.width(hpText) + font.width(vitalsSep);
+            graphics.drawString(font, armorText, vitalsX, vitalsY, 0xFF9EB4CC, true);
+            vitalsX += font.width(armorText) + font.width(vitalsSep);
+            graphics.drawString(font, foodText, vitalsX, vitalsY, 0xFFF2B857, true);
+
             y += boxHeight + 4;
         }
 
