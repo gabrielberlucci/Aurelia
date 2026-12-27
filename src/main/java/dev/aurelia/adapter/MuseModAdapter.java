@@ -3,6 +3,8 @@ package dev.aurelia.adapter;
 import dev.aurelia.action.ActionRunner;
 import dev.aurelia.memory.WorldMemoryStore;
 import dev.aurelia.player.SyntheticPlayer;
+import dev.aurelia.provider.FlightHierarchy;
+import dev.aurelia.provider.SkillTreeRegistry;
 import dev.aurelia.provider.SpellRegistry;
 import dev.aurelia.provider.TeleportRegistry;
 import dev.aurelia.provider.UpgradeUiProvider;
@@ -18,6 +20,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
 import java.util.function.IntSupplier;
 
@@ -202,11 +205,15 @@ public interface MuseModAdapter {
             UpgradeUiProvider.Registry upgradeUiRegistry,
             TeleportRegistry teleportRegistry,
             SpellRegistry spellRegistry,
+            FlightHierarchy flightHierarchy,
+            SkillTreeRegistry skillTreeRegistry,
             WorldMemoryStore worldMemoryStore,
             ActionRunner actionRunner,
             SafetyGuard safetyGuard,
             IntSupplier storageNetworkScanRadius,
-            DoubleSupplier combatSpellMinManaRatio
+            DoubleSupplier combatSpellMinManaRatio,
+            DoubleSupplier jetpackLandingReserveRatio,
+            BooleanSupplier requireConfirmationForEndgameUpgrades
     ) {
     }
 }

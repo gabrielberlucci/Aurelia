@@ -28,6 +28,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Registry and priority resolver for {@link FlightProvider} implementations:
@@ -42,6 +44,7 @@ public final class FlightHierarchy {
     public static final int PRIORITY_SCAFFOLDING = 10;
 
     private static final double MIN_SAFE_FUEL_RATIO = 0.05;
+    private static final Logger LOGGER = Logger.getLogger("aurelia-flight");
 
     private final CopyOnWriteArrayList<FlightProvider> providers = new CopyOnWriteArrayList<>();
 
@@ -125,6 +128,43 @@ public final class FlightHierarchy {
     }
 
     /**
+     * Pure-Java offline registration hook for unit tests verifying exception isolation.
+     */
+    synchronized void registerThrowingOfflineForTest(String id, int priority) {
+        register(new FlightProvider() {
+            @Override
+            public String id() {
+                return id;
+            }
+
+            @Override
+            public int priority() {
+                return priority;
+            }
+
+            @Override
+            public boolean isAvailable(SyntheticPlayer player) {
+                throw new IllegalStateException("Simulated flight provider failure");
+            }
+
+            @Override
+            public boolean canHover() {
+                throw new IllegalStateException("Simulated hover check failure");
+            }
+
+            @Override
+            public double fuelRatio(SyntheticPlayer player) {
+                throw new IllegalStateException("Simulated fuel check failure");
+            }
+
+            @Override
+            public boolean tickToward(SyntheticPlayer player, Vec3 target) {
+                throw new IllegalStateException("Simulated flight tick failure");
+            }
+        });
+    }
+
+    /**
      * Returns provider IDs ordered by descending priority (pure Java helper for offline tests).
      */
     public List<String> providerIds() {
@@ -144,20 +184,26 @@ public final class FlightHierarchy {
 
     /**
      * Selects the highest-priority available {@link FlightProvider} that satisfies the hover
-     * constraint and maintains safe fuel reserve.
+     * constraint and maintains safe fuel reserve. Isolates per-provider {@link Throwable}
+     * failures so faulty optional flight adapters never disrupt Elytra or Scaffolding fallbacks.
      */
     public Optional<FlightProvider> selectBest(SyntheticPlayer player, boolean requireHover) {
         for (FlightProvider provider : providers) {
-            if (requireHover && !provider.canHover()) {
-                continue;
+            try {
+                if (requireHover && !provider.canHover()) {
+                    continue;
+                }
+                if (!provider.isAvailable(player)) {
+                    continue;
+                }
+                if (provider.fuelRatio(player) < MIN_SAFE_FUEL_RATIO) {
+                    continue;
+                }
+                return Optional.of(provider);
+            } catch (Throwable t) {
+                LOGGER.log(Level.WARNING,
+                        "FlightProvider '" + provider.id() + "' threw during selectBest; isolating failure", t);
             }
-            if (!provider.isAvailable(player)) {
-                continue;
-            }
-            if (provider.fuelRatio(player) < MIN_SAFE_FUEL_RATIO) {
-                continue;
-            }
-            return Optional.of(provider);
         }
         return Optional.empty();
     }

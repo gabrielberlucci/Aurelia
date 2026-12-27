@@ -157,7 +157,9 @@ public final class AureliaMod {
                 AureliaConfig::resolvedBuilderRequirePreviewConfirmation,
                 AureliaConfig::resolvedBuilderRestockMaxDistance,
                 AureliaConfig::resolvedStorageNetworkScanRadius,
-                AureliaConfig::resolvedCombatSpellMinManaRatio
+                AureliaConfig::resolvedCombatSpellMinManaRatio,
+                AureliaConfig::resolvedJetpackLandingReserveRatio,
+                AureliaConfig::resolvedRequireConfirmationForEndgameUpgrades
         );
         adapterRegistry.bindProviders(sessionManager.providerContext());
 

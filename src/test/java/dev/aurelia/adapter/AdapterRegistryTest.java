@@ -142,15 +142,18 @@ class AdapterRegistryTest {
     }
 
     @Test
-    void registersWave2StorageAndMagicAdaptersAsInactiveWhenModsAbsent() {
+    void registersAllBuiltinsIncludingWave2TechAndEndgameAsInactiveWhenModsAbsent() {
         AdapterRegistry registry = new AdapterRegistry(modId -> false);
         registry.registerBuiltins();
 
+        List<AdapterRegistry.AdapterStatus> list = registry.listAdapters();
+        assertEquals(20, list.size());
+
         List<String> wave2Ids = List.of(
                 "ae2", "refinedstorage", "toms_storage", "integrateddynamics",
-                "irons_spellbooks", "ars_nouveau"
+                "irons_spellbooks", "ars_nouveau",
+                "ironjetpacks", "mekanism", "relics", "draconicevolution"
         );
-        List<AdapterRegistry.AdapterStatus> list = registry.listAdapters();
         for (String id : wave2Ids) {
             AdapterRegistry.AdapterStatus status = list.stream()
                     .filter(s -> s.id().equals(id))

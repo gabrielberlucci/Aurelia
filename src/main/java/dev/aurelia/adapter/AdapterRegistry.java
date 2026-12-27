@@ -44,6 +44,10 @@ public final class AdapterRegistry {
     public static final String INTEGRATED_DYNAMICS_STORAGE_ADAPTER_CLASS = "dev.aurelia.adapter.storage.IntegratedDynamicsStorageAdapter";
     public static final String IRONS_SPELLS_ADAPTER_CLASS = "dev.aurelia.adapter.magic.IronsSpellsAdapter";
     public static final String ARS_NOUVEAU_ADAPTER_CLASS = "dev.aurelia.adapter.magic.ArsNouveauAdapter";
+    public static final String IRON_JETPACKS_ADAPTER_CLASS = "dev.aurelia.adapter.flight.JetpackAdapter";
+    public static final String MEKANISM_ADAPTER_CLASS = "dev.aurelia.adapter.tech.MekanismAdapter";
+    public static final String RELICS_ADAPTER_CLASS = "dev.aurelia.adapter.tech.RelicsAdapter";
+    public static final String DRACONIC_EVOLUTION_ADAPTER_CLASS = "dev.aurelia.adapter.tech.DraconicEvolutionAdapter";
 
     private static final System.Logger LOGGER = System.getLogger("aurelia-adapters");
 
@@ -162,6 +166,30 @@ public final class AdapterRegistry {
                 "ars_nouveau",
                 List.of("spell_provider", "spellbook_slots", "glyph_list", "glyph_recipe", "mana_status", "combat_spells"),
                 () -> instantiateReflectively(ARS_NOUVEAU_ADAPTER_CLASS)
+        );
+        register(
+                "ironjetpacks",
+                "ironjetpacks",
+                List.of("flight_provider", "jetpack_hover", "fe_tracking", "landing_reserve"),
+                () -> instantiateReflectively(IRON_JETPACKS_ADAPTER_CLASS)
+        );
+        register(
+                "mekanism",
+                "mekanism",
+                List.of("upgrade_ui_provider", "flight_provider", "side_config", "machine_modes", "mekasuit_modules", "mekanism_jetpack"),
+                () -> instantiateReflectively(MEKANISM_ADAPTER_CLASS)
+        );
+        register(
+                "relics",
+                "relics",
+                List.of("skill_tree_provider", "relic_abilities", "relic_upgrades", "relic_actives"),
+                () -> instantiateReflectively(RELICS_ADAPTER_CLASS)
+        );
+        register(
+                "draconicevolution",
+                "draconicevolution",
+                List.of("upgrade_ui_provider", "teleport_provider", "modular_grid", "dislocator_teleport"),
+                () -> instantiateReflectively(DRACONIC_EVOLUTION_ADAPTER_CLASS)
         );
     }
 

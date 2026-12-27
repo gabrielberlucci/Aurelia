@@ -80,6 +80,8 @@ public final class AureliaConfig {
 
     public static final ModConfigSpec.IntValue ADAPTERS_STORAGE_NETWORK_SCAN_RADIUS;
     public static final ModConfigSpec.DoubleValue ADAPTERS_COMBAT_SPELL_MIN_MANA_RATIO;
+    public static final ModConfigSpec.DoubleValue ADAPTERS_JETPACK_LANDING_RESERVE_RATIO;
+    public static final ModConfigSpec.BooleanValue ADAPTERS_REQUIRE_CONFIRMATION_FOR_ENDGAME_UPGRADES;
 
     public static final ModConfigSpec SPEC;
 
@@ -290,6 +292,14 @@ public final class AureliaConfig {
                 .comment("Minimum mana ratio threshold (0.0-1.0) for non-emergency autonomous combat spellcasting.")
                 .defineInRange("combatSpellMinManaRatio", 0.20, 0.0, 1.0);
 
+        ADAPTERS_JETPACK_LANDING_RESERVE_RATIO = BUILDER
+                .comment("Minimum energy/fuel ratio (0.05-0.50) reserved for safe controlled jetpack landing descent.")
+                .defineInRange("jetpackLandingReserveRatio", 0.15, 0.05, 0.50);
+
+        ADAPTERS_REQUIRE_CONFIRMATION_FOR_ENDGAME_UPGRADES = BUILDER
+                .comment("Require SafetyGuard confirmation for expensive MekaSuit/Draconic module installs and removals unless /muse trust is active.")
+                .define("requireConfirmationForEndgameUpgrades", true);
+
         BUILDER.pop();
 
         SPEC = BUILDER.build();
@@ -467,5 +477,13 @@ public final class AureliaConfig {
 
     public static double resolvedCombatSpellMinManaRatio() {
         return Math.clamp(ADAPTERS_COMBAT_SPELL_MIN_MANA_RATIO.get(), 0.0, 1.0);
+    }
+
+    public static double resolvedJetpackLandingReserveRatio() {
+        return Math.clamp(ADAPTERS_JETPACK_LANDING_RESERVE_RATIO.get(), 0.05, 0.50);
+    }
+
+    public static boolean resolvedRequireConfirmationForEndgameUpgrades() {
+        return Boolean.TRUE.equals(ADAPTERS_REQUIRE_CONFIRMATION_FOR_ENDGAME_UPGRADES.get());
     }
 }

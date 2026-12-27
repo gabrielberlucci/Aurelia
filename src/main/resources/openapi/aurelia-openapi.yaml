@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 0.9.0
+  version: 0.9.5
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Funnel,
@@ -17,9 +17,12 @@ info:
     step-trace failure diagnostics, global mod+version skill store, and per-world skill_state,
     Phase 4 (m11) Blueprint & Schematics engine (.nbt/.litematic/.schem), BOM & palette
     remapping, optional 3D Ghost Preview with confirmation gate, Survival builder with
-    anti-crash checkpoints, and /build/* endpoints, and Phase 5 (m12) Wave 2 storage network
+    anti-crash checkpoints, and /build/* endpoints, Phase 5 (m12) Wave 2 storage network
     adapters (ae2, refinedstorage, toms_storage, integrateddynamics) and magic adapters
-    (irons_spellbooks, ars_nouveau) with storage_terminals memory and mana_by_provider.
+    (irons_spellbooks, ars_nouveau) with storage_terminals memory and mana_by_provider,
+    and Phase 5 (m13) SkillTreeProvider/SkillTreeRegistry with unspent perk opportunities
+    plus Wave 2 tech, flight, and endgame adapters (ironjetpacks, mekanism, relics,
+    draconicevolution).
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -155,6 +158,12 @@ paths:
         `list_terminals`, `search`, `extract`, `insert`, `stats`, `register_terminal`.
         Supported `irons_spellbooks` actions: `status`, `list_spells`, `select_slot`, `inscribe_scroll`, `cast`.
         Supported `ars_nouveau` actions: `status`, `list_glyphs`, `list_spells`, `select_slot`, `set_spell`, `cast`.
+        Supported `ironjetpacks` actions: `status`, `set_engine`, `set_hover`.
+        Supported `mekanism` actions: `inspect_machine`, `set_side_config`, `set_machine_mode`,
+        `inspect_mekasuit`, `configure_mekasuit_module`, `install_module`, `remove_module`.
+        Supported `relics` actions: `status`, `list_relics`, `list_abilities`, `upgrade_ability`, `trigger_active`.
+        Supported `draconicevolution` actions: `inspect_grid`, `install_module`, `remove_module`,
+        `configure_module`, `list_dislocator_targets`, `teleport_dislocator`.
       requestBody:
         required: true
         content:

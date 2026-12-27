@@ -31,6 +31,7 @@ import dev.aurelia.network.AureliaPayloads;
 import dev.aurelia.network.IdentitySyncPayload;
 import dev.aurelia.provider.FlightHierarchy;
 import dev.aurelia.provider.NativeTeleportProvider;
+import dev.aurelia.provider.SkillTreeRegistry;
 import dev.aurelia.provider.SpellProvider;
 import dev.aurelia.provider.SpellRegistry;
 import dev.aurelia.provider.StorageProvider;
@@ -130,6 +131,7 @@ public final class CompanionSessionManager {
     private final ConfirmationManager confirmationManager;
     private final SafetyGuard safetyGuard;
     private final FlightHierarchy flightHierarchy;
+    private final SkillTreeRegistry skillTreeRegistry;
     private final SpellRegistry spellRegistry;
     private final TeleportRegistry teleportRegistry;
     private final LocomotionController locomotionController;
@@ -156,6 +158,8 @@ public final class CompanionSessionManager {
     private final BlueprintManager blueprintManager;
     private final IntSupplier storageNetworkScanRadiusSupplier;
     private final DoubleSupplier combatSpellMinManaRatioSupplier;
+    private final DoubleSupplier jetpackLandingReserveRatioSupplier;
+    private final BooleanSupplier requireConfirmationForEndgameUpgradesSupplier;
 
     @Nullable
     private SyntheticPlayer activePlayer;
@@ -309,6 +313,68 @@ public final class CompanionSessionManager {
             IntSupplier storageNetworkScanRadiusSupplier,
             DoubleSupplier combatSpellMinManaRatioSupplier
     ) {
+        this(
+                server, identityStore, bridgeState, adapterRegistry, skillsDirectory,
+                schematicsDirectory, knowledgeServiceSupplier,
+                maxChunkRadiusSupplier, nearbyScanRadiusSupplier, bedSearchRadiusSupplier,
+                destructiveDefaultSupplier, confirmationTimeoutSupplier, rareItemsSupplier,
+                maxPathNodesSupplier, maxScanRadiusSupplier, survivalEnabledSupplier,
+                autoCombatSupplier, eatHungerThresholdSupplier, retreatHealthRatioSupplier,
+                combatRadiusSupplier, preferNewFoodsSupplier, idleSnapshotSecondsSupplier,
+                snapshotCooldownSecondsSupplier, maxOpportunitiesSupplier,
+                skillsEnabledSupplier, skillsInstructionsPerTickSupplier,
+                skillsMaxTotalInstructionsSupplier, skillsDefaultMaxTicksSupplier,
+                skillsMaxTraceStepsSupplier, skillsMaxChatMessagesSupplier,
+                builderEnabledSupplier, builderMaxBlocksSupplier,
+                builderPlaceCooldownTicksSupplier, builderCheckpointEveryBlocksSupplier,
+                builderRequirePreviewConfirmationSupplier, builderRestockMaxDistanceSupplier,
+                storageNetworkScanRadiusSupplier, combatSpellMinManaRatioSupplier,
+                () -> 0.15, () -> true
+        );
+    }
+
+    public CompanionSessionManager(
+            MinecraftServer server,
+            IdentityStore identityStore,
+            BridgeState bridgeState,
+            AdapterRegistry adapterRegistry,
+            Path skillsDirectory,
+            Path schematicsDirectory,
+            Supplier<ModpackKnowledgeService> knowledgeServiceSupplier,
+            IntSupplier maxChunkRadiusSupplier,
+            IntSupplier nearbyScanRadiusSupplier,
+            IntSupplier bedSearchRadiusSupplier,
+            BooleanSupplier destructiveDefaultSupplier,
+            IntSupplier confirmationTimeoutSupplier,
+            Supplier<Set<String>> rareItemsSupplier,
+            IntSupplier maxPathNodesSupplier,
+            IntSupplier maxScanRadiusSupplier,
+            BooleanSupplier survivalEnabledSupplier,
+            BooleanSupplier autoCombatSupplier,
+            IntSupplier eatHungerThresholdSupplier,
+            DoubleSupplier retreatHealthRatioSupplier,
+            DoubleSupplier combatRadiusSupplier,
+            BooleanSupplier preferNewFoodsSupplier,
+            IntSupplier idleSnapshotSecondsSupplier,
+            IntSupplier snapshotCooldownSecondsSupplier,
+            IntSupplier maxOpportunitiesSupplier,
+            BooleanSupplier skillsEnabledSupplier,
+            IntSupplier skillsInstructionsPerTickSupplier,
+            LongSupplier skillsMaxTotalInstructionsSupplier,
+            IntSupplier skillsDefaultMaxTicksSupplier,
+            IntSupplier skillsMaxTraceStepsSupplier,
+            IntSupplier skillsMaxChatMessagesSupplier,
+            BooleanSupplier builderEnabledSupplier,
+            IntSupplier builderMaxBlocksSupplier,
+            IntSupplier builderPlaceCooldownTicksSupplier,
+            IntSupplier builderCheckpointEveryBlocksSupplier,
+            BooleanSupplier builderRequirePreviewConfirmationSupplier,
+            DoubleSupplier builderRestockMaxDistanceSupplier,
+            IntSupplier storageNetworkScanRadiusSupplier,
+            DoubleSupplier combatSpellMinManaRatioSupplier,
+            DoubleSupplier jetpackLandingReserveRatioSupplier,
+            BooleanSupplier requireConfirmationForEndgameUpgradesSupplier
+    ) {
         this.server = Objects.requireNonNull(server, "server");
         this.identityStore = Objects.requireNonNull(identityStore, "identityStore");
         this.bridgeState = Objects.requireNonNull(bridgeState, "bridgeState");
@@ -319,6 +385,9 @@ public final class CompanionSessionManager {
         this.maxScanRadiusSupplier = Objects.requireNonNull(maxScanRadiusSupplier, "maxScanRadiusSupplier");
         this.storageNetworkScanRadiusSupplier = Objects.requireNonNull(storageNetworkScanRadiusSupplier, "storageNetworkScanRadiusSupplier");
         this.combatSpellMinManaRatioSupplier = Objects.requireNonNull(combatSpellMinManaRatioSupplier, "combatSpellMinManaRatioSupplier");
+        this.jetpackLandingReserveRatioSupplier = Objects.requireNonNull(jetpackLandingReserveRatioSupplier, "jetpackLandingReserveRatioSupplier");
+        this.requireConfirmationForEndgameUpgradesSupplier = Objects.requireNonNull(
+                requireConfirmationForEndgameUpgradesSupplier, "requireConfirmationForEndgameUpgradesSupplier");
         this.coopHandler = new CompanionCoopHandler(server, Objects.requireNonNull(bedSearchRadiusSupplier, "bedSearchRadiusSupplier"));
         this.confirmationManager = new ConfirmationManager(
                 bridgeState.eventQueue(),
@@ -332,6 +401,7 @@ public final class CompanionSessionManager {
                 this::isPlayerPlacedBlock
         );
         this.flightHierarchy = FlightHierarchy.createDefault(this.safetyGuard);
+        this.skillTreeRegistry = new SkillTreeRegistry();
         this.spellRegistry = new SpellRegistry();
         this.teleportRegistry = new TeleportRegistry();
         this.teleportRegistry.register(new NativeTeleportProvider(this.safetyGuard));
@@ -386,7 +456,8 @@ public final class CompanionSessionManager {
                 this.survivalReflexController.foodSelector(),
                 rareItemsSupplier,
                 preferNewFoodsSupplier,
-                Objects.requireNonNull(maxOpportunitiesSupplier, "maxOpportunitiesSupplier")
+                Objects.requireNonNull(maxOpportunitiesSupplier, "maxOpportunitiesSupplier"),
+                this.skillTreeRegistry
         );
         this.skillStore = new SkillStore(Objects.requireNonNull(skillsDirectory, "skillsDirectory"));
         this.skillStore.load();
@@ -421,6 +492,10 @@ public final class CompanionSessionManager {
         return teleportRegistry;
     }
 
+    public SkillTreeRegistry skillTreeRegistry() {
+        return skillTreeRegistry;
+    }
+
     public MuseModAdapter.ProviderContext providerContext() {
         return new MuseModAdapter.ProviderContext(
                 this.adapterRegistry,
@@ -428,11 +503,15 @@ public final class CompanionSessionManager {
                 this.upgradeUiRegistry,
                 this.teleportRegistry,
                 this.spellRegistry,
+                this.flightHierarchy,
+                this.skillTreeRegistry,
                 this.worldMemoryStore,
                 this.actionRunner,
                 this.safetyGuard,
                 this.storageNetworkScanRadiusSupplier,
-                this.combatSpellMinManaRatioSupplier
+                this.combatSpellMinManaRatioSupplier,
+                this.jetpackLandingReserveRatioSupplier,
+                this.requireConfirmationForEndgameUpgradesSupplier
         );
     }
 

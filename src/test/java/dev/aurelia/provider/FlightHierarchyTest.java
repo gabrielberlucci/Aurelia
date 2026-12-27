@@ -48,4 +48,17 @@ class FlightHierarchyTest {
 
         assertEquals("scaffolding", hierarchy.selectBestIdForTest(false).orElseThrow());
     }
+
+    @Test
+    void isolatesThrowingFlightProviderAndOrdersMekanismAboveIronJetpacks() {
+        FlightHierarchy hierarchy = new FlightHierarchy();
+        hierarchy.registerOfflineForTest("elytra", FlightHierarchy.PRIORITY_ELYTRA, true, false, 0.9);
+        hierarchy.registerOfflineForTest("ironjetpacks", FlightHierarchy.PRIORITY_JETPACK_SLOT, true, true, 0.6);
+        hierarchy.registerOfflineForTest("mekanism_jetpack", 78, true, true, 0.8);
+        hierarchy.registerThrowingOfflineForTest("faulty_jetpack", 95);
+
+        assertEquals(List.of("faulty_jetpack", "mekanism_jetpack", "ironjetpacks", "elytra"), hierarchy.providerIds());
+        assertEquals("mekanism_jetpack", hierarchy.selectBestIdForTest(false).orElseThrow());
+        assertEquals("mekanism_jetpack", hierarchy.selectBestIdForTest(true).orElseThrow());
+    }
 }

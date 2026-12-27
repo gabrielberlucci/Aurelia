@@ -6,6 +6,8 @@ import dev.aurelia.combat.CombatController;
 import dev.aurelia.combat.GearEvaluator;
 import dev.aurelia.memory.WorldMemoryStore;
 import dev.aurelia.player.SyntheticPlayer;
+import dev.aurelia.provider.SkillTreeProvider;
+import dev.aurelia.provider.SkillTreeRegistry;
 import dev.aurelia.provider.StorageProvider;
 import dev.aurelia.safety.ConfirmationManager;
 import dev.aurelia.storage.UnifiedStorageService;
@@ -50,6 +52,8 @@ public final class OpportunitySnapshotBuilder {
     private final Supplier<Set<String>> rareItemsSupplier;
     private final BooleanSupplier preferNewFoodsSupplier;
     private final IntSupplier maxOpportunitiesSupplier;
+    @Nullable
+    private final SkillTreeRegistry skillTreeRegistry;
 
     public OpportunitySnapshotBuilder(
             AdapterRegistry adapterRegistry,
@@ -61,6 +65,30 @@ public final class OpportunitySnapshotBuilder {
             BooleanSupplier preferNewFoodsSupplier,
             IntSupplier maxOpportunitiesSupplier
     ) {
+        this(
+                adapterRegistry,
+                storageService,
+                worldMemoryStore,
+                confirmationManager,
+                foodSelector,
+                rareItemsSupplier,
+                preferNewFoodsSupplier,
+                maxOpportunitiesSupplier,
+                null
+        );
+    }
+
+    public OpportunitySnapshotBuilder(
+            AdapterRegistry adapterRegistry,
+            UnifiedStorageService storageService,
+            WorldMemoryStore worldMemoryStore,
+            ConfirmationManager confirmationManager,
+            FoodSelector foodSelector,
+            Supplier<Set<String>> rareItemsSupplier,
+            BooleanSupplier preferNewFoodsSupplier,
+            IntSupplier maxOpportunitiesSupplier,
+            @Nullable SkillTreeRegistry skillTreeRegistry
+    ) {
         this.adapterRegistry = adapterRegistry;
         this.storageService = storageService;
         this.worldMemoryStore = worldMemoryStore;
@@ -69,6 +97,7 @@ public final class OpportunitySnapshotBuilder {
         this.rareItemsSupplier = rareItemsSupplier;
         this.preferNewFoodsSupplier = preferNewFoodsSupplier;
         this.maxOpportunitiesSupplier = maxOpportunitiesSupplier;
+        this.skillTreeRegistry = skillTreeRegistry;
     }
 
     /**
@@ -461,6 +490,36 @@ public final class OpportunitySnapshotBuilder {
                 ));
             }
         } catch (Throwable ignored) {
+        }
+
+        if (skillTreeRegistry != null) {
+            try {
+                for (SkillTreeProvider.UnspentPerkSummary summary : skillTreeRegistry.summarizeAllUnspent(companion)) {
+                    if (summary.upgradeableCount() <= 0 && summary.availablePoints() <= 0) {
+                        continue;
+                    }
+                    Map<String, Object> meta = new LinkedHashMap<>();
+                    meta.put("provider_id", summary.providerId());
+                    meta.put("available_points", summary.availablePoints());
+                    meta.put("upgradeable_count", summary.upgradeableCount());
+                    if (!summary.highlights().isEmpty()) {
+                        meta.put("highlights", summary.highlights());
+                    }
+                    out.add(OpportunityPolicy.create(
+                            "perks:" + summary.providerId() + ":unspent",
+                            "perk",
+                            OpportunityPolicy.IMPACT_PERSONAL_LOW,
+                            trustedMode,
+                            "medium",
+                            "Unspent skill/ability upgrades (" + summary.providerId() + ")",
+                            summary.availablePoints() + " point(s) available; "
+                                    + summary.upgradeableCount() + " ability upgrade(s) ready in " + summary.providerId() + ".",
+                            "POST /adapters/call (" + summary.providerId() + ":upgrade_ability)",
+                            meta
+                    ));
+                }
+            } catch (Throwable ignored) {
+            }
         }
     }
 
