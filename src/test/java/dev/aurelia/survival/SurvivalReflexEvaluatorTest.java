@@ -153,4 +153,26 @@ class SurvivalReflexEvaluatorTest {
         assertFalse(SurvivalReflexEvaluator.evaluate(disabled).active());
         assertFalse(SurvivalReflexEvaluator.evaluate(base).active());
     }
+
+    @Test
+    void suffocationDebounceIgnoresTransientInWallGrazing() {
+        assertFalse(SurvivalReflexEvaluator.shouldTriggerSuffocation(false, false, 0));
+        assertFalse(SurvivalReflexEvaluator.shouldTriggerSuffocation(false, true, 1));
+        assertFalse(SurvivalReflexEvaluator.shouldTriggerSuffocation(
+                false, true, SurvivalReflexEvaluator.SUFFOCATION_CONFIRM_TICKS - 1));
+        assertTrue(SurvivalReflexEvaluator.shouldTriggerSuffocation(
+                false, true, SurvivalReflexEvaluator.SUFFOCATION_CONFIRM_TICKS));
+        // Solid block directly at eye center triggers immediately
+        assertTrue(SurvivalReflexEvaluator.shouldTriggerSuffocation(true, false, 0));
+    }
+
+    @Test
+    void suffocationBreaksBlockWhenNoOpenSpotOrStuck() {
+        assertFalse(SurvivalReflexEvaluator.shouldBreakSuffocatingBlock(true, 0));
+        assertFalse(SurvivalReflexEvaluator.shouldBreakSuffocatingBlock(
+                true, SurvivalReflexEvaluator.SUFFOCATION_STUCK_TICKS - 1));
+        assertTrue(SurvivalReflexEvaluator.shouldBreakSuffocatingBlock(
+                true, SurvivalReflexEvaluator.SUFFOCATION_STUCK_TICKS));
+        assertTrue(SurvivalReflexEvaluator.shouldBreakSuffocatingBlock(false, 0));
+    }
 }

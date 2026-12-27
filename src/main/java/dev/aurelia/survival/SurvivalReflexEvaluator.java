@@ -18,11 +18,31 @@ package dev.aurelia.survival;
 public final class SurvivalReflexEvaluator {
 
     public static final double DROWNING_AIR_RATIO = 0.30;
+    public static final int SUFFOCATION_CONFIRM_TICKS = 6;
+    public static final int SUFFOCATION_STUCK_TICKS = 8;
     private static final float NATURAL_REGEN_HEALTH_THRESHOLD = 0.90f;
     private static final int NATURAL_REGEN_FOOD_THRESHOLD = 18;
     private static final float CRITICAL_POTION_HEALTH_RATIO = 0.50f;
 
     private SurvivalReflexEvaluator() {
+    }
+
+    /**
+     * Debounces borderline {@code isInWall()} grazing while reacting immediately when the block
+     * directly containing the eye center is suffocating.
+     */
+    public static boolean shouldTriggerSuffocation(boolean eyeBlockSuffocating, boolean inWall, int consecutiveInWallTicks) {
+        if (eyeBlockSuffocating) {
+            return true;
+        }
+        return inWall && consecutiveInWallTicks >= SUFFOCATION_CONFIRM_TICKS;
+    }
+
+    /**
+     * Determines when suffocation escape should fall back to breaking the colliding block.
+     */
+    public static boolean shouldBreakSuffocatingBlock(boolean hasOpenSpot, int stuckEscapeTicks) {
+        return !hasOpenSpot || stuckEscapeTicks >= SUFFOCATION_STUCK_TICKS;
     }
 
     /**

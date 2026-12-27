@@ -23,6 +23,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import org.jetbrains.annotations.Nullable;
@@ -86,10 +87,14 @@ public final class SurvivalReflexController {
     private int activePotionCountBefore = 0;
     private int drinkTimeoutTicks = 0;
 
-    // Suffocation mining state
+    // Suffocation mining and debounce state
     @Nullable
     private BlockPos suffocationBreakPos = null;
     private float suffocationBreakProgress = 0.0f;
+    private int consecutiveInWallTicks = 0;
+    private int suffocationStuckTicks = 0;
+    @Nullable
+    private Vec3 lastSuffocationEscapePos = null;
 
     // Active HUD/state reporting
     private String activeReflexType = SurvivalReflexEvaluator.ReflexType.NONE.name().toLowerCase(Locale.ROOT);
@@ -139,6 +144,9 @@ public final class SurvivalReflexController {
             companion.stopUsingItem();
         }
         clearSuffocationBreak(companion);
+        consecutiveInWallTicks = 0;
+        suffocationStuckTicks = 0;
+        lastSuffocationEscapePos = null;
         eatingActive = false;
         activeFoodId = null;
         activeFoodSlot = -1;
@@ -186,7 +194,21 @@ public final class SurvivalReflexController {
         ServerLevel level = companion.serverLevel();
         boolean inLava = companion.isInLava();
         boolean onFire = companion.isOnFire();
-        boolean suffocating = isSuffocating(companion, level);
+        boolean eyeSuffocating = isEyeBlockSuffocating(companion, level);
+        boolean inWall = companion.isInWall();
+        if (inWall) {
+            consecutiveInWallTicks++;
+        } else {
+            consecutiveInWallTicks = 0;
+            suffocationStuckTicks = 0;
+            lastSuffocationEscapePos = null;
+        }
+        boolean suffocating = SurvivalReflexEvaluator.shouldTriggerSuffocation(
+                eyeSuffocating, inWall, consecutiveInWallTicks);
+        // Gently recenter out of borderline wall-edge grazing before preempting active actions
+        if (!suffocating && inWall && !eyeSuffocating && !inLava) {
+            tryNudgeOutOfWallEdge(companion, level);
+        }
         boolean hasFireResEffect = companion.hasEffect(MobEffects.FIRE_RESISTANCE);
         boolean hasRegenEffect = companion.hasEffect(MobEffects.REGENERATION);
 
@@ -590,8 +612,40 @@ public final class SurvivalReflexController {
 
     private void executeSuffocationEscape(SyntheticPlayer companion, ServerLevel level, SafetyGuard safetyGuard) {
         BlockPos origin = companion.blockPosition();
+        Vec3 currentPos = companion.position();
+        if (lastSuffocationEscapePos != null && currentPos.distanceToSqr(lastSuffocationEscapePos) < 0.0025) {
+            suffocationStuckTicks++;
+        } else {
+            suffocationStuckTicks = 0;
+        }
+        lastSuffocationEscapePos = currentPos;
+
+        boolean stuck = SurvivalReflexEvaluator.shouldBreakSuffocatingBlock(true, suffocationStuckTicks);
+
+        // 1. Prefer recentering inside the current cell when it is actually safe/open
+        // (common when grazing an adjacent solid block edge like x = -100.97).
+        if (!stuck && isSafeDryStanding(level, origin.getX(), origin.getY(), origin.getZ())) {
+            double centerX = origin.getX() + 0.5;
+            double centerZ = origin.getZ() + 0.5;
+            double dx = centerX - companion.getX();
+            double dz = centerZ - companion.getZ();
+            double dist = Math.hypot(dx, dz);
+            if (dist > 0.04) {
+                clearSuffocationBreak(companion);
+                LocomotionController.facePoint(companion, new Vec3(centerX, companion.getEyeY(), centerZ));
+                companion.zza = 1.0f;
+                companion.xxa = 0.0f;
+                Vec3 vel = companion.getDeltaMovement();
+                double speed = Math.min(0.18, Math.max(0.08, dist * 0.5));
+                companion.setDeltaMovement((dx / dist) * speed, vel.y, (dz / dist) * speed);
+                companion.hasImpulse = true;
+                return;
+            }
+        }
+
+        // 2. Otherwise walk toward the nearest safe dry spot if we are not stuck.
         BlockPos openSpot = findNearestSafeSpot(level, origin, SUFFOCATION_SEARCH_RADIUS, -1, 3, true);
-        if (openSpot != null) {
+        if (!SurvivalReflexEvaluator.shouldBreakSuffocatingBlock(openSpot != null, suffocationStuckTicks)) {
             clearSuffocationBreak(companion);
             Vec3 dest = new Vec3(openSpot.getX() + 0.5, openSpot.getY(), openSpot.getZ() + 0.5);
             LocomotionController.facePoint(companion, new Vec3(dest.x, dest.y + 1.0, dest.z));
@@ -601,35 +655,100 @@ public final class SurvivalReflexController {
             return;
         }
 
-        // Otherwise break the suffocating head block if allowed by SafetyGuard
-        BlockPos headPos = BlockPos.containing(companion.getX(), companion.getEyeY(), companion.getZ());
-        BlockState state = level.getBlockState(headPos);
-        if (state.isAir() || state.getCollisionShape(level, headPos).isEmpty()) {
-            headPos = origin;
-            state = level.getBlockState(headPos);
+        // 3. Fallback: break the actual colliding/suffocating block if allowed by SafetyGuard.
+        BlockPos breakPos = findSuffocatingWallBlock(companion, level);
+        if (breakPos != null) {
+            BlockState state = level.getBlockState(breakPos);
+            if (!state.isAir() && state.getDestroySpeed(level, breakPos) >= 0.0f) {
+                String blockId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+                String dim = level.dimension().location().toString();
+                if (safetyGuard.evaluateBlock(SafetyGuard.BlockOperation.BREAK, dim, breakPos.getX(), breakPos.getY(), breakPos.getZ(),
+                        blockId, level.getBlockEntity(breakPos) != null, null).allowed()) {
+                    LocomotionController.selectBestToolForBlock(companion, state);
+                    if (!breakPos.equals(suffocationBreakPos)) {
+                        clearSuffocationBreak(companion);
+                        suffocationBreakPos = breakPos;
+                        suffocationBreakProgress = 0.0f;
+                    }
+                    suffocationBreakProgress += Math.max(0.03f, state.getDestroyProgress(companion, level, breakPos));
+                    companion.swing(InteractionHand.MAIN_HAND);
+                    level.destroyBlockProgress(companion.getId(), breakPos, Math.min(9, (int) (suffocationBreakProgress * 10.0f)));
+                    if (suffocationBreakProgress >= 1.0f) {
+                        companion.gameMode.destroyBlock(breakPos);
+                        clearSuffocationBreak(companion);
+                        suffocationStuckTicks = 0;
+                    }
+                    return;
+                }
+            }
         }
-        if (state.isAir() || state.getDestroySpeed(level, headPos) < 0.0f) {
+
+        // 4. Last resort when breaking is blocked (e.g. SafetyGuard) or no breakable block was found:
+        // keep trying to walk/push toward the nearest safe open spot instead of idling until death.
+        if (openSpot != null) {
+            clearSuffocationBreak(companion);
+            Vec3 dest = new Vec3(openSpot.getX() + 0.5, openSpot.getY(), openSpot.getZ() + 0.5);
+            LocomotionController.facePoint(companion, new Vec3(dest.x, dest.y + 1.0, dest.z));
+            double dx = dest.x - companion.getX();
+            double dz = dest.z - companion.getZ();
+            double dist = Math.hypot(dx, dz);
+            companion.zza = 1.0f;
+            companion.xxa = 0.0f;
+            companion.setJumping(openSpot.getY() > origin.getY() || companion.horizontalCollision);
+            if (dist > 0.05) {
+                Vec3 vel = companion.getDeltaMovement();
+                double speed = 0.22;
+                companion.setDeltaMovement((dx / dist) * speed, vel.y, (dz / dist) * speed);
+                companion.hasImpulse = true;
+            }
+        }
+    }
+
+    private void tryNudgeOutOfWallEdge(SyntheticPlayer companion, ServerLevel level) {
+        BlockPos origin = companion.blockPosition();
+        if (!isSafeDryStanding(level, origin.getX(), origin.getY(), origin.getZ())) {
             return;
         }
-        String blockId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-        String dim = level.dimension().location().toString();
-        if (!safetyGuard.evaluateBlock(SafetyGuard.BlockOperation.BREAK, dim, headPos.getX(), headPos.getY(), headPos.getZ(),
-                blockId, level.getBlockEntity(headPos) != null, null).allowed()) {
+        double dx = (origin.getX() + 0.5) - companion.getX();
+        double dz = (origin.getZ() + 0.5) - companion.getZ();
+        double dist = Math.hypot(dx, dz);
+        if (dist <= 0.04) {
             return;
         }
-        LocomotionController.selectBestToolForBlock(companion, state);
-        if (!headPos.equals(suffocationBreakPos)) {
-            clearSuffocationBreak(companion);
-            suffocationBreakPos = headPos;
-            suffocationBreakProgress = 0.0f;
+        Vec3 vel = companion.getDeltaMovement();
+        double nudge = Math.min(0.14, dist * 0.4);
+        companion.setDeltaMovement(vel.x + (dx / dist) * nudge, vel.y, vel.z + (dz / dist) * nudge);
+        companion.hasImpulse = true;
+    }
+
+    @Nullable
+    private static BlockPos findSuffocatingWallBlock(SyntheticPlayer companion, ServerLevel level) {
+        BlockPos eyePos = BlockPos.containing(companion.getX(), companion.getEyeY(), companion.getZ());
+        BlockState eyeState = level.getBlockState(eyePos);
+        if (!eyeState.isAir() && !eyeState.getCollisionShape(level, eyePos).isEmpty()
+                && eyeState.getDestroySpeed(level, eyePos) >= 0.0f) {
+            return eyePos;
         }
-        suffocationBreakProgress += Math.max(0.03f, state.getDestroyProgress(companion, level, headPos));
-        companion.swing(InteractionHand.MAIN_HAND);
-        level.destroyBlockProgress(companion.getId(), headPos, Math.min(9, (int) (suffocationBreakProgress * 10.0f)));
-        if (suffocationBreakProgress >= 1.0f) {
-            companion.gameMode.destroyBlock(headPos);
-            clearSuffocationBreak(companion);
+
+        // Check blocks intersecting the same horizontal eye AABB vanilla uses for isInWall()
+        double width = companion.getBbWidth() * 0.8;
+        AABB eyeBox = AABB.ofSize(companion.getEyePosition(), width, 1.0E-6, width);
+        for (BlockPos pos : BlockPos.betweenClosed(
+                Mth.floor(eyeBox.minX), Mth.floor(eyeBox.minY), Mth.floor(eyeBox.minZ),
+                Mth.floor(eyeBox.maxX), Mth.floor(eyeBox.maxY), Mth.floor(eyeBox.maxZ))) {
+            BlockState state = level.getBlockState(pos);
+            if (!state.isAir() && state.isSuffocating(level, pos) && state.getDestroySpeed(level, pos) >= 0.0f) {
+                return pos.immutable();
+            }
         }
+
+        BlockPos origin = companion.blockPosition();
+        BlockState originState = level.getBlockState(origin);
+        if (!originState.isAir() && !originState.getCollisionShape(level, origin).isEmpty()
+                && originState.getDestroySpeed(level, origin) >= 0.0f) {
+            return origin;
+        }
+        return null;
     }
 
     private void executeRetreatMovement(SyntheticPlayer companion, Vec3 threatPos) {
@@ -720,10 +839,7 @@ public final class SurvivalReflexController {
         return out;
     }
 
-    private static boolean isSuffocating(SyntheticPlayer companion, ServerLevel level) {
-        if (companion.isInWall()) {
-            return true;
-        }
+    private static boolean isEyeBlockSuffocating(SyntheticPlayer companion, ServerLevel level) {
         BlockPos eyePos = BlockPos.containing(companion.getX(), companion.getEyeY(), companion.getZ());
         BlockState eyeState = level.getBlockState(eyePos);
         return eyeState.isSuffocating(level, eyePos);
