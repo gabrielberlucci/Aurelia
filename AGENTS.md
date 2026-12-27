@@ -29,4 +29,4 @@ Open-source Minecraft 1.21.1 (NeoForge) companion mod connecting the JVM engine 
 
 ## The one rule
 
-Never write implementation code before the owner approves the milestone's `spec.md`, and never close a milestone while `check.md` fails.
+For milestone work, never write implementation code before the owner approves its `spec.md`, and never close a milestone while `check.md` fails. Small, self-contained changes (bugfixes, tweaks, simple flows) don't need a spec.
