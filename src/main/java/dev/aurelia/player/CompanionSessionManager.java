@@ -14,6 +14,9 @@ import dev.aurelia.action.TeleportAction;
 import dev.aurelia.action.TradeAction;
 import dev.aurelia.adapter.AdapterRegistry;
 import dev.aurelia.adapter.MuseModAdapter;
+import dev.aurelia.autonomy.AutonomyIdleTracker;
+import dev.aurelia.autonomy.OpportunityItem;
+import dev.aurelia.autonomy.OpportunitySnapshotBuilder;
 import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.bridge.EventQueue;
 import dev.aurelia.combat.CombatController;
@@ -126,6 +129,8 @@ public final class CompanionSessionManager {
     private final IntSupplier nearbyScanRadiusSupplier;
     private final BooleanSupplier destructiveDefaultSupplier;
     private final IntSupplier maxScanRadiusSupplier;
+    private final AutonomyIdleTracker autonomyIdleTracker;
+    private final OpportunitySnapshotBuilder opportunitySnapshotBuilder;
 
     @Nullable
     private SyntheticPlayer activePlayer;
@@ -152,7 +157,10 @@ public final class CompanionSessionManager {
             IntSupplier eatHungerThresholdSupplier,
             DoubleSupplier retreatHealthRatioSupplier,
             DoubleSupplier combatRadiusSupplier,
-            BooleanSupplier preferNewFoodsSupplier
+            BooleanSupplier preferNewFoodsSupplier,
+            IntSupplier idleSnapshotSecondsSupplier,
+            IntSupplier snapshotCooldownSecondsSupplier,
+            IntSupplier maxOpportunitiesSupplier
     ) {
         this.server = Objects.requireNonNull(server, "server");
         this.identityStore = Objects.requireNonNull(identityStore, "identityStore");
@@ -217,6 +225,20 @@ public final class CompanionSessionManager {
         this.unifiedStorageService = new UnifiedStorageService(this.worldMemoryStore);
         this.coopHandler.setUnifiedStorageService(this.unifiedStorageService);
         this.upgradeUiRegistry = new UpgradeUiProvider.Registry();
+        this.autonomyIdleTracker = new AutonomyIdleTracker(
+                Objects.requireNonNull(idleSnapshotSecondsSupplier, "idleSnapshotSecondsSupplier"),
+                Objects.requireNonNull(snapshotCooldownSecondsSupplier, "snapshotCooldownSecondsSupplier")
+        );
+        this.opportunitySnapshotBuilder = new OpportunitySnapshotBuilder(
+                this.adapterRegistry,
+                this.unifiedStorageService,
+                this.worldMemoryStore,
+                this.confirmationManager,
+                this.survivalReflexController.foodSelector(),
+                rareItemsSupplier,
+                preferNewFoodsSupplier,
+                Objects.requireNonNull(maxOpportunitiesSupplier, "maxOpportunitiesSupplier")
+        );
     }
 
     public TeleportRegistry teleportRegistry() {
@@ -357,6 +379,8 @@ public final class CompanionSessionManager {
         activePlayer = null;
         activeConnection = null;
         bridgeState.setCompanionOnline(false);
+        autonomyIdleTracker.resetAll();
+        bridgeState.setLatestOpportunitySnapshot(null);
 
         survivalReflexController.reset(player);
         combatController.reset(player);
@@ -447,6 +471,23 @@ public final class CompanionSessionManager {
         }
         player.tickSyntheticServer();
         coopHandler.tick(player);
+
+        boolean hasActiveAction = bridgeState.activeActionSummary() != null;
+        boolean survivalEmergency = reflex.tookMovementControl()
+                || survivalReflexController.isRetreating()
+                || player.isInLava()
+                || player.isOnFire();
+        boolean isPartnerMode = bridgeState.autonomyMode() == BridgeState.AutonomyMode.PARTNER;
+        if (autonomyIdleTracker.tick(
+                true,
+                bridgeState.isWorldPaused(),
+                isPartnerMode,
+                hasActiveAction,
+                combat.active(),
+                survivalEmergency
+        )) {
+            emitOpportunitySnapshot("idle_timer");
+        }
     }
 
     /**
@@ -488,6 +529,7 @@ public final class CompanionSessionManager {
 
         SyntheticPlayer companion = activePlayer();
         if (companion != null) {
+            autonomyIdleTracker.resetIdle();
             actionRunner.onRealPlayerChat(companion, speaker);
             coopHandler.onRealPlayerChat(companion, speaker);
         }
@@ -541,6 +583,98 @@ public final class CompanionSessionManager {
 
     public UpgradeUiProvider.Registry upgradeUiRegistry() {
         return upgradeUiRegistry;
+    }
+
+    public AutonomyIdleTracker autonomyIdleTracker() {
+        return autonomyIdleTracker;
+    }
+
+    /**
+     * Executes {@code GET /quests/chapters} via {@link AdapterRegistry} (FTB Quests when loaded).
+     */
+    public Map<String, Object> listQuestChapters(boolean includeQuests, @Nullable String groupFilter, int limit) {
+        return adapterRegistry.listQuestChapters(activePlayer(), includeQuests, groupFilter, limit);
+    }
+
+    /**
+     * Executes {@code GET /quests/progress} via {@link AdapterRegistry} (FTB Quests when loaded).
+     */
+    public Map<String, Object> readQuestProgress(
+            @Nullable String chapterId,
+            @Nullable String questId,
+            String statusFilter,
+            int limit
+    ) {
+        return adapterRegistry.readQuestProgress(activePlayer(), chapterId, questId, statusFilter, limit);
+    }
+
+    /**
+     * Executes {@code POST /quests/claim} via {@link AdapterRegistry} and emits {@code quest_reward_claimed}.
+     */
+    public Map<String, Object> claimQuestRewards(BridgeState.QuestClaimRequest request) {
+        autonomyIdleTracker.resetIdle();
+        Map<String, Object> result = adapterRegistry.claimQuestRewards(
+                activePlayer(),
+                request.questId(),
+                request.rewardId(),
+                request.claimAll()
+        );
+        int claimedCount = result.get("claimed_count") instanceof Number n ? n.intValue() : 0;
+        if (claimedCount > 0) {
+            Map<String, Object> eventPayload = new LinkedHashMap<>();
+            eventPayload.put("claimed_count", claimedCount);
+            eventPayload.put("team_name", result.get("team_name"));
+            eventPayload.put("quest_id", request.questId());
+            eventPayload.put("reward_id", request.rewardId());
+            eventPayload.put("claim_all", request.claimAll());
+            bridgeState.eventQueue().publish("quest_reward_claimed", eventPayload);
+        }
+        return result;
+    }
+
+    /**
+     * Builds and caches an on-demand {@code OpportunitySnapshot} for {@code GET /events/wait?include_snapshot=true}
+     * or {@code /muse autonomy snapshot}.
+     */
+    @Nullable
+    public OpportunityItem.OpportunitySnapshot buildOpportunitySnapshotObject() {
+        SyntheticPlayer companion = activePlayer();
+        if (companion == null) {
+            return null;
+        }
+        OpportunityItem.OpportunitySnapshot snapshot = opportunitySnapshotBuilder.build(
+                companion,
+                server,
+                bridgeState.autonomyMode().wireName(),
+                bridgeState.isTrustedMode(),
+                autonomyIdleTracker.idleSeconds()
+        );
+        bridgeState.setLatestOpportunitySnapshot(snapshot);
+        return snapshot;
+    }
+
+    public Map<String, Object> buildOpportunitySnapshot() {
+        OpportunityItem.OpportunitySnapshot snapshot = buildOpportunitySnapshotObject();
+        if (snapshot == null) {
+            return Map.of();
+        }
+        return snapshot.toResponseMap();
+    }
+
+    private void emitOpportunitySnapshot(String trigger) {
+        OpportunityItem.OpportunitySnapshot snapshot = buildOpportunitySnapshotObject();
+        if (snapshot == null) {
+            return;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("trigger", trigger);
+        payload.put("idle_seconds", snapshot.idleSeconds());
+        payload.put("trusted_mode", snapshot.trustedMode());
+        payload.put("summary_counts", snapshot.summaryCounts());
+        payload.put("opportunity_count", snapshot.opportunities().size());
+        bridgeState.eventQueue().publish("opportunity_snapshot", payload);
+        LOGGER.debug("Emitted partner OpportunitySnapshot ({} item(s), idle={}s)",
+                snapshot.opportunities().size(), snapshot.idleSeconds());
     }
 
     /**
@@ -697,6 +831,7 @@ public final class CompanionSessionManager {
      */
     public Map<String, Object> equipAction(BridgeState.EquipActionRequest request) {
         SyntheticPlayer companion = requireOnlineCompanion();
+        autonomyIdleTracker.resetIdle();
         return EquipAction.execute(companion, request, adapterRegistry);
     }
 
@@ -718,6 +853,7 @@ public final class CompanionSessionManager {
      */
     public Map<String, Object> teleportAction(BridgeState.TeleportActionRequest request) {
         SyntheticPlayer companion = requireOnlineCompanion();
+        autonomyIdleTracker.resetIdle();
         return TeleportAction.execute(companion, request, teleportRegistry, bridgeState.eventQueue());
     }
 
@@ -939,6 +1075,7 @@ public final class CompanionSessionManager {
      * Executes {@code POST /action/stop}.
      */
     public Map<String, Object> stopAction() {
+        autonomyIdleTracker.resetIdle();
         ActionRunner.StopResult result = actionRunner.stop(activePlayer(), "api_stop");
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", true);
@@ -957,7 +1094,8 @@ public final class CompanionSessionManager {
         return companion;
     }
 
-    private static Map<String, Object> formatActionStart(ActionRunner.StartResult start) {
+    private Map<String, Object> formatActionStart(ActionRunner.StartResult start) {
+        autonomyIdleTracker.resetIdle();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", true);
         body.put("action_id", start.actionId());
@@ -1254,6 +1392,7 @@ public final class CompanionSessionManager {
         Component component = Component.literal("<" + sender + "> " + message);
         server.getPlayerList().broadcastSystemMessage(component, false);
         actionRunner.onCompanionChatSent();
+        autonomyIdleTracker.resetIdle();
         coopHandler.onCompanionChatSent(activePlayer(), optionalStatus);
         return sender;
     }

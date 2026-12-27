@@ -38,6 +38,9 @@ public final class AureliaConfig {
     public static final ModConfigSpec.ConfigValue<String> BRIDGE_API_KEY;
     public static final ModConfigSpec.LongValue BRIDGE_REQUEST_TIMEOUT_MS;
     public static final ModConfigSpec.ConfigValue<String> AUTONOMY_DEFAULT_MODE;
+    public static final ModConfigSpec.IntValue AUTONOMY_IDLE_SNAPSHOT_SECONDS;
+    public static final ModConfigSpec.IntValue AUTONOMY_SNAPSHOT_COOLDOWN_SECONDS;
+    public static final ModConfigSpec.IntValue AUTONOMY_MAX_OPPORTUNITIES;
     public static final ModConfigSpec.IntValue PLAYER_MAX_CHUNK_RADIUS;
     public static final ModConfigSpec.IntValue PLAYER_NEARBY_SCAN_RADIUS;
     public static final ModConfigSpec.IntValue COOP_BED_SEARCH_RADIUS;
@@ -93,6 +96,18 @@ public final class AureliaConfig {
         AUTONOMY_DEFAULT_MODE = BUILDER
                 .comment("Default companion autonomy mode: off, assist, or partner.")
                 .define("defaultMode", "partner");
+
+        AUTONOMY_IDLE_SNAPSHOT_SECONDS = BUILDER
+                .comment("Continuous idle seconds required before emitting an OpportunitySnapshot in partner mode.")
+                .defineInRange("idleSnapshotSeconds", 90, 10, 1800);
+
+        AUTONOMY_SNAPSHOT_COOLDOWN_SECONDS = BUILDER
+                .comment("Minimum cooldown in seconds between automatic OpportunitySnapshot emissions.")
+                .defineInRange("snapshotCooldownSeconds", 120, 15, 3600);
+
+        AUTONOMY_MAX_OPPORTUNITIES = BUILDER
+                .comment("Maximum number of opportunity items included in a single compact OpportunitySnapshot.")
+                .defineInRange("maxOpportunities", 10, 3, 25);
 
         BUILDER.pop();
 
@@ -218,6 +233,18 @@ public final class AureliaConfig {
     public static BridgeState.AutonomyMode resolvedAutonomyMode() {
         return BridgeState.AutonomyMode.fromWire(AUTONOMY_DEFAULT_MODE.get())
                 .orElse(BridgeState.AutonomyMode.PARTNER);
+    }
+
+    public static int resolvedIdleSnapshotSeconds() {
+        return Math.clamp(AUTONOMY_IDLE_SNAPSHOT_SECONDS.get(), 10, 1800);
+    }
+
+    public static int resolvedSnapshotCooldownSeconds() {
+        return Math.clamp(AUTONOMY_SNAPSHOT_COOLDOWN_SECONDS.get(), 15, 3600);
+    }
+
+    public static int resolvedMaxOpportunities() {
+        return Math.clamp(AUTONOMY_MAX_OPPORTUNITIES.get(), 3, 25);
     }
 
     public static int resolvedMaxChunkRadius() {

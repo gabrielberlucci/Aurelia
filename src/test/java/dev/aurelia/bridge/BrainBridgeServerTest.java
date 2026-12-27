@@ -3,6 +3,8 @@ package dev.aurelia.bridge;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.aurelia.adapter.AdapterRegistry;
+import dev.aurelia.autonomy.OpportunityItem;
+import dev.aurelia.autonomy.OpportunityPolicy;
 import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.WorldStateSerializer;
 import org.junit.jupiter.api.AfterEach;
@@ -437,6 +439,59 @@ class BrainBridgeServerTest {
                         "limit", request.limit(),
                         "blocks", List.of()
                 );
+            }
+
+            @Override
+            public Map<String, Object> listQuestChapters(boolean includeQuests, String groupFilter, int limit) {
+                return Map.of(
+                        "available", false,
+                        "reason", "ftbquests_not_loaded",
+                        "team_name", "",
+                        "chapters", List.of(),
+                        "include_quests", includeQuests,
+                        "limit", limit
+                );
+            }
+
+            @Override
+            public Map<String, Object> readQuestProgress(String chapterId, String questId, String statusFilter, int limit) {
+                return Map.of(
+                        "available", false,
+                        "reason", "ftbquests_not_loaded",
+                        "status_filter", statusFilter,
+                        "limit", limit,
+                        "quests", List.of()
+                );
+            }
+
+            @Override
+            public Map<String, Object> claimQuestRewards(BridgeState.QuestClaimRequest request) {
+                return Map.of(
+                        "ok", false,
+                        "available", false,
+                        "reason", "ftbquests_not_loaded",
+                        "claimed_count", 0,
+                        "claimed", List.of()
+                );
+            }
+
+            @Override
+            public Map<String, Object> buildOpportunitySnapshot() {
+                OpportunityItem low = OpportunityPolicy.create(
+                        "quest:unclaimed:1", "quest", OpportunityPolicy.IMPACT_PERSONAL_LOW,
+                        state.isTrustedMode(), "high", "Claim quest", "Ready", "POST /quests/claim", Map.of()
+                );
+                OpportunityItem expensive = OpportunityPolicy.create(
+                        "reforge:mythic", "gear", OpportunityPolicy.IMPACT_BASE_EXPENSIVE,
+                        state.isTrustedMode(), "medium", "Mythic reforge", "Uses base mats", "POST /adapters/call", Map.of()
+                );
+                OpportunityItem.OpportunitySnapshot snap = new OpportunityItem.OpportunitySnapshot(
+                        500L, "2026-12-26T00:00:00Z", state.autonomyMode().wireName(),
+                        state.isTrustedMode(), 95, List.of(low, expensive),
+                        OpportunityPolicy.computeSummaryCounts(List.of(low, expensive))
+                );
+                state.setLatestOpportunitySnapshot(snap);
+                return snap.toResponseMap();
             }
         };
 
@@ -1352,5 +1407,122 @@ class BrainBridgeServerTest {
         );
         assertEquals(405, methodNotAllowed.statusCode());
         assertEquals("method_not_allowed", JsonParser.parseString(methodNotAllowed.body()).getAsJsonObject().get("code").getAsString());
+    }
+
+    @Test
+    void validatesAndRoutesQuestEndpoints() throws Exception {
+        HttpResponse<String> chapters = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/quests/chapters?include_quests=true&limit=15"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, chapters.statusCode());
+        JsonObject chaptersJson = JsonParser.parseString(chapters.body()).getAsJsonObject();
+        assertFalse(chaptersJson.get("available").getAsBoolean());
+        assertEquals("ftbquests_not_loaded", chaptersJson.get("reason").getAsString());
+        assertEquals(15, chaptersJson.get("limit").getAsInt());
+
+        HttpResponse<String> badLimit = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/quests/chapters?limit=150"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badLimit.statusCode());
+
+        HttpResponse<String> badStatus = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/quests/progress?status=unknown"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badStatus.statusCode());
+
+        HttpResponse<String> progress = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/quests/progress?status=unclaimed&limit=10"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, progress.statusCode());
+        assertEquals("unclaimed", JsonParser.parseString(progress.body()).getAsJsonObject().get("status_filter").getAsString());
+
+        HttpResponse<String> badClaim = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/quests/claim"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badClaim.statusCode());
+
+        HttpResponse<String> claim = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/quests/claim"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"claim_all\":true}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, claim.statusCode());
+        assertFalse(JsonParser.parseString(claim.body()).getAsJsonObject().get("available").getAsBoolean());
+    }
+
+    @Test
+    void eventsWaitIncludesOpportunitySnapshotOnlyInPartnerModeAndRespectsTrust() throws Exception {
+        state.setCompanionOnline(true);
+        state.setAutonomyMode(BridgeState.AutonomyMode.PARTNER, "test");
+
+        HttpResponse<String> untrustedResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/events/wait?since_id=99&timeout=1&include_snapshot=true"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, untrustedResp.statusCode());
+        JsonObject snap = JsonParser.parseString(untrustedResp.body()).getAsJsonObject().getAsJsonObject("opportunity_snapshot");
+        assertEquals("partner", snap.get("autonomy_mode").getAsString());
+        assertFalse(snap.get("trusted_mode").getAsBoolean());
+        assertEquals("propose_in_chat", snap.getAsJsonArray("opportunities").get(1).getAsJsonObject().get("action_policy").getAsString());
+
+        state.setTrustedMode(true, "test");
+        HttpResponse<String> trustedResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/events/wait?since_id=99&timeout=1&include_snapshot=true"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, trustedResp.statusCode());
+        JsonObject trustedSnap = JsonParser.parseString(trustedResp.body()).getAsJsonObject().getAsJsonObject("opportunity_snapshot");
+        assertTrue(trustedSnap.get("trusted_mode").getAsBoolean());
+        assertEquals("execute_and_report", trustedSnap.getAsJsonArray("opportunities").get(1).getAsJsonObject().get("action_policy").getAsString());
+
+        state.setAutonomyMode(BridgeState.AutonomyMode.ASSIST, "test");
+        HttpResponse<String> assistResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/events/wait?since_id=99&timeout=1&include_snapshot=true"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, assistResp.statusCode());
+        assertTrue(JsonParser.parseString(assistResp.body()).getAsJsonObject().get("opportunity_snapshot").isJsonNull());
+
+        state.setAutonomyMode(BridgeState.AutonomyMode.OFF, "test");
+        HttpResponse<String> offResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/events/wait?since_id=99&timeout=1&include_snapshot=true"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, offResp.statusCode());
+        assertTrue(JsonParser.parseString(offResp.body()).getAsJsonObject().get("opportunity_snapshot").isJsonNull());
     }
 }

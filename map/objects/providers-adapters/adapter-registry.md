@@ -5,7 +5,7 @@ description: ModList-guarded reflective adapter loader, lifecycle broadcaster, a
 cluster: providers-adapters
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-26 (m09-quests-apotheosis-autonomy)
 entity: src/main/java/dev/aurelia/adapter/AdapterRegistry.java
 ---
 
@@ -19,8 +19,9 @@ Loading adapter classes reflectively by FQCN only when `ModList.isLoaded(modId)`
 
 ## Shape
 
-- `AdapterRegistry.registerBuiltins()` registers 8 Wave 1 adapters (`ftbteams`, `ftbchunks`, `curios`, `sophisticatedbackpacks`, `travelersbackpack`, `tombstone`, `corpse`, `waystones`) by class-name constants (`AdapterRegistry.java:29-111`).
-- `MuseModAdapter` defines lifecycle hooks (`onCompanionJoin`, `onCompanionLeave`, `onRealPlayerJoin`), generic RPC (`call`), and optional capability sub-interfaces: `ChunkClaimProvider`, `CuriosAccessProvider`, and `ProviderAware` (receiving `ProviderContext`) (`MuseModAdapter.java:25-134`).
+- `AdapterRegistry.registerBuiltins()` registers 10 Wave 1 adapters (`ftbteams`, `ftbchunks`, `curios`, `sophisticatedbackpacks`, `travelersbackpack`, `tombstone`, `corpse`, `waystones`, `ftbquests`, `apotheosis`) by class-name constants (`AdapterRegistry.java:29-125`).
+- `MuseModAdapter` defines lifecycle hooks (`onCompanionJoin`, `onCompanionLeave`, `onRealPlayerJoin`), generic RPC (`call`), and optional capability sub-interfaces: `ChunkClaimProvider`, `CuriosAccessProvider`, `QuestAccessProvider`, `GearMetadataProvider`, and `ProviderAware` (receiving `ProviderContext`) (`MuseModAdapter.java:25-206`).
+- `CallResult` wraps RPC `data` in `Collections.unmodifiableMap(new LinkedHashMap<>(data))` so explicit `null` values in wire-contract payloads never throw `NullPointerException`.
 - Uses `System.Logger` and a testable `Predicate<String>` constructor so `AdapterRegistryTest` and `AdapterCallDispatchTest` run offline without FML `ModList`.
 
 Citations: `src/main/java/dev/aurelia/adapter/AdapterRegistry.java:27-160`, `src/main/java/dev/aurelia/adapter/MuseModAdapter.java:25-134`
@@ -43,7 +44,7 @@ Citations: `src/main/java/dev/aurelia/adapter/AdapterRegistry.java:27-160`, `src
 |---|---|
 | `GET /adapters/list` & `POST /adapters/call` | inspect loaded adapters and invoke RPC actions |
 | `AureliaMod.onServerStarted` | calls `registerBuiltins()` then `bindProviders(sessionManager.providerContext())` |
-| `SafetyGuard` / `WorldStateSerializer` / `EquipAction` | query `ChunkClaimProvider` and `CuriosAccessProvider` through `AdapterRegistry` |
+| `SafetyGuard` / `WorldStateSerializer` / `EquipAction` / `OpportunitySnapshotBuilder` | query `ChunkClaimProvider`, `CuriosAccessProvider`, `QuestAccessProvider`, and `GearMetadataProvider` through `AdapterRegistry` |
 
 ## See
 

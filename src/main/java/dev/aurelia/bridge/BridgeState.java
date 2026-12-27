@@ -1,5 +1,7 @@
 package dev.aurelia.bridge;
 
+import dev.aurelia.autonomy.OpportunityItem;
+import dev.aurelia.autonomy.OpportunityPolicy;
 import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.WorldStateSerializer;
 
@@ -26,6 +28,8 @@ public final class BridgeState {
     private final AtomicBoolean trustedMode = new AtomicBoolean(false);
     private final AtomicReference<String> bindAddress = new AtomicReference<>("stopped");
     private final AtomicReference<Map<String, Object>> activeActionSummary = new AtomicReference<>(null);
+    private final AtomicReference<OpportunityItem.OpportunitySnapshot> latestOpportunitySnapshot = new AtomicReference<>(null);
+    private final AtomicBoolean snapshotUnread = new AtomicBoolean(false);
 
     public BridgeState(String modVersion, AutonomyMode initialAutonomy, EventQueue eventQueue) {
         this.modVersion = modVersion;
@@ -53,6 +57,10 @@ public final class BridgeState {
             throw new IllegalArgumentException("Autonomy mode must not be null");
         }
         AutonomyMode previous = autonomyMode.getAndSet(newMode);
+        if (newMode != AutonomyMode.PARTNER) {
+            snapshotUnread.set(false);
+            latestOpportunitySnapshot.set(null);
+        }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("previous_mode", previous.wireName());
         payload.put("mode", newMode.wireName());
@@ -120,6 +128,10 @@ public final class BridgeState {
      */
     public TrustChange setTrustedMode(boolean enabled, String source) {
         boolean previous = trustedMode.getAndSet(enabled);
+        OpportunityItem.OpportunitySnapshot existing = latestOpportunitySnapshot.get();
+        if (existing != null) {
+            latestOpportunitySnapshot.set(OpportunityPolicy.reapplyTrustPolicy(existing, enabled));
+        }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("previous", previous);
         payload.put("trusted", enabled);
@@ -134,6 +146,48 @@ public final class BridgeState {
 
     public void setActiveActionSummary(Map<String, Object> summary) {
         activeActionSummary.set(summary == null ? null : Map.copyOf(summary));
+    }
+
+    /**
+     * Caches the latest partner-mode {@code OpportunitySnapshot} and marks it unread for {@code GET /events/wait}.
+     */
+    public void setLatestOpportunitySnapshot(OpportunityItem.OpportunitySnapshot snapshot) {
+        if (snapshot == null) {
+            latestOpportunitySnapshot.set(null);
+            snapshotUnread.set(false);
+            return;
+        }
+        latestOpportunitySnapshot.set(OpportunityPolicy.reapplyTrustPolicy(snapshot, isTrustedMode()));
+        snapshotUnread.set(true);
+    }
+
+    /**
+     * Returns the latest {@code OpportunitySnapshot} with live trust policy applied, without clearing unread status.
+     */
+    public OpportunityItem.OpportunitySnapshot peekOpportunitySnapshot() {
+        if (autonomyMode.get() != AutonomyMode.PARTNER) {
+            return null;
+        }
+        OpportunityItem.OpportunitySnapshot snap = latestOpportunitySnapshot.get();
+        return snap == null ? null : OpportunityPolicy.reapplyTrustPolicy(snap, isTrustedMode());
+    }
+
+    /**
+     * Returns and marks consumed the latest unread {@code OpportunitySnapshot} when in {@code partner} mode.
+     */
+    public OpportunityItem.OpportunitySnapshot consumeUnreadOpportunitySnapshot() {
+        if (autonomyMode.get() != AutonomyMode.PARTNER) {
+            return null;
+        }
+        if (!snapshotUnread.getAndSet(false)) {
+            return null;
+        }
+        OpportunityItem.OpportunitySnapshot snap = latestOpportunitySnapshot.get();
+        return snap == null ? null : OpportunityPolicy.reapplyTrustPolicy(snap, isTrustedMode());
+    }
+
+    public boolean hasUnreadOpportunitySnapshot() {
+        return autonomyMode.get() == AutonomyMode.PARTNER && snapshotUnread.get() && latestOpportunitySnapshot.get() != null;
     }
 
     public enum AutonomyMode {
@@ -417,6 +471,13 @@ public final class BridgeState {
     ) {
     }
 
+    public record QuestClaimRequest(
+            String questId,
+            String rewardId,
+            boolean claimAll
+    ) {
+    }
+
     public record SessionJoinResult(
             boolean companionOnline,
             boolean alreadyOnline,
@@ -512,5 +573,13 @@ public final class BridgeState {
         Map<String, Object> searchKnowledgeBooks(BookSearchRequest request);
 
         Map<String, Object> queryKnowledgeBlockPalette(BlockPaletteRequest request);
+
+        Map<String, Object> listQuestChapters(boolean includeQuests, String groupFilter, int limit);
+
+        Map<String, Object> readQuestProgress(String chapterId, String questId, String statusFilter, int limit);
+
+        Map<String, Object> claimQuestRewards(QuestClaimRequest request);
+
+        Map<String, Object> buildOpportunitySnapshot();
     }
 }

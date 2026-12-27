@@ -115,4 +115,56 @@ class AdapterCallDispatchTest {
         assertEquals("adapter_not_found", registry.callAdapterOfflineForTest("  ", "list", Map.of()).code());
         assertEquals("unsupported_action", registry.callAdapterOfflineForTest("curios", "  ", Map.of()).code());
     }
+
+    @Test
+    void questAndApotheosisAdaptersDegradeGracefullyWhenUnloaded() {
+        AdapterRegistry registry = new AdapterRegistry(modId -> false);
+        registry.register(
+                "ftbquests",
+                "ftbquests",
+                List.of("quest_chapters", "quest_progress", "quest_claim", "quest_opportunity_summary"),
+                () -> {
+                    throw new AssertionError("Should not instantiate ftbquests when mod is unloaded");
+                }
+        );
+        registry.register(
+                "apotheosis",
+                "apotheosis",
+                List.of("world_tier_sync", "gear_affix_inspect", "gear_socket_inspect", "reforging_table"),
+                () -> {
+                    throw new AssertionError("Should not instantiate apotheosis when mod is unloaded");
+                }
+        );
+
+        assertFalse(registry.hasQuestAccess());
+        assertFalse(registry.hasGearMetadata());
+
+        Map<String, Object> chapters = registry.listQuestChaptersOfflineForTest(false, null, 30);
+        assertEquals(false, chapters.get("available"));
+        assertEquals("ftbquests_not_loaded", chapters.get("reason"));
+        assertEquals(List.of(), chapters.get("chapters"));
+
+        Map<String, Object> progress = registry.readQuestProgressOfflineForTest(null, null, "all", 30);
+        assertEquals(false, progress.get("available"));
+        assertEquals("ftbquests_not_loaded", progress.get("reason"));
+        assertEquals(List.of(), progress.get("quests"));
+
+        Map<String, Object> claim = registry.claimQuestRewardsOfflineForTest("1234", null, false);
+        assertEquals(false, claim.get("ok"));
+        assertEquals(false, claim.get("available"));
+        assertEquals("ftbquests_not_loaded", claim.get("reason"));
+
+        AdapterRegistry.CallResult apothCall = registry.callAdapterOfflineForTest("apotheosis", "get_world_tier", Map.of());
+        assertFalse(apothCall.ok());
+        assertEquals("adapter_inactive", apothCall.code());
+
+        Map<String, Object> withNull = new java.util.LinkedHashMap<>();
+        withNull.put("host_player", null);
+        withNull.put("companion_tier", "haven");
+        AdapterRegistry.CallResult nullSafe = AdapterRegistry.CallResult.success("apotheosis", "get_world_tier", "ok", withNull);
+        assertTrue(nullSafe.ok());
+        assertEquals("haven", nullSafe.data().get("companion_tier"));
+        assertTrue(nullSafe.data().containsKey("host_player"));
+        assertEquals(null, nullSafe.data().get("host_player"));
+    }
 }

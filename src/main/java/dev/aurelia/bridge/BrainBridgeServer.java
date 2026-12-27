@@ -70,6 +70,7 @@ public final class BrainBridgeServer implements AutoCloseable {
     );
     private static final Set<String> VALID_TRANSFER_DIRECTIONS = Set.of("deposit", "withdraw", "install_upgrade");
     private static final Set<String> VALID_STORAGE_TIERS = Set.of("inventory", "backpack", "network", "base_chest_map");
+    private static final Set<String> VALID_QUEST_STATUSES = Set.of("all", "open", "in_progress", "completed", "unclaimed");
 
     private static final Gson GSON = new GsonBuilder().serializeNulls().create();
 
@@ -382,6 +383,27 @@ public final class BrainBridgeServer implements AutoCloseable {
                     }
                     handleKnowledgeBlocksPalette(exchange);
                 }
+                case "/quests/chapters" -> {
+                    if (!"GET".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleQuestsChapters(exchange);
+                }
+                case "/quests/progress" -> {
+                    if (!"GET".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleQuestsProgress(exchange);
+                }
+                case "/quests/claim" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleQuestsClaim(exchange);
+                }
                 default -> sendError(exchange, 404, "Endpoint not found: " + path, "not_found");
             }
         } catch (BadRequestException e) {
@@ -458,13 +480,39 @@ public final class BrainBridgeServer implements AutoCloseable {
         if (timeoutSeconds < MIN_WAIT_TIMEOUT_SECONDS || timeoutSeconds > MAX_WAIT_TIMEOUT_SECONDS) {
             throw new BadRequestException("timeout must be between 1 and 25 seconds");
         }
+        boolean includeSnapshot = "true".equalsIgnoreCase(query.get("include_snapshot"));
 
         EventQueue.WaitResult result = state.eventQueue().waitForEvents(sinceId, Duration.ofSeconds(timeoutSeconds));
+
+        Map<String, Object> snapshotMap = null;
+        if (state.autonomyMode() == BridgeState.AutonomyMode.PARTNER && state.isCompanionOnline()) {
+            boolean sawSnapshotEvent = result.events().stream().anyMatch(e -> "opportunity_snapshot".equals(e.type()));
+            if (includeSnapshot && state.isServerRunning() && worldOperations != null) {
+                snapshotMap = executeOnServer(worldOperations::buildOpportunitySnapshot);
+            } else if (sawSnapshotEvent || state.hasUnreadOpportunitySnapshot()) {
+                var consumed = state.consumeUnreadOpportunitySnapshot();
+                if (consumed != null) {
+                    snapshotMap = consumed.toResponseMap();
+                } else {
+                    var peeked = state.peekOpportunitySnapshot();
+                    if (peeked != null) {
+                        snapshotMap = peeked.toResponseMap();
+                    }
+                }
+            } else if (includeSnapshot) {
+                var peeked = state.peekOpportunitySnapshot();
+                if (peeked != null) {
+                    snapshotMap = peeked.toResponseMap();
+                }
+            }
+        }
+
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("events", result.events());
         body.put("last_id", result.lastId());
         body.put("timed_out", result.timedOut());
         body.put("world_paused", state.isWorldPaused());
+        body.put("opportunity_snapshot", snapshotMap);
         sendJson(exchange, 200, body);
     }
 
@@ -563,6 +611,56 @@ public final class BrainBridgeServer implements AutoCloseable {
         body.put("companion_online", result.companionOnline());
         body.put("event_id", result.eventId());
         sendJson(exchange, 200, body);
+    }
+
+    private void handleQuestsChapters(HttpExchange exchange) throws IOException {
+        Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
+        boolean includeQuests = "true".equalsIgnoreCase(query.get("include_quests"));
+        String group = query.get("group");
+        int limit = parseIntParam(query.get("limit"), 30, "limit");
+        if (limit < 1 || limit > 100) {
+            throw new BadRequestException("limit must be between 1 and 100");
+        }
+        Map<String, Object> result = executeOnServer(() -> worldOperations.listQuestChapters(includeQuests, group, limit));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleQuestsProgress(HttpExchange exchange) throws IOException {
+        Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
+        String chapterId = query.get("chapter_id");
+        String questId = query.get("quest_id");
+        String rawStatus = query.get("status");
+        String status = (rawStatus == null || rawStatus.isBlank())
+                ? "all"
+                : rawStatus.trim().toLowerCase(Locale.ROOT);
+        if (!VALID_QUEST_STATUSES.contains(status)) {
+            throw new BadRequestException("status must be one of: all, open, in_progress, completed, unclaimed");
+        }
+        int limit = parseIntParam(query.get("limit"), 30, "limit");
+        if (limit < 1 || limit > 100) {
+            throw new BadRequestException("limit must be between 1 and 100");
+        }
+        Map<String, Object> result = executeOnServer(() -> worldOperations.readQuestProgress(chapterId, questId, status, limit));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleQuestsClaim(HttpExchange exchange) throws IOException {
+        JsonObject json = readOptionalJsonObject(exchange);
+        String questId = getOptionalString(json, "quest_id")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        String rewardId = getOptionalString(json, "reward_id")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        boolean claimAll = getOptionalBoolean(json, "claim_all").orElse(false);
+        if (questId == null && rewardId == null && !claimAll) {
+            throw new BadRequestException("Provide quest_id, reward_id, or claim_all: true");
+        }
+        BridgeState.QuestClaimRequest req = new BridgeState.QuestClaimRequest(questId, rewardId, claimAll);
+        Map<String, Object> result = executeOnServer(() -> worldOperations.claimQuestRewards(req));
+        sendJson(exchange, 200, result);
     }
 
     private void handleAdaptersList(HttpExchange exchange) throws IOException {

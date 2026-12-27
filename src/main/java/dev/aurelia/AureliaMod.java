@@ -134,7 +134,10 @@ public final class AureliaMod {
                 AureliaConfig::resolvedEatHungerThreshold,
                 AureliaConfig::resolvedRetreatHealthRatio,
                 AureliaConfig::resolvedCombatRadius,
-                AureliaConfig::resolvedPreferNewFoods
+                AureliaConfig::resolvedPreferNewFoods,
+                AureliaConfig::resolvedIdleSnapshotSeconds,
+                AureliaConfig::resolvedSnapshotCooldownSeconds,
+                AureliaConfig::resolvedMaxOpportunities
         );
         adapterRegistry.bindProviders(sessionManager.providerContext());
 
@@ -415,6 +418,26 @@ public final class AureliaMod {
         @Override
         public Map<String, Object> queryKnowledgeBlockPalette(BridgeState.BlockPaletteRequest request) {
             return knowledgeService.queryBlockPalette(request);
+        }
+
+        @Override
+        public Map<String, Object> listQuestChapters(boolean includeQuests, String groupFilter, int limit) {
+            return sessionManager.listQuestChapters(includeQuests, groupFilter, limit);
+        }
+
+        @Override
+        public Map<String, Object> readQuestProgress(String chapterId, String questId, String statusFilter, int limit) {
+            return sessionManager.readQuestProgress(chapterId, questId, statusFilter, limit);
+        }
+
+        @Override
+        public Map<String, Object> claimQuestRewards(BridgeState.QuestClaimRequest request) {
+            return sessionManager.claimQuestRewards(request);
+        }
+
+        @Override
+        public Map<String, Object> buildOpportunitySnapshot() {
+            return sessionManager.buildOpportunitySnapshot();
         }
     }
 }

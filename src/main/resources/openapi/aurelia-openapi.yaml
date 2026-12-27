@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 0.5.0
+  version: 0.6.0
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Funnel,
@@ -10,8 +10,9 @@ info:
     survival reflexes, attribute combat, SpellProvider hook, equip, craft/smelt/enchant/anvil,
     and villager trading endpoints, Phase 2 (m06) per-world spatial memory, Base Chest Map,
     generic container/slot introspection, and 4-tier unified storage search endpoints,
-    and Phase 3 (m08) async modpack knowledge endpoints (recipes, crafting trees, guidebooks,
-    and decorative block RGB/HSL palette).
+    Phase 3 (m08) async modpack knowledge endpoints (recipes, crafting trees, guidebooks,
+    and decorative block RGB/HSL palette), and Phase 3 (m09) FTB Quests endpoints,
+    Apotheosis World Tier/affix/reforging RPCs, and partner-mode OpportunitySnapshot.
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -118,8 +119,8 @@ paths:
       summary: List registered optional mod adapters
       description: >
         Returns all registered MuseModAdapter entries (ftbteams, ftbchunks, curios, sophisticatedbackpacks,
-        travelersbackpack, tombstone, corpse, waystones), target NeoForge mod IDs, mod loaded state,
-        active status, capabilities, and isolated initialization errors if any.
+        travelersbackpack, tombstone, corpse, waystones, ftbquests, apotheosis), target NeoForge mod IDs,
+        mod loaded state, active status, capabilities, and isolated initialization errors if any.
       responses:
         "200":
           description: Current adapter registry status.
@@ -139,6 +140,9 @@ paths:
         Dispatches a structured RPC action through AdapterRegistry with ModList gating and per-adapter
         exception isolation. Returns structured error codes (`adapter_not_found`, `adapter_inactive`,
         `unsupported_action`, `adapter_error`, or `companion_offline`) without crashing the server.
+        Supported `ftbquests` actions: `list_chapters`, `get_progress`, `claim_reward`.
+        Supported `apotheosis` actions: `get_world_tier`, `sync_world_tier`, `inspect_item`,
+        `inspect_equipped`, `inspect_reforging_table`, `reforge_item`.
       requestBody:
         required: true
         content:
@@ -168,7 +172,8 @@ paths:
         companion_chat, identity_updated, autonomy_changed, trust_mode_changed, world_pause_changed,
         safety_confirmation_requested, safety_confirmation_resolved, action_started, action_completed,
         action_failed, action_cancelled, survival_alert, survival_ate, survival_retreat, combat_engaged,
-        combat_resolved, spell_cast, teleport_executed, and container_transferred.
+        combat_resolved, spell_cast, teleport_executed, container_transferred, quest_reward_claimed,
+        and opportunity_snapshot.
       parameters:
         - name: since_id
           in: query
@@ -188,6 +193,13 @@ paths:
             minimum: 1
             maximum: 25
             default: 25
+        - name: include_snapshot
+          in: query
+          required: false
+          description: When true in partner autonomy mode while companion is online, builds and attaches a fresh OpportunitySnapshot.
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: Events returned or timeout reached cleanly.
@@ -1076,6 +1088,120 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /quests/chapters:
+    get:
+      operationId: listQuestChapters
+      summary: List visible FTB Quests chapters
+      description: >
+        Lists visible FTB Quests chapters for the companion's FTB Team. Degrades cleanly to HTTP 200
+        with `available: false, reason: ftbquests_not_loaded` when FTB Quests is absent.
+      parameters:
+        - name: include_quests
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+        - name: group
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 30
+      responses:
+        "200":
+          description: Chapter summaries or clean unavailable status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QuestChaptersResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /quests/progress:
+    get:
+      operationId: readQuestProgress
+      summary: Read FTB Quests progress details
+      description: >
+        Returns quest progress summary counts and task/reward details filtered by chapter, quest,
+        and status (`all`, `open`, `in_progress`, `completed`, `unclaimed`). Degrades cleanly to
+        `available: false` when FTB Quests is absent.
+      parameters:
+        - name: chapter_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: quest_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, open, in_progress, completed, unclaimed]
+            default: all
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 30
+      responses:
+        "200":
+          description: Detailed quest progress rows or clean unavailable status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QuestProgressResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /quests/claim:
+    post:
+      operationId: claimQuestRewards
+      summary: Claim completed FTB Quests rewards
+      description: >
+        Claims unclaimed reward(s) for a completed quest, a specific reward ID, or all eligible
+        unclaimed rewards (`claim_all: true`), publishing `quest_reward_claimed` on success.
+        Degrades cleanly to `available: false` when FTB Quests is absent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuestClaimRequest"
+      responses:
+        "200":
+          description: Claim results or clean unavailable status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QuestClaimResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 components:
   securitySchemes:
     MuseApiKey:
@@ -1530,6 +1656,77 @@ components:
           type: boolean
         world_paused:
           type: boolean
+        opportunity_snapshot:
+          oneOf:
+            - $ref: "#/components/schemas/OpportunitySnapshot"
+            - type: "null"
+    OpportunityItem:
+      type: object
+      required:
+        - id
+        - category
+        - impact
+        - action_policy
+        - priority
+        - title
+        - summary
+        - suggested_action
+        - metadata
+      properties:
+        id:
+          type: string
+        category:
+          type: string
+        impact:
+          type: string
+          enum: [personal_low_impact, base_expensive]
+        action_policy:
+          type: string
+          enum: [execute_and_report, propose_in_chat]
+        priority:
+          type: string
+          enum: [high, medium, low]
+        title:
+          type: string
+        summary:
+          type: string
+        suggested_action:
+          type: string
+        metadata:
+          type: object
+          additionalProperties: true
+    OpportunitySnapshot:
+      type: object
+      required:
+        - generated_at_tick
+        - generated_at
+        - autonomy_mode
+        - trusted_mode
+        - idle_seconds
+        - opportunities
+        - summary_counts
+      properties:
+        generated_at_tick:
+          type: integer
+          format: int64
+        generated_at:
+          type: string
+          format: date-time
+        autonomy_mode:
+          type: string
+          enum: [off, assist, partner]
+        trusted_mode:
+          type: boolean
+        idle_seconds:
+          type: integer
+        opportunities:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpportunityItem"
+        summary_counts:
+          type: object
+          additionalProperties:
+            type: integer
     IdentityPatchRequest:
       type: object
       properties:
@@ -2919,3 +3116,83 @@ components:
               distance:
                 type: number
                 format: double
+    QuestChaptersResponse:
+      type: object
+      required:
+        - available
+        - reason
+        - team_name
+        - chapters
+      properties:
+        available:
+          type: boolean
+        reason:
+          type: string
+        team_name:
+          type: ["string", "null"]
+        summary:
+          type: object
+          additionalProperties: true
+        chapters:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    QuestProgressResponse:
+      type: object
+      required:
+        - available
+        - reason
+        - team_name
+        - quests
+      properties:
+        available:
+          type: boolean
+        reason:
+          type: string
+        team_name:
+          type: ["string", "null"]
+        status_filter:
+          type: string
+        summary:
+          type: object
+          additionalProperties: true
+        quests:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    QuestClaimRequest:
+      type: object
+      properties:
+        quest_id:
+          type: string
+        reward_id:
+          type: string
+        claim_all:
+          type: boolean
+          default: false
+    QuestClaimResponse:
+      type: object
+      required:
+        - ok
+        - available
+        - reason
+        - claimed_count
+        - claimed
+      properties:
+        ok:
+          type: boolean
+        available:
+          type: boolean
+        reason:
+          type: string
+        team_name:
+          type: ["string", "null"]
+        claimed_count:
+          type: integer
+        claimed:
+          type: array
+          items:
+            type: object
+            additionalProperties: true

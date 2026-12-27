@@ -84,6 +84,7 @@ neoForge {
 dependencies {
     compileOnly 'dev.ftb.mods:ftb-teams-neoforge:2101.1.12'
     compileOnly 'dev.ftb.mods:ftb-chunks-neoforge:2101.1.25'
+    compileOnly 'dev.ftb.mods:ftb-quests-neoforge:2101.1.42'
     compileOnly 'dev.ftb.mods:ftb-library-neoforge:2101.1.41'
     compileOnly 'dev.architectury:architectury-neoforge:13.0.12'
 
@@ -96,6 +97,9 @@ dependencies {
     compileOnly 'maven.modrinth:travelersbackpack:AhoYalvq'
     compileOnly 'maven.modrinth:corpse:SElnDbg1'
     compileOnly 'maven.modrinth:corail-tombstone:e68NhQJm'
+    compileOnly 'maven.modrinth:placebo:B5zbSVlT'
+    compileOnly 'maven.modrinth:apothic-attributes:64fZbLnj'
+    compileOnly 'maven.modrinth:apotheosis:HmPKjBaR'
 
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
     testImplementation 'com.google.code.gson:gson:2.10.1'

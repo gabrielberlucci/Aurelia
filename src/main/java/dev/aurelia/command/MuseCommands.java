@@ -3,6 +3,7 @@ package dev.aurelia.command;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
+import dev.aurelia.autonomy.OpportunityItem;
 import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.knowledge.ModpackKnowledgeService;
 import dev.aurelia.player.CompanionSessionManager;
@@ -66,6 +67,12 @@ public final class MuseCommands {
                                         .requires(src -> src.hasPermission(2))
                                         .executes(context -> executeKnowledgeRebuild(context.getSource(), knowledgeSupplier.get()))))
                         .then(Commands.literal("autonomy")
+                                .then(Commands.literal("snapshot")
+                                        .executes(context -> executeAutonomySnapshot(
+                                                context.getSource(),
+                                                stateSupplier.get(),
+                                                sessionSupplier.get()
+                                        )))
                                 .then(Commands.argument("mode", StringArgumentType.word())
                                         .suggests(AUTONOMY_SUGGESTIONS)
                                         .executes(context -> executeAutonomy(
@@ -232,6 +239,42 @@ public final class MuseCommands {
                 )),
                 true
         );
+        return 1;
+    }
+
+    private static int executeAutonomySnapshot(
+            CommandSourceStack source,
+            BridgeState state,
+            CompanionSessionManager session
+    ) {
+        if (session == null || !session.isOnline()) {
+            source.sendFailure(Component.literal("[Aurelia] Companion is offline. Run /muse join first."));
+            return 0;
+        }
+        OpportunityItem.OpportunitySnapshot snap = session.buildOpportunitySnapshotObject();
+        if (snap == null) {
+            source.sendFailure(Component.literal("[Aurelia] Could not build OpportunitySnapshot."));
+            return 0;
+        }
+        Map<String, Integer> counts = snap.summaryCounts();
+        String header = String.format(
+                "[Aurelia] OpportunitySnapshot mode=%s trust=%s idle=%ds cooldown=%ds | total=%d (low=%d, expensive=%d, exec=%d, propose=%d)",
+                state.autonomyMode().wireName(),
+                snap.trustedMode() ? "on" : "off",
+                snap.idleSeconds(),
+                session.autonomyIdleTracker().cooldownSeconds(),
+                counts.getOrDefault("total", 0),
+                counts.getOrDefault("personal_low_impact", 0),
+                counts.getOrDefault("base_expensive", 0),
+                counts.getOrDefault("execute_and_report", 0),
+                counts.getOrDefault("propose_in_chat", 0)
+        );
+        source.sendSuccess(() -> Component.literal(header), false);
+        for (OpportunityItem item : snap.opportunities()) {
+            String line = String.format("  - [%s | %s -> %s] %s",
+                    item.category(), item.impact(), item.actionPolicy(), item.title());
+            source.sendSuccess(() -> Component.literal(line), false);
+        }
         return 1;
     }
 

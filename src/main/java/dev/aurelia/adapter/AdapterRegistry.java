@@ -36,6 +36,8 @@ public final class AdapterRegistry {
     public static final String TOMBSTONE_ADAPTER_CLASS = "dev.aurelia.adapter.grave.GraveAdapter";
     public static final String CORPSE_ADAPTER_CLASS = "dev.aurelia.adapter.grave.CorpseAdapter";
     public static final String WAYSTONES_ADAPTER_CLASS = "dev.aurelia.adapter.waystones.WaystonesAdapter";
+    public static final String FTB_QUESTS_ADAPTER_CLASS = "dev.aurelia.adapter.ftb.FtbQuestsAdapter";
+    public static final String APOTHEOSIS_ADAPTER_CLASS = "dev.aurelia.adapter.apotheosis.ApotheosisAdapter";
 
     private static final System.Logger LOGGER = System.getLogger("aurelia-adapters");
 
@@ -106,6 +108,18 @@ public final class AdapterRegistry {
                 "waystones",
                 List.of("teleport_provider", "waystone_list", "waystone_teleport"),
                 () -> instantiateReflectively(WAYSTONES_ADAPTER_CLASS)
+        );
+        register(
+                "ftbquests",
+                "ftbquests",
+                List.of("quest_chapters", "quest_progress", "quest_claim", "quest_opportunity_summary"),
+                () -> instantiateReflectively(FTB_QUESTS_ADAPTER_CLASS)
+        );
+        register(
+                "apotheosis",
+                "apotheosis",
+                List.of("world_tier_sync", "gear_affix_inspect", "gear_socket_inspect", "reforging_table"),
+                () -> instantiateReflectively(APOTHEOSIS_ADAPTER_CLASS)
         );
     }
 
@@ -534,6 +548,203 @@ public final class AdapterRegistry {
         return Optional.empty();
     }
 
+    /**
+     * Returns whether any active adapter implements {@link MuseModAdapter.QuestAccessProvider}.
+     */
+    public boolean hasQuestAccess() {
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (entry.instance instanceof MuseModAdapter.QuestAccessProvider) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Lists quest chapters via an active {@link MuseModAdapter.QuestAccessProvider} (such as FTB Quests),
+     * degrading cleanly to {@code available: false} when absent or isolated on error.
+     */
+    public Map<String, Object> listQuestChapters(
+            @Nullable ServerPlayer companion,
+            boolean includeQuests,
+            @Nullable String groupFilter,
+            int limit
+    ) {
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (!(entry.instance instanceof MuseModAdapter.QuestAccessProvider provider)) {
+                continue;
+            }
+            if (companion == null) {
+                return unavailableQuestResponse("companion_offline", "chapters");
+            }
+            try {
+                Map<String, Object> res = provider.listChapters(companion, includeQuests, groupFilter, limit);
+                if (res != null) {
+                    return res;
+                }
+            } catch (Throwable t) {
+                LOGGER.log(System.Logger.Level.ERROR,
+                        "QuestAccessProvider adapter " + entry.id + " threw during listChapters; isolating failure", t);
+                return unavailableQuestResponse("adapter_error", "chapters");
+            }
+        }
+        return unavailableQuestResponse("ftbquests_not_loaded", "chapters");
+    }
+
+    /**
+     * Reads quest progress via an active {@link MuseModAdapter.QuestAccessProvider}.
+     */
+    public Map<String, Object> readQuestProgress(
+            @Nullable ServerPlayer companion,
+            @Nullable String chapterId,
+            @Nullable String questId,
+            String statusFilter,
+            int limit
+    ) {
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (!(entry.instance instanceof MuseModAdapter.QuestAccessProvider provider)) {
+                continue;
+            }
+            if (companion == null) {
+                return unavailableQuestResponse("companion_offline", "quests");
+            }
+            try {
+                Map<String, Object> res = provider.readProgress(companion, chapterId, questId, statusFilter, limit);
+                if (res != null) {
+                    return res;
+                }
+            } catch (Throwable t) {
+                LOGGER.log(System.Logger.Level.ERROR,
+                        "QuestAccessProvider adapter " + entry.id + " threw during readProgress; isolating failure", t);
+                return unavailableQuestResponse("adapter_error", "quests");
+            }
+        }
+        return unavailableQuestResponse("ftbquests_not_loaded", "quests");
+    }
+
+    /**
+     * Claims completed quest rewards via an active {@link MuseModAdapter.QuestAccessProvider}.
+     */
+    public Map<String, Object> claimQuestRewards(
+            @Nullable ServerPlayer companion,
+            @Nullable String questId,
+            @Nullable String rewardId,
+            boolean claimAll
+    ) {
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (!(entry.instance instanceof MuseModAdapter.QuestAccessProvider provider)) {
+                continue;
+            }
+            if (companion == null) {
+                Map<String, Object> body = new LinkedHashMap<>();
+                body.put("ok", false);
+                body.put("available", true);
+                body.put("reason", "companion_offline");
+                body.put("claimed_count", 0);
+                body.put("claimed", List.of());
+                return body;
+            }
+            try {
+                Map<String, Object> res = provider.claimRewards(companion, questId, rewardId, claimAll);
+                if (res != null) {
+                    return res;
+                }
+            } catch (Throwable t) {
+                LOGGER.log(System.Logger.Level.ERROR,
+                        "QuestAccessProvider adapter " + entry.id + " threw during claimRewards; isolating failure", t);
+                Map<String, Object> body = new LinkedHashMap<>();
+                body.put("ok", false);
+                body.put("available", true);
+                body.put("reason", "adapter_error");
+                body.put("error", t.getClass().getSimpleName());
+                body.put("claimed_count", 0);
+                body.put("claimed", List.of());
+                return body;
+            }
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", false);
+        body.put("available", false);
+        body.put("reason", "ftbquests_not_loaded");
+        body.put("claimed_count", 0);
+        body.put("claimed", List.of());
+        return body;
+    }
+
+    /**
+     * Returns a compact summary of open quests and unclaimed rewards for {@code OpportunitySnapshot}.
+     */
+    @Nullable
+    public MuseModAdapter.QuestOpportunitySummary summarizeOpenQuests(
+            @Nullable ServerPlayer companion,
+            int maxQuests
+    ) {
+        if (companion == null) {
+            return null;
+        }
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (!(entry.instance instanceof MuseModAdapter.QuestAccessProvider provider)) {
+                continue;
+            }
+            try {
+                MuseModAdapter.QuestOpportunitySummary summary = provider.summarizeOpenQuests(companion, maxQuests);
+                if (summary != null) {
+                    return summary;
+                }
+            } catch (Throwable t) {
+                LOGGER.log(System.Logger.Level.ERROR,
+                        "QuestAccessProvider adapter " + entry.id + " threw during summarizeOpenQuests; isolating failure", t);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Returns whether any active adapter implements {@link MuseModAdapter.GearMetadataProvider}.
+     */
+    public boolean hasGearMetadata() {
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (entry.instance instanceof MuseModAdapter.GearMetadataProvider) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Inspects optional RPG loot metadata (e.g., Apotheosis rarity/affixes/gems) for an {@code ItemStack}.
+     */
+    @Nullable
+    public MuseModAdapter.GearMetadata inspectGearMetadata(net.minecraft.world.item.ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return null;
+        }
+        for (RegisteredAdapter entry : snapshotActive()) {
+            if (!(entry.instance instanceof MuseModAdapter.GearMetadataProvider provider)) {
+                continue;
+            }
+            try {
+                MuseModAdapter.GearMetadata meta = provider.inspectGear(stack);
+                if (meta != null) {
+                    return meta;
+                }
+            } catch (Throwable t) {
+                LOGGER.log(System.Logger.Level.ERROR,
+                        "GearMetadataProvider adapter " + entry.id + " threw during inspectGear; isolating failure", t);
+            }
+        }
+        return null;
+    }
+
+    private static Map<String, Object> unavailableQuestResponse(String reason, String listKey) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("available", false);
+        body.put("reason", reason);
+        body.put("team_name", null);
+        body.put(listKey, List.of());
+        return body;
+    }
+
     void dispatchOfflineJoinForTest() {
         dispatchCompanionJoin(null, null);
     }
@@ -548,6 +759,27 @@ public final class AdapterRegistry {
 
     CallResult callAdapterOfflineForTest(String adapterId, String action, @Nullable Map<String, Object> params) {
         return invokeCall(adapterId, action, params, null, null);
+    }
+
+    Map<String, Object> listQuestChaptersOfflineForTest(boolean includeQuests, @Nullable String groupFilter, int limit) {
+        return listQuestChapters(null, includeQuests, groupFilter, limit);
+    }
+
+    Map<String, Object> readQuestProgressOfflineForTest(
+            @Nullable String chapterId,
+            @Nullable String questId,
+            String statusFilter,
+            int limit
+    ) {
+        return readQuestProgress(null, chapterId, questId, statusFilter, limit);
+    }
+
+    Map<String, Object> claimQuestRewardsOfflineForTest(
+            @Nullable String questId,
+            @Nullable String rewardId,
+            boolean claimAll
+    ) {
+        return claimQuestRewards(null, questId, rewardId, claimAll);
     }
 
     /**
@@ -635,7 +867,7 @@ public final class AdapterRegistry {
             Map<String, Object> data
     ) {
         public CallResult {
-            data = data == null ? Map.of() : Map.copyOf(data);
+            data = data == null ? Map.of() : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(data));
         }
 
         public static CallResult success(String adapterId, String action, String message, Map<String, Object> data) {

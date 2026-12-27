@@ -113,6 +113,78 @@ public interface MuseModAdapter {
     }
 
     /**
+     * Optional capability implemented by quest progression adapters (such as FTB Quests).
+     */
+    interface QuestAccessProvider {
+        Map<String, Object> listChapters(
+                ServerPlayer companion,
+                boolean includeQuests,
+                @Nullable String groupFilter,
+                int limit
+        );
+
+        Map<String, Object> readProgress(
+                ServerPlayer companion,
+                @Nullable String chapterId,
+                @Nullable String questId,
+                String statusFilter,
+                int limit
+        );
+
+        Map<String, Object> claimRewards(
+                ServerPlayer companion,
+                @Nullable String questId,
+                @Nullable String rewardId,
+                boolean claimAll
+        );
+
+        QuestOpportunitySummary summarizeOpenQuests(ServerPlayer companion, int maxQuests);
+    }
+
+    record QuestOpportunitySummary(
+            String teamName,
+            int unclaimedRewardCount,
+            int openQuestCount,
+            List<Map<String, Object>> unclaimedRewards,
+            List<Map<String, Object>> openQuests
+    ) {
+    }
+
+    /**
+     * Optional capability implemented by RPG loot/affix adapters (such as Apotheosis) so
+     * {@code OpportunitySnapshot} and {@code WorldStateSerializer} can inspect rarity, affixes,
+     * and gem sockets without hard mod dependencies.
+     */
+    interface GearMetadataProvider {
+        @Nullable
+        GearMetadata inspectGear(ItemStack stack);
+    }
+
+    record GearMetadata(
+            String source,
+            @Nullable String rarityId,
+            int rarityRank,
+            int affixCount,
+            int socketCount,
+            int emptySocketCount,
+            List<Map<String, Object>> affixes,
+            List<Map<String, Object>> gems
+    ) {
+        public Map<String, Object> toResponseMap() {
+            java.util.LinkedHashMap<String, Object> map = new java.util.LinkedHashMap<>();
+            map.put("source", source);
+            map.put("rarity_id", rarityId);
+            map.put("rarity_rank", rarityRank);
+            map.put("affix_count", affixCount);
+            map.put("socket_count", socketCount);
+            map.put("empty_socket_count", emptySocketCount);
+            map.put("affixes", affixes == null ? List.of() : affixes);
+            map.put("gems", gems == null ? List.of() : gems);
+            return map;
+        }
+    }
+
+    /**
      * Optional lifecycle hook implemented by adapters that register category providers
      * ({@code StorageProvider}, {@code UpgradeUiProvider}, {@code TeleportProvider}) or bind to
      * per-world services ({@link WorldMemoryStore}, {@link ActionRunner}, {@link AdapterRegistry}).
