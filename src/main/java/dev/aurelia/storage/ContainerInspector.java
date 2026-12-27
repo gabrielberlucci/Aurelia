@@ -19,8 +19,19 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.BellBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.CampfireBlock;
+import net.minecraft.world.level.block.ComparatorBlock;
+import net.minecraft.world.level.block.DaylightDetectorBlock;
+import net.minecraft.world.level.block.DecoratedPotBlock;
+import net.minecraft.world.level.block.EnderChestBlock;
+import net.minecraft.world.level.block.JukeboxBlock;
+import net.minecraft.world.level.block.SignBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.items.IItemHandler;
@@ -165,6 +176,33 @@ public final class ContainerInspector {
             return handlerResult;
         }
 
+        // Fallback for player-context containers (e.g., Lootr chests/barrels/shulkers, vanilla Ender Chest)
+        // that expose neither getMenuProvider nor IItemHandler and open their menu inside useWithoutItem.
+        if (!readOnly && sameDimension && inReach && side == null) {
+            Map<String, Object> interactionResult = inspectViaBlockInteraction(
+                    companion, level, canonical, probeStack, probeItemId, memoryStore, upgradeUiRegistry
+            );
+            if (interactionResult != null) {
+                return interactionResult;
+            }
+        }
+
+        if (isLikelyPlayerContextContainer(state, blockId)) {
+            if (sameDimension && !inReach) {
+                Map<String, Object> err = errorMap("out_of_reach",
+                        "Container " + blockId + " is " + round2(distance)
+                                + " blocks away (survival reach is " + SURVIVAL_REACH
+                                + ") and requires player interaction; move closer or set move_if_needed=true");
+                err.put("distance", round2(distance));
+                return err;
+            }
+            if (readOnly) {
+                return errorMap("requires_player_interaction",
+                        "Container " + blockId + " at (" + primaryPos.toShortString()
+                                + ") requires authentic player interaction (set read_only=false within survival reach)");
+            }
+        }
+
         // Auto-prune if tracked position no longer hosts an IItemHandler
         memoryStore.removeChestCoveringPosNoSave(targetDim, requestedPos.getX(), requestedPos.getY(), requestedPos.getZ());
         memoryStore.flushIfDirty();
@@ -273,6 +311,18 @@ public final class ContainerInspector {
             return handlerOutcome;
         }
 
+        // Fallback for player-context containers (e.g., Lootr, vanilla Ender Chest) that open via useWithoutItem
+        if (side == null) {
+            Map<String, Object> interactionOutcome = transferViaBlockInteraction(
+                    companion, level, canonical, direction,
+                    normalizedItemId, request.sourceSlot(), request.targetSlot(), requestedCount,
+                    safetyGuard, request.confirmationId(), memoryStore
+            );
+            if (interactionOutcome != null) {
+                return interactionOutcome;
+            }
+        }
+
         memoryStore.removeChestCoveringPosNoSave(targetDim, requestedPos.getX(), requestedPos.getY(), requestedPos.getZ());
         memoryStore.flushIfDirty();
         return errorMap("not_a_container",
@@ -327,9 +377,43 @@ public final class ContainerInspector {
         if (opened.isEmpty() || companion.containerMenu == companion.inventoryMenu) {
             return null;
         }
+        String title = provider.getDisplayName().getString();
+        return inspectOpenedMenu(
+                companion, level, canonical, title, probeStack, probeItemId, memoryStore, upgradeUiRegistry
+        );
+    }
+
+    @Nullable
+    private static Map<String, Object> inspectViaBlockInteraction(
+            SyntheticPlayer companion,
+            ServerLevel level,
+            BaseChestIndexer.CanonicalContainer canonical,
+            @Nullable ItemStack probeStack,
+            @Nullable String probeItemId,
+            WorldMemoryStore memoryStore,
+            UpgradeUiProvider.Registry upgradeUiRegistry
+    ) {
+        if (!tryOpenMenuViaBlockInteraction(companion, level, canonical.primaryPos())) {
+            return null;
+        }
+        String title = resolveTitle(level, canonical.primaryPos(), level.getBlockEntity(canonical.primaryPos()));
+        return inspectOpenedMenu(
+                companion, level, canonical, title, probeStack, probeItemId, memoryStore, upgradeUiRegistry
+        );
+    }
+
+    private static Map<String, Object> inspectOpenedMenu(
+            SyntheticPlayer companion,
+            ServerLevel level,
+            BaseChestIndexer.CanonicalContainer canonical,
+            String title,
+            @Nullable ItemStack probeStack,
+            @Nullable String probeItemId,
+            WorldMemoryStore memoryStore,
+            UpgradeUiProvider.Registry upgradeUiRegistry
+    ) {
         AbstractContainerMenu menu = companion.containerMenu;
         try {
-            String title = provider.getDisplayName().getString();
             String menuClassName = menu.getClass().getSimpleName();
             Inventory playerInv = companion.getInventory();
 
@@ -496,9 +580,55 @@ public final class ContainerInspector {
         if (opened.isEmpty() || companion.containerMenu == companion.inventoryMenu) {
             return null;
         }
+        String title = provider.getDisplayName().getString();
+        return transferOpenedMenu(
+                companion, level, canonical, title, direction,
+                itemId, sourceSlot, targetSlot, requestedCount,
+                safetyGuard, confirmationId, memoryStore
+        );
+    }
+
+    @Nullable
+    private static Map<String, Object> transferViaBlockInteraction(
+            SyntheticPlayer companion,
+            ServerLevel level,
+            BaseChestIndexer.CanonicalContainer canonical,
+            String direction,
+            @Nullable String itemId,
+            @Nullable Integer sourceSlot,
+            @Nullable Integer targetSlot,
+            int requestedCount,
+            SafetyGuard safetyGuard,
+            @Nullable String confirmationId,
+            WorldMemoryStore memoryStore
+    ) {
+        if (!tryOpenMenuViaBlockInteraction(companion, level, canonical.primaryPos())) {
+            return null;
+        }
+        String title = resolveTitle(level, canonical.primaryPos(), level.getBlockEntity(canonical.primaryPos()));
+        return transferOpenedMenu(
+                companion, level, canonical, title, direction,
+                itemId, sourceSlot, targetSlot, requestedCount,
+                safetyGuard, confirmationId, memoryStore
+        );
+    }
+
+    private static Map<String, Object> transferOpenedMenu(
+            SyntheticPlayer companion,
+            ServerLevel level,
+            BaseChestIndexer.CanonicalContainer canonical,
+            String title,
+            String direction,
+            @Nullable String itemId,
+            @Nullable Integer sourceSlot,
+            @Nullable Integer targetSlot,
+            int requestedCount,
+            SafetyGuard safetyGuard,
+            @Nullable String confirmationId,
+            WorldMemoryStore memoryStore
+    ) {
         AbstractContainerMenu menu = companion.containerMenu;
         try {
-            String title = provider.getDisplayName().getString();
             String menuClassName = menu.getClass().getSimpleName();
             Inventory playerInv = companion.getInventory();
 
@@ -1097,6 +1227,61 @@ public final class ContainerInspector {
         }
         BlockEntity be = level.getBlockEntity(pos);
         return be instanceof MenuProvider mp ? mp : null;
+    }
+
+    /**
+     * Attempts to open a container menu by invoking {@link BlockState#useWithoutItem} on blocks
+     * that require player context to construct their menu (e.g., Lootr instanced containers or
+     * vanilla Ender Chests). Guards against known non-container interactive block entities with
+     * side effects (beds, signs, comparators, daylight detectors, jukeboxes, bells, pots, campfires).
+     */
+    private static boolean tryOpenMenuViaBlockInteraction(
+            SyntheticPlayer companion,
+            ServerLevel level,
+            BlockPos pos
+    ) {
+        BlockState state = level.getBlockState(pos);
+        BlockEntity be = level.getBlockEntity(pos);
+        if (!canTryBlockInteractionMenu(state, be)) {
+            return false;
+        }
+        if (companion.containerMenu != companion.inventoryMenu) {
+            companion.closeContainer();
+        }
+        Vec3 hitPos = Vec3.atCenterOf(pos);
+        BlockHitResult hit = new BlockHitResult(hitPos, Direction.UP, pos, false);
+        boolean prevSneak = companion.isShiftKeyDown();
+        companion.setShiftKeyDown(false);
+        try {
+            state.useWithoutItem(level, companion, hit);
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            companion.setShiftKeyDown(prevSneak);
+        }
+        return companion.containerMenu != companion.inventoryMenu;
+    }
+
+    static boolean canTryBlockInteractionMenu(BlockState state, @Nullable BlockEntity be) {
+        if (be == null) {
+            return false;
+        }
+        Block block = state.getBlock();
+        return !(block instanceof BedBlock)
+                && !(block instanceof SignBlock)
+                && !(block instanceof ComparatorBlock)
+                && !(block instanceof DaylightDetectorBlock)
+                && !(block instanceof JukeboxBlock)
+                && !(block instanceof BellBlock)
+                && !(block instanceof DecoratedPotBlock)
+                && !(block instanceof CampfireBlock);
+    }
+
+    static boolean isLikelyPlayerContextContainer(BlockState state, @Nullable String blockId) {
+        if (state.getBlock() instanceof EnderChestBlock) {
+            return true;
+        }
+        return blockId != null && blockId.startsWith("lootr:");
     }
 
     @Nullable
