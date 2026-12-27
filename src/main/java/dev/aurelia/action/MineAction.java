@@ -5,9 +5,16 @@ import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.safety.SafetyGuard;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -20,26 +27,35 @@ import java.util.Map;
  * Executes {@code POST /action/mine}: validates {@link SafetyGuard}, navigates within survival reach
  * ({@code <= 4.5} blocks), selects the best matching tool, breaks blocks using authentic survival
  * break-time progression ({@link BlockState#getDestroyProgress}) + {@code ServerPlayerGameMode#destroyBlock},
- * and briefly waits to collect nearby drops.
+ * and actively navigates to collect reachable {@link ItemEntity} drops when {@code collect_drops} is enabled.
  */
 public final class MineAction implements CompanionAction {
 
     public static final int MAX_TARGETS = 16;
     private static final double SURVIVAL_REACH = 4.5;
     private static final int DROP_COLLECT_TICKS = 6;
+    static final double DROP_SCAN_RADIUS = 6.0;
+    static final int MAX_TICKS_PER_DROP = 60;
+    static final int MAX_TOTAL_DROP_TICKS = 120;
+    private static final short INFINITE_PICKUP_DELAY = 32767;
 
     private final String id;
     private final List<BlockPos> targets;
     private final boolean requireTool;
+    private final boolean collectDrops;
     @Nullable
     private final String confirmationId;
 
     private final List<Map<String, Object>> minedBlocks = new ArrayList<>();
+    private final List<BlockPos> minedPositions = new ArrayList<>();
     private int currentIndex = 0;
     private boolean navigating = false;
     private boolean breaking = false;
     private float breakProgress = 0.0f;
     private int collectCooldown = 0;
+    private boolean collectingDrops = false;
+    @Nullable
+    private BoundedDropCollector dropCollector;
     @Nullable
     private BlockPos activeCrackPos;
 
@@ -49,9 +65,20 @@ public final class MineAction implements CompanionAction {
             boolean requireTool,
             @Nullable String confirmationId
     ) {
+        this(id, targets, requireTool, true, confirmationId);
+    }
+
+    public MineAction(
+            String id,
+            List<BlockPos> targets,
+            boolean requireTool,
+            boolean collectDrops,
+            @Nullable String confirmationId
+    ) {
         this.id = id;
         this.targets = List.copyOf(targets);
         this.requireTool = requireTool;
+        this.collectDrops = collectDrops;
         this.confirmationId = confirmationId;
     }
 
@@ -67,7 +94,7 @@ public final class MineAction implements CompanionAction {
 
     @Override
     public String statusLabel() {
-        return "mining";
+        return collectingDrops ? "collecting" : "mining";
     }
 
     @Override
@@ -75,22 +102,24 @@ public final class MineAction implements CompanionAction {
         SyntheticPlayer companion = ctx.companion();
         ServerLevel level = companion.serverLevel();
 
+        if (collectingDrops && dropCollector != null) {
+            boolean done = dropCollector.tick(ctx, companion, level, confirmationId);
+            if (done) {
+                return buildCompletedResult(dropCollector.totalTicks());
+            }
+            return ActionTickResult.running();
+        }
+
         if (collectCooldown > 0) {
             collectCooldown--;
             if (collectCooldown == 0 && currentIndex >= targets.size()) {
-                return ActionTickResult.completed(Map.of(
-                        "mined_count", minedBlocks.size(),
-                        "mined_blocks", List.copyOf(minedBlocks)
-                ));
+                return finishMiningOrCollect(ctx, companion, level);
             }
             return ActionTickResult.running();
         }
 
         if (currentIndex >= targets.size()) {
-            return ActionTickResult.completed(Map.of(
-                    "mined_count", minedBlocks.size(),
-                    "mined_blocks", List.copyOf(minedBlocks)
-            ));
+            return finishMiningOrCollect(ctx, companion, level);
         }
 
         BlockPos targetPos = targets.get(currentIndex);
@@ -208,11 +237,35 @@ public final class MineAction implements CompanionAction {
                 return ActionTickResult.failed("destroy_failed", "Server rejected breaking " + blockId, blockInfo(targetPos, blockId));
             }
             minedBlocks.add(blockInfo(targetPos, blockId));
+            minedPositions.add(targetPos.immutable());
             currentIndex++;
             collectCooldown = DROP_COLLECT_TICKS;
         }
 
         return ActionTickResult.running();
+    }
+
+    private ActionTickResult finishMiningOrCollect(ActionContext ctx, SyntheticPlayer companion, ServerLevel level) {
+        if (collectDrops && !minedPositions.isEmpty()) {
+            dropCollector = new BoundedDropCollector(minedPositions);
+            collectingDrops = true;
+            if (!dropCollector.tick(ctx, companion, level, confirmationId)) {
+                return ActionTickResult.running();
+            }
+            return buildCompletedResult(dropCollector.totalTicks());
+        }
+        return buildCompletedResult(0);
+    }
+
+    private ActionTickResult buildCompletedResult(int dropCollectTicks) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("mined_count", minedBlocks.size());
+        details.put("mined_blocks", List.copyOf(minedBlocks));
+        details.put("collect_drops", collectDrops);
+        if (dropCollectTicks > 0) {
+            details.put("drop_collect_ticks", dropCollectTicks);
+        }
+        return ActionTickResult.completed(details);
     }
 
     @Override
@@ -246,6 +299,166 @@ public final class MineAction implements CompanionAction {
         map.put("target_count", targets.size());
         map.put("mined_count", minedBlocks.size());
         map.put("require_tool", requireTool);
+        map.put("collect_drops", collectDrops);
         return map;
+    }
+
+    /**
+     * Bounded post-mining / post-kill {@link ItemEntity} collector shared by {@link MineAction}
+     * and {@link AttackAction}. Scans within {@value #DROP_SCAN_RADIUS} blocks of anchor positions,
+     * skips lava/fire hazards and infinite-pickup-delay items, exits early when inventory is full,
+     * and enforces {@code <= 60} ticks per drop and {@code <= 120} ticks total.
+     */
+    static final class BoundedDropCollector {
+
+        private final List<BlockPos> anchors;
+        private int totalTicks;
+        private int ticksOnCurrentDrop;
+        @Nullable
+        private Integer currentDropEntityId;
+        private boolean navigating;
+
+        BoundedDropCollector(List<BlockPos> anchors) {
+            this.anchors = List.copyOf(anchors);
+        }
+
+        int totalTicks() {
+            return totalTicks;
+        }
+
+        /**
+         * Advances drop collection by one tick.
+         *
+         * @return {@code true} when collection is finished (no more reachable drops, inventory full, or timeout)
+         */
+        boolean tick(ActionContext ctx, SyntheticPlayer companion, ServerLevel level, @Nullable String confirmationId) {
+            if (anchors.isEmpty() || totalTicks >= MAX_TOTAL_DROP_TICKS) {
+                stopNav(ctx, companion);
+                return true;
+            }
+            totalTicks++;
+
+            ItemEntity target = findNearestCollectibleDrop(companion, level);
+            if (target == null) {
+                stopNav(ctx, companion);
+                return true;
+            }
+
+            if (currentDropEntityId == null || currentDropEntityId != target.getId()) {
+                currentDropEntityId = target.getId();
+                ticksOnCurrentDrop = 0;
+                navigating = false;
+            } else {
+                ticksOnCurrentDrop++;
+            }
+
+            if (ticksOnCurrentDrop >= MAX_TICKS_PER_DROP) {
+                stopNav(ctx, companion);
+                return true;
+            }
+
+            double dist = companion.distanceTo(target);
+            if (dist <= 1.2) {
+                stopNav(ctx, companion);
+                return false;
+            }
+
+            if (!navigating) {
+                ctx.locomotion().setTarget(target.position(), 0.9, false, false, true, confirmationId);
+                navigating = true;
+            } else {
+                ctx.locomotion().updateGoal(target.position());
+            }
+
+            LocomotionController.TickOutcome outcome = ctx.locomotion().tick(companion);
+            if (outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED
+                    || outcome.status() == LocomotionController.TickOutcome.Status.FAILED) {
+                navigating = false;
+                if (outcome.status() == LocomotionController.TickOutcome.Status.FAILED) {
+                    stopNav(ctx, companion);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void stopNav(ActionContext ctx, SyntheticPlayer companion) {
+            if (navigating) {
+                ctx.locomotion().stop(companion);
+                navigating = false;
+            }
+        }
+
+        @Nullable
+        private ItemEntity findNearestCollectibleDrop(SyntheticPlayer companion, ServerLevel level) {
+            Inventory inv = companion.getInventory();
+            ItemEntity best = null;
+            double bestDistSqr = Double.MAX_VALUE;
+            double radiusSqr = DROP_SCAN_RADIUS * DROP_SCAN_RADIUS;
+
+            for (BlockPos anchor : anchors) {
+                AABB box = new AABB(anchor).inflate(DROP_SCAN_RADIUS);
+                List<ItemEntity> items = level.getEntitiesOfClass(ItemEntity.class, box, item -> {
+                    if (item.isRemoved() || !item.isAlive()) {
+                        return false;
+                    }
+                    if (item.getItem().isEmpty()) {
+                        return false;
+                    }
+                    if (Vec3.atCenterOf(anchor).distanceToSqr(item.position()) > radiusSqr) {
+                        return false;
+                    }
+                    if (isHazardousDropPosition(level, item)) {
+                        return false;
+                    }
+                    if (hasInfinitePickupDelay(item)) {
+                        return false;
+                    }
+                    return canInventoryAccept(inv, item.getItem());
+                });
+                for (ItemEntity item : items) {
+                    double d2 = companion.distanceToSqr(item);
+                    if (d2 < bestDistSqr) {
+                        bestDistSqr = d2;
+                        best = item;
+                    }
+                }
+            }
+            return best;
+        }
+
+        private static boolean isHazardousDropPosition(ServerLevel level, ItemEntity item) {
+            if (item.isInLava()) {
+                return true;
+            }
+            BlockPos pos = item.blockPosition();
+            BlockState state = level.getBlockState(pos);
+            return state.getFluidState().is(FluidTags.LAVA)
+                    || state.is(Blocks.LAVA)
+                    || state.is(Blocks.FIRE)
+                    || state.is(Blocks.SOUL_FIRE);
+        }
+
+        private static boolean hasInfinitePickupDelay(ItemEntity item) {
+            if (!item.hasPickUpDelay()) {
+                return false;
+            }
+            CompoundTag tag = new CompoundTag();
+            item.addAdditionalSaveData(tag);
+            return tag.getShort("PickupDelay") >= INFINITE_PICKUP_DELAY;
+        }
+
+        private static boolean canInventoryAccept(Inventory inv, ItemStack incoming) {
+            for (ItemStack slotStack : inv.items) {
+                if (slotStack.isEmpty()) {
+                    return true;
+                }
+                if (ItemStack.isSameItemSameComponents(slotStack, incoming)
+                        && slotStack.getCount() < slotStack.getMaxStackSize()) {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 }

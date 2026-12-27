@@ -58,6 +58,8 @@ public final class BrainBridgeServer implements AutoCloseable {
     private static final Set<String> VALID_FACES = Set.of("up", "down", "north", "south", "east", "west");
     private static final Set<String> VALID_HANDS = Set.of("main", "off");
     private static final Set<String> VALID_EQUIP_PRESETS = Set.of("best_weapon", "best_ranged", "best_armor", "shield", "offhand");
+    private static final Set<String> VALID_PLACE_NEAR = Set.of("self", "player");
+    private static final Set<String> VALID_ATTACK_MODES = Set.of("kill", "hit");
     private static final Set<String> VALID_CRAFT_STATIONS = Set.of("crafting", "smelting", "enchanting", "anvil");
     private static final Set<String> VALID_TRADE_MODES = Set.of("list", "buy");
     private static final Set<String> VALID_SPELL_MODES = Set.of("cast", "list");
@@ -286,6 +288,34 @@ public final class BrainBridgeServer implements AutoCloseable {
                         return;
                     }
                     handleActionMine(exchange);
+                }
+                case "/action/place" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionPlace(exchange);
+                }
+                case "/action/attack" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionAttack(exchange);
+                }
+                case "/action/drop" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionDrop(exchange);
+                }
+                case "/action/eat" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionEat(exchange);
                 }
                 case "/action/interact" -> {
                     if (!"POST".equals(method)) {
@@ -985,10 +1015,129 @@ public final class BrainBridgeServer implements AutoCloseable {
         }
 
         boolean requireTool = getOptionalBoolean(json, "require_tool").orElse(false);
+        boolean collectDrops = getOptionalBoolean(json, "collect_drops").orElse(true);
         String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
 
-        BridgeState.MineActionRequest req = new BridgeState.MineActionRequest(List.copyOf(targets), requireTool, confirmationId);
+        BridgeState.MineActionRequest req = new BridgeState.MineActionRequest(
+                List.copyOf(targets), requireTool, confirmationId, collectDrops
+        );
         Map<String, Object> result = executeOnServer(() -> worldOperations.startMineAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionPlace(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String itemId = getOptionalString(json, "item_id")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElseThrow(() -> new BadRequestException("item_id must be a non-empty string"));
+
+        BridgeState.BlockPosInput pos = null;
+        if (json.has("pos") && !json.get("pos").isJsonNull()) {
+            if (!json.get("pos").isJsonObject()) {
+                throw new BadRequestException("pos must be a JSON object with x, y, z");
+            }
+            pos = parseBlockPos(json.getAsJsonObject("pos"));
+        }
+
+        String near = getOptionalString(json, "near")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .orElse("self");
+        if (!VALID_PLACE_NEAR.contains(near)) {
+            throw new BadRequestException("near must be one of: self, player");
+        }
+        String playerName = getOptionalString(json, "player_name")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        String face = getOptionalString(json, "face")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        if (face != null && !VALID_FACES.contains(face)) {
+            throw new BadRequestException("face must be one of: up, down, north, south, east, west");
+        }
+        boolean pullFromStorage = getOptionalBoolean(json, "pull_from_storage").orElse(true);
+        String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
+
+        BridgeState.PlaceActionRequest req = new BridgeState.PlaceActionRequest(
+                itemId, pos, near, playerName, face, pullFromStorage, confirmationId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.startPlaceAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionAttack(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        Integer entityId = getOptionalInt(json, "entity_id").orElse(null);
+        String entityType = getOptionalString(json, "entity_type")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        if (entityId == null && entityType == null) {
+            throw new BadRequestException("At least one of entity_id or entity_type must be provided");
+        }
+        double radius = getOptionalDouble(json, "radius").orElse(16.0);
+        if (Double.isNaN(radius) || radius < 1.0 || radius > 32.0) {
+            radius = Math.max(1.0, Math.min(32.0, Double.isNaN(radius) ? 16.0 : radius));
+        }
+        String mode = getOptionalString(json, "mode")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .orElse("kill");
+        if (!VALID_ATTACK_MODES.contains(mode)) {
+            throw new BadRequestException("mode must be one of: kill, hit");
+        }
+        boolean collectDrops = getOptionalBoolean(json, "collect_drops").orElse(true);
+        String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
+
+        BridgeState.AttackActionRequest req = new BridgeState.AttackActionRequest(
+                entityId, entityType, radius, mode, collectDrops, confirmationId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.startAttackAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionDrop(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String itemId = getOptionalString(json, "item_id")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        Integer inventorySlot = getOptionalInt(json, "inventory_slot").orElse(null);
+        if (itemId == null && inventorySlot == null) {
+            throw new BadRequestException("One of item_id or inventory_slot must be provided");
+        }
+        if (inventorySlot != null && (inventorySlot < 0 || inventorySlot > 35)) {
+            throw new BadRequestException("inventory_slot must be between 0 and 35");
+        }
+        Integer count = getOptionalInt(json, "count").orElse(null);
+        boolean dropAll = getOptionalBoolean(json, "drop_all").orElse(false);
+        String towardPlayer = getOptionalString(json, "toward_player")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
+
+        BridgeState.DropActionRequest req = new BridgeState.DropActionRequest(
+                itemId, inventorySlot, count, dropAll, towardPlayer, confirmationId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.dropItem(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionEat(HttpExchange exchange) throws IOException {
+        JsonObject json = readOptionalJsonObject(exchange);
+        String itemId = getOptionalString(json, "item_id")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        Integer inventorySlot = getOptionalInt(json, "inventory_slot").orElse(null);
+        if (inventorySlot != null && (inventorySlot < 0 || inventorySlot > 35)) {
+            throw new BadRequestException("inventory_slot must be between 0 and 35");
+        }
+
+        BridgeState.EatActionRequest req = new BridgeState.EatActionRequest(itemId, inventorySlot);
+        Map<String, Object> result = executeOnServer(() -> worldOperations.startEatAction(req));
         sendJson(exchange, 200, result);
     }
 

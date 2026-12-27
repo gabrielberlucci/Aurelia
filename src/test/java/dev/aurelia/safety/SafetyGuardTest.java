@@ -139,6 +139,96 @@ class SafetyGuardTest {
     }
 
     @Test
+    void evaluateEntityAttackEnforcesPlayerClaimAndProtectedMobRules() {
+        EventQueue events = new EventQueue();
+        ConfirmationManager confirmations = new ConfirmationManager(events, () -> 60);
+        AtomicBoolean trusted = new AtomicBoolean(false);
+        AtomicBoolean foreignClaim = new AtomicBoolean(false);
+
+        SafetyGuard guard = new SafetyGuard(
+                trusted::get,
+                Set::of,
+                confirmations,
+                (dim, x, y, z, interactOnly) -> foreignClaim.get()
+                        ? ClaimDecision.deniedClaim("OtherTeam", "ftbchunks_foreign_claim")
+                        : ClaimDecision.unclaimed(),
+                (dim, x, y, z) -> false
+        );
+
+        // Regular passive mob outside claims is allowed
+        assertTrue(guard.evaluateEntityAttack(
+                "minecraft:overworld", 0, 64, 0, 10, "minecraft:cow",
+                false, false, false, false, false, null
+        ).allowed());
+
+        // Real players and self are hard-denied even when trusted
+        trusted.set(true);
+        SafetyDecision playerDeny = guard.evaluateEntityAttack(
+                "minecraft:overworld", 0, 64, 0, 1, "minecraft:player",
+                true, false, false, false, false, null
+        );
+        assertFalse(playerDeny.allowed());
+        assertTrue(playerDeny.hardDenied());
+        assertEquals("protected_player", playerDeny.code());
+
+        // Foreign claim is hard-denied even when trusted
+        foreignClaim.set(true);
+        SafetyDecision claimDeny = guard.evaluateEntityAttack(
+                "minecraft:overworld", 5, 64, 5, 11, "minecraft:cow",
+                false, false, false, false, false, null
+        );
+        assertFalse(claimDeny.allowed());
+        assertTrue(claimDeny.hardDenied());
+        assertEquals("foreign_claim", claimDeny.code());
+        foreignClaim.set(false);
+        trusted.set(false);
+
+        // Tamed pets, villagers, player-created iron golems, and nametagged mobs require confirmation
+        SafetyDecision petBlocked = guard.evaluateEntityAttack(
+                "minecraft:overworld", 0, 64, 0, 20, "minecraft:wolf",
+                false, true, false, false, false, null
+        );
+        assertFalse(petBlocked.allowed());
+        assertTrue(petBlocked.requiresConfirmation());
+        assertEquals("protected_entity_requires_confirmation", petBlocked.code());
+
+        assertEquals("protected_entity_requires_confirmation", guard.evaluateEntityAttack(
+                "minecraft:overworld", 0, 64, 0, 21, "minecraft:villager",
+                false, false, true, false, false, null
+        ).code());
+
+        assertEquals("protected_entity_requires_confirmation", guard.evaluateEntityAttack(
+                "minecraft:overworld", 0, 64, 0, 22, "minecraft:iron_golem",
+                false, false, false, true, false, null
+        ).code());
+
+        assertEquals("protected_entity_requires_confirmation", guard.evaluateEntityAttack(
+                "minecraft:overworld", 0, 64, 0, 23, "minecraft:zombie",
+                false, false, false, false, true, null
+        ).code());
+
+        // Scoped confirmation unlocks only the approved entity when checked by scope
+        String scope = SafetyGuard.entityScopeKey("minecraft:overworld", 20);
+        var req = confirmations.createRequest("attack", "Attack wolf #20", scope, null, 60);
+        confirmations.resolve(req.id(), true, "Alice", "command");
+        assertTrue(guard.evaluateEntityAttack(
+                "minecraft:overworld", 0, 64, 0, 20, "minecraft:wolf",
+                false, true, false, false, false, null
+        ).allowed());
+        assertFalse(guard.evaluateEntityAttack(
+                "minecraft:overworld", 0, 64, 0, 21, "minecraft:villager",
+                false, false, true, false, false, null
+        ).allowed());
+
+        // Global trust unlocks protected mobs (still never players or foreign claims)
+        trusted.set(true);
+        assertTrue(guard.evaluateEntityAttack(
+                "minecraft:overworld", 0, 64, 0, 21, "minecraft:villager",
+                false, false, true, false, false, null
+        ).allowed());
+    }
+
+    @Test
     void confirmationManagerSupportsSinglePromptChatReplyAndExpiry() throws Exception {
         MutableClock clock = new MutableClock(Instant.parse("2026-12-26T12:00:00Z"));
         EventQueue events = new EventQueue();

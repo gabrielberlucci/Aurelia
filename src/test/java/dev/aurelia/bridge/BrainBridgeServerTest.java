@@ -279,7 +279,56 @@ class BrainBridgeServerTest {
                         "action_id", "act-4",
                         "type", "mine",
                         "status", "mining",
-                        "target_count", request.targets().size()
+                        "target_count", request.targets().size(),
+                        "collect_drops", request.collectDrops()
+                );
+            }
+
+            @Override
+            public Map<String, Object> startPlaceAction(BridgeState.PlaceActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "action_id", "act-place-1",
+                        "type", "place",
+                        "status", "placing",
+                        "item_id", request.itemId(),
+                        "near", request.near(),
+                        "pull_from_storage", request.pullFromStorage()
+                );
+            }
+
+            @Override
+            public Map<String, Object> startAttackAction(BridgeState.AttackActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "action_id", "act-attack-1",
+                        "type", "attack",
+                        "status", "attacking",
+                        "mode", request.mode(),
+                        "collect_drops", request.collectDrops(),
+                        "radius", request.radius()
+                );
+            }
+
+            @Override
+            public Map<String, Object> dropItem(BridgeState.DropActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "status", "dropped",
+                        "item_id", request.itemId() != null ? request.itemId() : "minecraft:cobblestone",
+                        "dropped_count", request.count() != null ? request.count() : 64,
+                        "stacks_dropped", 1,
+                        "message", "dropped"
+                );
+            }
+
+            @Override
+            public Map<String, Object> startEatAction(BridgeState.EatActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "action_id", "act-eat-1",
+                        "type", "eat",
+                        "status", "eating"
                 );
             }
 
@@ -1968,7 +2017,8 @@ class BrainBridgeServerTest {
                 "/world/state", "/world/scan", "/vision/capture_player_view",
                 "/storage/search", "/container/inspect", "/container/transfer",
                 "/action/move", "/action/follow", "/action/board_vehicle", "/action/teleport",
-                "/action/mine", "/action/craft", "/action/equip", "/action/interact",
+                "/action/mine", "/action/place", "/action/attack", "/action/drop", "/action/eat",
+                "/action/craft", "/action/equip", "/action/interact",
                 "/action/trade", "/action/cast_spell", "/action/stop",
                 "/knowledge/recipes/search", "/knowledge/recipes/tree",
                 "/knowledge/books/search", "/knowledge/blocks/palette",
@@ -1978,9 +2028,130 @@ class BrainBridgeServerTest {
                 "/skills/save", "/skills/run", "/skills/list", "/memory/world",
                 "/adapters/list", "/adapters/call"
         );
-        assertEquals(46, expectedRoutes.size());
+        assertEquals(50, expectedRoutes.size());
         for (String route : expectedRoutes) {
             assertTrue(yaml.contains("  " + route + ":"), "Missing OpenAPI route: " + route);
         }
+    }
+
+    @Test
+    void directActionEndpointsValidateAndRoutePlaceAttackDropEatAndMineCollectDrops() throws Exception {
+        // /action/place validation + routing
+        HttpResponse<String> placeBad = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/place"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, placeBad.statusCode());
+
+        HttpResponse<String> placeOk = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/place"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"item_id\":\"minecraft:crafting_table\",\"near\":\"player\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, placeOk.statusCode());
+        JsonObject placeJson = JsonParser.parseString(placeOk.body()).getAsJsonObject();
+        assertEquals("place", placeJson.get("type").getAsString());
+        assertEquals("player", placeJson.get("near").getAsString());
+        assertTrue(placeJson.get("pull_from_storage").getAsBoolean());
+
+        // /action/attack validation + routing
+        HttpResponse<String> attackBad = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/attack"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, attackBad.statusCode());
+
+        HttpResponse<String> attackBadMode = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/attack"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"entity_type\":\"minecraft:cow\",\"mode\":\"invalid\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, attackBadMode.statusCode());
+
+        HttpResponse<String> attackOk = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/attack"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"entity_type\":\"minecraft:cow\",\"mode\":\"hit\",\"radius\":50.0}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, attackOk.statusCode());
+        JsonObject attackJson = JsonParser.parseString(attackOk.body()).getAsJsonObject();
+        assertEquals("attack", attackJson.get("type").getAsString());
+        assertEquals("hit", attackJson.get("mode").getAsString());
+        assertEquals(32.0, attackJson.get("radius").getAsDouble());
+
+        // /action/drop validation + routing
+        HttpResponse<String> dropBad = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/drop"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, dropBad.statusCode());
+
+        HttpResponse<String> dropOk = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/drop"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"item_id\":\"minecraft:oak_planks\",\"count\":8,\"toward_player\":\"nearest\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, dropOk.statusCode());
+        JsonObject dropJson = JsonParser.parseString(dropOk.body()).getAsJsonObject();
+        assertEquals("dropped", dropJson.get("status").getAsString());
+        assertEquals(8, dropJson.get("dropped_count").getAsInt());
+
+        // /action/eat allows empty body (FoodSelector auto-pick) and validates slot range
+        HttpResponse<String> eatBadSlot = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/eat"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"inventory_slot\":40}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, eatBadSlot.statusCode());
+
+        HttpResponse<String> eatOk = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/eat"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, eatOk.statusCode());
+        assertEquals("eat", JsonParser.parseString(eatOk.body()).getAsJsonObject().get("type").getAsString());
+
+        // /action/mine defaults collect_drops=true and honors explicit false
+        HttpResponse<String> mineDefault = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/mine"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"target\":{\"x\":1,\"y\":64,\"z\":1}}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, mineDefault.statusCode());
+        assertTrue(JsonParser.parseString(mineDefault.body()).getAsJsonObject().get("collect_drops").getAsBoolean());
+
+        HttpResponse<String> mineNoCollect = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/mine"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"target\":{\"x\":1,\"y\":64,\"z\":1},\"collect_drops\":false}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, mineNoCollect.statusCode());
+        assertFalse(JsonParser.parseString(mineNoCollect.body()).getAsJsonObject().get("collect_drops").getAsBoolean());
     }
 }

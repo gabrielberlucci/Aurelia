@@ -390,6 +390,26 @@ public final class AureliaMod {
         }
 
         @Override
+        public Map<String, Object> startPlaceAction(BridgeState.PlaceActionRequest request) {
+            return sessionManager.startPlaceAction(request);
+        }
+
+        @Override
+        public Map<String, Object> startAttackAction(BridgeState.AttackActionRequest request) {
+            return sessionManager.startAttackAction(request);
+        }
+
+        @Override
+        public Map<String, Object> dropItem(BridgeState.DropActionRequest request) {
+            return sessionManager.dropItem(request);
+        }
+
+        @Override
+        public Map<String, Object> startEatAction(BridgeState.EatActionRequest request) {
+            return sessionManager.startEatAction(request);
+        }
+
+        @Override
         public Map<String, Object> startInteractAction(BridgeState.InteractActionRequest request) {
             return sessionManager.startInteractAction(request);
         }

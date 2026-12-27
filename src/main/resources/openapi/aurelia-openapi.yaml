@@ -517,6 +517,125 @@ paths:
           $ref: "#/components/responses/CompanionOffline"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /action/place:
+    post:
+      operationId: actionPlace
+      summary: Place a block item at an explicit position or auto-selected nearby spot
+      description: >
+        Places a block item from inventory (or storage when pull_from_storage is true) at an explicit
+        pos or auto-selected nearby air/replaceable spot around self or a player. Rejects entity AABB
+        overlap, fluids/lava/fire, and SafetyGuard PLACE denials; sidesteps if the companion overlaps
+        the target hitbox; sneaks on interactive support blocks; and verifies the target block state
+        actually changed post-placement.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlaceActionRequest"
+      responses:
+        "200":
+          description: Place action accepted and started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionStartResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /action/attack:
+    post:
+      operationId: actionAttack
+      summary: Attack an explicit entity or nearest matching entity type
+      description: >
+        Runs inside ActionRunner (yielding to SurvivalReflexController and hostile CombatController).
+        Enforces SafetyGuard entity protections (hard-deny real players, self, and foreign claims;
+        trust or confirmation required for tamed pets, villagers/traders, player-created iron golems,
+        and nametagged mobs). Equips best melee gear, uses jump-reach and cooldown timing, and
+        optionally collects drops after a kill.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AttackActionRequest"
+      responses:
+        "200":
+          description: Attack action accepted and started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionStartResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /action/drop:
+    post:
+      operationId: actionDrop
+      summary: Synchronously drop items from the companion inventory
+      description: >
+        One-shot server-thread drop gated by SafetyGuard.evaluateRareItem. Optionally faces a
+        target player (name or "nearest") and drops with authentic throw velocity and pickup delay.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DropActionRequest"
+      responses:
+        "200":
+          description: Drop execution result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DropActionResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /action/eat:
+    post:
+      operationId: actionEat
+      summary: Eat a specified food item or the best FoodSelector-picked food
+      description: >
+        Tick-based action that eats an explicit item_id/inventory_slot or selects the best edible
+        food via FoodSelector (respecting survival.preferNewFoods). Returns already_full when
+        hunger is full and the food is not alwaysEdible.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EatActionRequest"
+      responses:
+        "200":
+          description: Eat action accepted and started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionStartResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /action/interact:
     post:
       operationId: actionInteract
@@ -2700,8 +2819,110 @@ components:
         require_tool:
           type: boolean
           default: false
+        collect_drops:
+          type: boolean
+          default: true
         confirmation_id:
           type: string
+    PlaceActionRequest:
+      type: object
+      required:
+        - item_id
+      properties:
+        item_id:
+          type: string
+        pos:
+          $ref: "#/components/schemas/BlockPos"
+        near:
+          type: string
+          enum: [self, player]
+          default: self
+        player_name:
+          type: string
+        face:
+          type: string
+          enum: [up, down, north, south, east, west]
+        pull_from_storage:
+          type: boolean
+          default: true
+        confirmation_id:
+          type: string
+    AttackActionRequest:
+      type: object
+      properties:
+        entity_id:
+          type: integer
+        entity_type:
+          type: string
+        radius:
+          type: number
+          format: double
+          minimum: 1.0
+          maximum: 32.0
+          default: 16.0
+        mode:
+          type: string
+          enum: [kill, hit]
+          default: kill
+        collect_drops:
+          type: boolean
+          default: true
+        confirmation_id:
+          type: string
+    DropActionRequest:
+      type: object
+      properties:
+        item_id:
+          type: string
+        inventory_slot:
+          type: integer
+          minimum: 0
+          maximum: 35
+        count:
+          type: integer
+        drop_all:
+          type: boolean
+          default: false
+        toward_player:
+          type: string
+        confirmation_id:
+          type: string
+    DropActionResponse:
+      type: object
+      required:
+        - ok
+        - status
+        - dropped_count
+        - stacks_dropped
+        - message
+      properties:
+        ok:
+          type: boolean
+        status:
+          type: string
+        item_id:
+          type: ["string", "null"]
+        dropped_count:
+          type: integer
+        stacks_dropped:
+          type: integer
+        toward_player:
+          type: ["string", "null"]
+        requires_confirmation:
+          type: boolean
+        scope:
+          type: string
+        message:
+          type: string
+    EatActionRequest:
+      type: object
+      properties:
+        item_id:
+          type: string
+        inventory_slot:
+          type: integer
+          minimum: 0
+          maximum: 35
     InteractActionRequest:
       type: object
       properties:

@@ -1,5 +1,7 @@
 package dev.aurelia.action;
 
+import dev.aurelia.adapter.AdapterRegistry;
+import dev.aurelia.adapter.MuseModAdapter;
 import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.locomotion.LocomotionController;
 import dev.aurelia.player.SyntheticPlayer;
@@ -75,6 +77,8 @@ public final class CraftAction implements CompanionAction {
     private final BridgeState.CraftActionRequest request;
     @Nullable
     private final UnifiedStorageService unifiedStorage;
+    @Nullable
+    private final AdapterRegistry adapterRegistry;
 
     private boolean navigating = false;
     @Nullable
@@ -92,13 +96,23 @@ public final class CraftAction implements CompanionAction {
     private final List<Map<String, Object>> pulledRecords = new ArrayList<>();
 
     public CraftAction(String id, BridgeState.CraftActionRequest request) {
-        this(id, request, null);
+        this(id, request, null, null);
     }
 
     public CraftAction(String id, BridgeState.CraftActionRequest request, @Nullable UnifiedStorageService unifiedStorage) {
+        this(id, request, unifiedStorage, null);
+    }
+
+    public CraftAction(
+            String id,
+            BridgeState.CraftActionRequest request,
+            @Nullable UnifiedStorageService unifiedStorage,
+            @Nullable AdapterRegistry adapterRegistry
+    ) {
         this.id = id;
         this.request = request;
         this.unifiedStorage = unifiedStorage;
+        this.adapterRegistry = adapterRegistry;
     }
 
     @Override
@@ -172,17 +186,21 @@ public final class CraftAction implements CompanionAction {
 
         boolean needsTable = !recipe.canCraftInDimensions(2, 2);
         BlockPos tablePos = null;
+        String portableItemId = null;
 
         if (needsTable) {
-            tablePos = resolveStationBlock(companion, level, state -> state.is(Blocks.CRAFTING_TABLE));
-            if (tablePos == null) {
-                return ActionTickResult.failed("station_not_found",
-                        "No Crafting Table found within " + STATION_SEARCH_RADIUS + " blocks for 3x3 recipe " + holder.id(),
-                        Map.of("recipe_id", holder.id().toString()));
-            }
-            ActionTickResult nav = ensureInReach(ctx, companion, level, tablePos);
-            if (nav != null) {
-                return nav;
+            portableItemId = findPortableCraftingItem(companion, adapterRegistry);
+            if (portableItemId == null) {
+                tablePos = resolveStationBlock(companion, level, state -> state.is(Blocks.CRAFTING_TABLE));
+                if (tablePos == null) {
+                    return ActionTickResult.failed("station_not_found",
+                            "No Crafting Table found within " + STATION_SEARCH_RADIUS + " blocks for 3x3 recipe " + holder.id(),
+                            Map.of("recipe_id", holder.id().toString()));
+                }
+                ActionTickResult nav = ensureInReach(ctx, companion, level, tablePos);
+                if (nav != null) {
+                    return nav;
+                }
             }
         }
 
@@ -283,7 +301,15 @@ public final class CraftAction implements CompanionAction {
         details.put("item_id", outputItemId);
         details.put("crafts_executed", craftsExecuted);
         details.put("output_count", totalProduced);
-        details.put("used_crafting_table", needsTable);
+        details.put("used_crafting_table", needsTable && portableItemId == null);
+        if (needsTable) {
+            if (portableItemId != null) {
+                details.put("station_source", "portable_item");
+                details.put("portable_item_id", portableItemId);
+            } else {
+                details.put("station_source", "block");
+            }
+        }
         if (tablePos != null) {
             details.put("station_pos", posMap(tablePos));
         }
@@ -1177,6 +1203,38 @@ public final class CraftAction implements CompanionAction {
             return findItemSlot(inv, itemId.trim().toLowerCase(Locale.ROOT));
         }
         return -1;
+    }
+
+    @Nullable
+    private static String findPortableCraftingItem(SyntheticPlayer companion, @Nullable AdapterRegistry adapterRegistry) {
+        Inventory inv = companion.getInventory();
+        for (ItemStack stack : inv.items) {
+            if (!stack.isEmpty()) {
+                String itemId = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+                if (PortableCraftingMatcher.isPortableCraftingTable(itemId)) {
+                    return itemId;
+                }
+            }
+        }
+        ItemStack offhand = companion.getOffhandItem();
+        if (!offhand.isEmpty()) {
+            String itemId = BuiltInRegistries.ITEM.getKey(offhand.getItem()).toString();
+            if (PortableCraftingMatcher.isPortableCraftingTable(itemId)) {
+                return itemId;
+            }
+        }
+        if (adapterRegistry != null && adapterRegistry.hasCuriosAccess()) {
+            for (MuseModAdapter.CurioSlotEntry entry : adapterRegistry.listCurioSlots(companion)) {
+                if (entry == null || entry.stack() == null || entry.stack().isEmpty()) {
+                    continue;
+                }
+                String itemId = BuiltInRegistries.ITEM.getKey(entry.stack().getItem()).toString();
+                if (PortableCraftingMatcher.isPortableCraftingTable(itemId)) {
+                    return itemId;
+                }
+            }
+        }
+        return null;
     }
 
     private static int findItemSlot(Inventory inv, String itemId) {

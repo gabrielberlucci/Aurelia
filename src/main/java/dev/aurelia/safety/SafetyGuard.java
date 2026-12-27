@@ -145,6 +145,79 @@ public final class SafetyGuard {
     }
 
     /**
+     * Evaluates whether attacking a target entity at {@code (dimension, x, y, z)} is permitted.
+     *
+     * <ol>
+     *   <li>Real players and the companion itself are always hard-denied ({@code protected_player}).</li>
+     *   <li>Entities inside foreign FTB Chunks claims are always hard-denied ({@code foreign_claim}).</li>
+     *   <li>Tamed/owned pets, villagers/wandering traders, player-created iron golems, and custom-named
+     *       mobs require {@code /aurelia trust} or an approved confirmation
+     *       ({@code protected_entity_requires_confirmation}).</li>
+     * </ol>
+     */
+    public SafetyDecision evaluateEntityAttack(
+            String dimension,
+            int x,
+            int y,
+            int z,
+            int entityId,
+            String entityTypeId,
+            boolean isPlayerOrSelf,
+            boolean isTamedOrOwned,
+            boolean isVillagerOrTrader,
+            boolean isPlayerCreatedGolem,
+            boolean hasCustomName,
+            String confirmationId
+    ) {
+        if (isPlayerOrSelf) {
+            return SafetyDecision.hardDeny(
+                    "protected_player",
+                    "Attacking real players or the companion itself is prohibited"
+            );
+        }
+
+        ClaimDecision claim = claimChecker.checkClaim(dimension, x, y, z, false);
+        if (claim != null && !claim.allowed()) {
+            String owner = (claim.ownerName() == null || claim.ownerName().isBlank()) ? "another team" : claim.ownerName();
+            return SafetyDecision.hardDeny(
+                    "foreign_claim",
+                    "Blocked by FTB Chunks claim owned by " + owner + " at (" + x + ", " + y + ", " + z + ")"
+            );
+        }
+
+        String protectedKind = null;
+        if (isTamedOrOwned) {
+            protectedKind = "tamed or owned pet";
+        } else if (isVillagerOrTrader) {
+            protectedKind = "villager or wandering trader";
+        } else if (isPlayerCreatedGolem) {
+            protectedKind = "player-created iron golem";
+        } else if (hasCustomName) {
+            protectedKind = "nametagged mob";
+        }
+
+        if (protectedKind == null) {
+            return SafetyDecision.allow("allowed", "Entity attack permitted");
+        }
+
+        if (trustedModeSupplier.getAsBoolean()) {
+            return SafetyDecision.allow("trusted", "Allowed because /aurelia trust is enabled");
+        }
+
+        String scopeKey = entityScopeKey(dimension, entityId);
+        if (confirmationManager.isApproved(confirmationId, scopeKey)) {
+            return SafetyDecision.allow("confirmed", "Allowed by player confirmation");
+        }
+
+        String typeLabel = (entityTypeId == null || entityTypeId.isBlank()) ? "entity" : entityTypeId;
+        return SafetyDecision.requireConfirmation(
+                "protected_entity_requires_confirmation",
+                "Entity #" + entityId + " (" + typeLabel + ") is a protected " + protectedKind
+                        + ". Enable /aurelia trust on or request confirmation."
+        );
+    }
+
+    /**
      * Evaluates whether spending, consuming, or dropping an item is permitted under the rare-item lock.
      */
     public SafetyDecision evaluateRareItem(String itemId, String rarityName, String confirmationId) {
@@ -220,6 +293,10 @@ public final class SafetyGuard {
 
     public static String itemScopeKey(String itemId) {
         return "item:" + (itemId == null ? "" : itemId.trim().toLowerCase(Locale.ROOT));
+    }
+
+    public static String entityScopeKey(String dimension, int entityId) {
+        return "entity:" + (dimension == null ? "" : dimension) + ":" + entityId;
     }
 
     public ConfirmationManager confirmationManager() {

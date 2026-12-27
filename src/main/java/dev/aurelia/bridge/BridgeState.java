@@ -307,7 +307,52 @@ public final class BridgeState {
     public record MineActionRequest(
             List<BlockPosInput> targets,
             boolean requireTool,
+            String confirmationId,
+            boolean collectDrops
+    ) {
+        public MineActionRequest(
+                List<BlockPosInput> targets,
+                boolean requireTool,
+                String confirmationId
+        ) {
+            this(targets, requireTool, confirmationId, true);
+        }
+    }
+
+    public record PlaceActionRequest(
+            String itemId,
+            BlockPosInput pos,
+            String near,
+            String playerName,
+            String face,
+            boolean pullFromStorage,
             String confirmationId
+    ) {
+    }
+
+    public record AttackActionRequest(
+            Integer entityId,
+            String entityType,
+            double radius,
+            String mode,
+            boolean collectDrops,
+            String confirmationId
+    ) {
+    }
+
+    public record DropActionRequest(
+            String itemId,
+            Integer inventorySlot,
+            Integer count,
+            boolean dropAll,
+            String towardPlayer,
+            String confirmationId
+    ) {
+    }
+
+    public record EatActionRequest(
+            String itemId,
+            Integer inventorySlot
     ) {
     }
 
@@ -680,6 +725,14 @@ public final class BridgeState {
         Map<String, Object> startBoardVehicleAction(BoardVehicleRequest request);
 
         Map<String, Object> startMineAction(MineActionRequest request);
+
+        Map<String, Object> startPlaceAction(PlaceActionRequest request);
+
+        Map<String, Object> startAttackAction(AttackActionRequest request);
+
+        Map<String, Object> dropItem(DropActionRequest request);
+
+        Map<String, Object> startEatAction(EatActionRequest request);
 
         Map<String, Object> startInteractAction(InteractActionRequest request);
 

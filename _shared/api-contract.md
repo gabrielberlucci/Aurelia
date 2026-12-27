@@ -36,6 +36,10 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `POST /action/board_vehicle`
   * `POST /action/teleport` (via `TeleportProvider`)
   * `POST /action/mine`
+  * `POST /action/place`
+  * `POST /action/attack`
+  * `POST /action/drop`
+  * `POST /action/eat`
   * `POST /action/craft`
   * `POST /action/equip`
   * `POST /action/interact`

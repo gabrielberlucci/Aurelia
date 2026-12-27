@@ -2,14 +2,18 @@ package dev.aurelia.player;
 
 import com.mojang.authlib.GameProfile;
 import dev.aurelia.action.ActionRunner;
+import dev.aurelia.action.AttackAction;
 import dev.aurelia.action.BoardVehicleAction;
 import dev.aurelia.action.ContainerTransferAction;
 import dev.aurelia.action.CraftAction;
+import dev.aurelia.action.DropAction;
+import dev.aurelia.action.EatAction;
 import dev.aurelia.action.EquipAction;
 import dev.aurelia.action.FollowAction;
 import dev.aurelia.action.InteractAction;
 import dev.aurelia.action.MineAction;
 import dev.aurelia.action.MoveAction;
+import dev.aurelia.action.PlaceBlockAction;
 import dev.aurelia.action.TeleportAction;
 import dev.aurelia.action.TradeAction;
 import dev.aurelia.adapter.AdapterRegistry;
@@ -150,6 +154,7 @@ public final class CompanionSessionManager {
     private final IntSupplier nearbyScanRadiusSupplier;
     private final BooleanSupplier destructiveDefaultSupplier;
     private final IntSupplier maxScanRadiusSupplier;
+    private final BooleanSupplier preferNewFoodsSupplier;
     private final AutonomyIdleTracker autonomyIdleTracker;
     private final OpportunitySnapshotBuilder opportunitySnapshotBuilder;
     private final SkillStore skillStore;
@@ -466,6 +471,7 @@ public final class CompanionSessionManager {
         this.nearbyScanRadiusSupplier = Objects.requireNonNull(nearbyScanRadiusSupplier, "nearbyScanRadiusSupplier");
         this.destructiveDefaultSupplier = Objects.requireNonNull(destructiveDefaultSupplier, "destructiveDefaultSupplier");
         this.maxScanRadiusSupplier = Objects.requireNonNull(maxScanRadiusSupplier, "maxScanRadiusSupplier");
+        this.preferNewFoodsSupplier = Objects.requireNonNull(preferNewFoodsSupplier, "preferNewFoodsSupplier");
         this.storageNetworkScanRadiusSupplier = Objects.requireNonNull(storageNetworkScanRadiusSupplier, "storageNetworkScanRadiusSupplier");
         this.combatSpellMinManaRatioSupplier = Objects.requireNonNull(combatSpellMinManaRatioSupplier, "combatSpellMinManaRatioSupplier");
         this.jetpackLandingReserveRatioSupplier = Objects.requireNonNull(jetpackLandingReserveRatioSupplier, "jetpackLandingReserveRatioSupplier");
@@ -1362,7 +1368,71 @@ public final class CompanionSessionManager {
                 actionRunner.allocateActionId(),
                 positions,
                 request.requireTool(),
+                request.collectDrops(),
                 request.confirmationId()
+        );
+        return formatActionStart(actionRunner.start(action, companion));
+    }
+
+    /**
+     * Executes {@code POST /action/place}.
+     */
+    public Map<String, Object> startPlaceAction(BridgeState.PlaceActionRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        BlockPos explicitPos = request.pos() != null
+                ? new BlockPos(request.pos().x(), request.pos().y(), request.pos().z())
+                : null;
+        PlaceBlockAction action = new PlaceBlockAction(
+                actionRunner.allocateActionId(),
+                request.itemId(),
+                explicitPos,
+                request.near(),
+                request.playerName(),
+                request.face(),
+                request.pullFromStorage(),
+                request.confirmationId(),
+                unifiedStorageService
+        );
+        return formatActionStart(actionRunner.start(action, companion));
+    }
+
+    /**
+     * Executes {@code POST /action/attack}.
+     */
+    public Map<String, Object> startAttackAction(BridgeState.AttackActionRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        AttackAction action = new AttackAction(
+                actionRunner.allocateActionId(),
+                request.entityId(),
+                request.entityType(),
+                request.radius(),
+                request.mode(),
+                request.collectDrops(),
+                request.confirmationId()
+        );
+        return formatActionStart(actionRunner.start(action, companion));
+    }
+
+    /**
+     * Executes {@code POST /action/drop} synchronously on the server thread.
+     */
+    public Map<String, Object> dropItem(BridgeState.DropActionRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        autonomyIdleTracker.resetIdle();
+        return DropAction.execute(companion, request, safetyGuard);
+    }
+
+    /**
+     * Executes {@code POST /action/eat}.
+     */
+    public Map<String, Object> startEatAction(BridgeState.EatActionRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        EatAction action = new EatAction(
+                actionRunner.allocateActionId(),
+                request.itemId(),
+                request.inventorySlot(),
+                survivalReflexController.foodSelector(),
+                preferNewFoodsSupplier.getAsBoolean()
         );
         return formatActionStart(actionRunner.start(action, companion));
     }
@@ -1482,7 +1552,7 @@ public final class CompanionSessionManager {
      */
     public Map<String, Object> startCraftAction(BridgeState.CraftActionRequest request) {
         SyntheticPlayer companion = requireOnlineCompanion();
-        CraftAction action = new CraftAction(actionRunner.allocateActionId(), request, unifiedStorageService);
+        CraftAction action = new CraftAction(actionRunner.allocateActionId(), request, unifiedStorageService, adapterRegistry);
         return formatActionStart(actionRunner.start(action, companion));
     }
 
