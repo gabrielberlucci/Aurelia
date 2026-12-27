@@ -5,7 +5,7 @@ description: ModList-guarded Iron Jetpacks, Mekanism, Relics, and Draconic Evolu
 cluster: providers-adapters
 universe: live
 status: verified
-verified: 2026-12-27 (m13-wave2-tech-endgame-adapters)
+verified: 2026-12-27 (commit 694f5d5 on main)
 entity: src/main/java/dev/aurelia/adapter/tech/TechAdapterSupport.java
 ---
 

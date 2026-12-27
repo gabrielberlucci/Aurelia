@@ -5,7 +5,7 @@ description: 20 TPS real-attribute melee/ranged/shield/spell combat engine and p
 cluster: engine
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-27 (commit 1dcffde on main)
 entity: src/main/java/dev/aurelia/combat/CombatController.java
 ---
 
@@ -19,11 +19,11 @@ Evaluating real item attributes and enchantments rather than hardcoded vanilla t
 
 ## Shape
 
-- `CombatController` scans threats (`scanThreats`), tracks `recentAttackers` (`RECENT_ATTACKER_TTL_TICKS = 200`), executes melee/bow/crossbow/shield/creeper-dodge/strafe tactics, and invokes `SpellRegistry.tryCastCombatSpell` on cooldown (`SPELL_CAST_COOLDOWN_TICKS = 15`) (`CombatController.java:63-120`).
-- Runs inside `CompanionSessionManager.onServerTick` after `SurvivalReflexController` and before `ActionRunner`, preempting non-combat actions when `combat.active()` is true (`CompanionSessionManager.java:436-447`).
+- `CombatController` scans threats (`scanThreats` with line-of-sight filtering for passive targets), tracks `recentAttackers` (`RECENT_ATTACKER_TTL_TICKS = 200`), executes melee/bow/crossbow/shield/creeper-dodge/strafe tactics guided by pure-Java `CombatTactics` (ranged/melee dead-zone resolution, vertical jump-reach, projectile-immune Wither Phase 2 melee override, target-loss grace and re-engage cooldown hysteresis), and invokes `SpellRegistry.tryCastCombatSpell` on cooldown (`SPELL_CAST_COOLDOWN_TICKS = 15`) (`CombatController.java:63-120`, `CombatTactics.java:7-45`).
+- Runs inside `CompanionSessionManager.onServerTick` after `SurvivalReflexController` and before `ActionRunner`, preempting non-combat actions when `combat.active()` is true and allowing interrupted `FollowAction`s to resume cleanly after combat (`CompanionSessionManager.java:436-447`).
 - `GearEvaluator` scores melee DPS, ranged weapons, and armor pieces from attribute modifiers and enchantment bonuses (also reused by `EquipAction` presets).
 
-Citations: `src/main/java/dev/aurelia/combat/CombatController.java:63-120`, `src/main/java/dev/aurelia/combat/GearEvaluator.java:1-50`, `src/main/java/dev/aurelia/player/CompanionSessionManager.java:423-447`
+Citations: `src/main/java/dev/aurelia/combat/CombatController.java:63-120`, `src/main/java/dev/aurelia/combat/CombatTactics.java:7-45`, `src/main/java/dev/aurelia/combat/GearEvaluator.java:1-50`, `src/main/java/dev/aurelia/player/CompanionSessionManager.java:423-447`
 
 ## Connected to
 
@@ -46,6 +46,6 @@ Citations: `src/main/java/dev/aurelia/combat/CombatController.java:63-120`, `src
 
 ## See
 
-- Controller: [CombatController.java](../../../src/main/java/dev/aurelia/combat/CombatController.java)
+- Controller & Tactics: [CombatController.java](../../../src/main/java/dev/aurelia/combat/CombatController.java), [CombatTactics.java](../../../src/main/java/dev/aurelia/combat/CombatTactics.java)
 - Evaluator: [GearEvaluator.java](../../../src/main/java/dev/aurelia/combat/GearEvaluator.java)
 - Tests: [GearEvaluatorTest.java](../../../src/test/java/dev/aurelia/combat/GearEvaluatorTest.java)

@@ -4,7 +4,7 @@
 - [AdapterRegistry and MuseModAdapter](adapter-registry.md) - ModList-guarded reflective adapter loader, lifecycle broadcaster, and exception-isolated RPC dispatcher (verified)
 - [Backpacks and Curios Adapters](backpacks-and-curios.md) - Curios accessory-slot access plus Sophisticated Backpacks and Traveler's Backpack storage/upgrade providers (verified)
 - [Category Providers and Registries](category-providers.md) - Six live category interfaces/registries (Flight, SkillTree, Spell, Storage, Teleport, UpgradeUi) decoupling engine from mod adapters (verified)
-- [FTB Adapters (Teams, Chunks, and Quests)](ftb-adapters.md) - Automatic FTB Teams party sync, FTB Chunks claim protection, and FTB Quests progression/claim provider (verified)
+- [FTB Adapters (Teams, Chunks, Quests, and Ultimine)](ftb-adapters.md) - Automatic FTB Teams party sync, FTB Chunks claim protection, FTB Quests progression/claim, and FTB Ultimine vein/area provider (verified)
 - [Graves and Waystones Adapters](graves-and-waystones.md) - Corail Tombstone and Corpse death-recovery adapters plus Waystones TeleportProvider adapter (verified)
 - [Wave 2 Storage Network and Magic Adapters](wave2-storage-and-magic.md) - ModList-guarded AE2, Refined Storage, Tom's Simple Storage, Integrated Dynamics, Iron's Spells, and Ars Nouveau adapters (verified)
 - [Wave 2 Tech, Flight, SkillTree, and Endgame Adapters](wave2-tech-and-endgame.md) - ModList-guarded Iron Jetpacks, Mekanism, Relics, and Draconic Evolution adapters with pure-Java support modules (verified)

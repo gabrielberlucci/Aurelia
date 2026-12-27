@@ -5,7 +5,7 @@ description: Highest-priority 20 TPS survival reflexes (lava/drowning/suffocatio
 cluster: engine
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-27 (commit 1dcffde on main)
 entity: src/main/java/dev/aurelia/survival/SurvivalReflexController.java
 ---
 
@@ -19,7 +19,7 @@ Running survival reflexes ahead of both `CombatController` and `ActionRunner` en
 
 ## Shape
 
-- `SurvivalReflexController` runs first in `CompanionSessionManager.onServerTick` (`CompanionSessionManager.java:424-435`), handling lava/fire/drowning/suffocation escape, auto-eating (with reflection-guarded Spice of Life lookup for `solcarrot`, `solvalheim`, `solapplepie`), emergency totem equip, healing/fire-resistance potions, and retreat (`SurvivalReflexController.java:53-120`).
+- `SurvivalReflexController` runs first in `CompanionSessionManager.onServerTick` (`CompanionSessionManager.java:424-435`), handling lava/fire/drowning (gated on real submersion so surface swimming does not spam alerts)/suffocation escape, auto-eating (with reflection-guarded Spice of Life lookup for `solcarrot`, `solvalheim`, `solapplepie`), emergency totem equip, healing/fire-resistance potions, and retreat (`SurvivalReflexController.java:53-120`).
 - Emits throttled survival alerts (`ALERT_THROTTLE_TICKS = 40`) to `BridgeState.eventQueue()` and reports `tookMovementControl()` so `ActionRunner` yields control cleanly.
 - `SurvivalReflexEvaluator` and `FoodSelector` hold pure-Java reflex priority and new-food scoring logic.
 

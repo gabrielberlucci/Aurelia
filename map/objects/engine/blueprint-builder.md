@@ -5,7 +5,7 @@ description: Pure-Java blueprint/schematic parsers (.nbt/.litematic/.schem), BOM
 cluster: engine
 universe: live
 status: verified
-verified: 2026-12-27 (m24-lua-skill-host-api-v2)
+verified: 2026-12-27 (commit 725b009 on main)
 entity: src/main/java/dev/aurelia/builder/BlueprintManager.java
 ---
 

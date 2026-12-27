@@ -5,7 +5,7 @@ description: ModList-guarded reflective adapter loader, lifecycle broadcaster, a
 cluster: providers-adapters
 universe: live
 status: verified
-verified: 2026-12-27 (m13-wave2-tech-endgame-adapters)
+verified: 2026-12-27 (commit 694f5d5 on main)
 entity: src/main/java/dev/aurelia/adapter/AdapterRegistry.java
 ---
 

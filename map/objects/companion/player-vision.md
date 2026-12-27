@@ -5,7 +5,7 @@ description: Pure-Java vision core, optional S2C/C2S vision payloads, and Dist.C
 cluster: companion
 universe: live
 status: verified
-verified: 2026-12-27 (m14-player-vision-and-oss-polish)
+verified: 2026-12-27 (commit 6c3cf20 on main)
 entity: src/main/java/dev/aurelia/vision/VisionCaptureCoordinator.java
 ---
 

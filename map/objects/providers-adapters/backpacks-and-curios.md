@@ -5,7 +5,7 @@ description: Curios accessory-slot access plus Sophisticated Backpacks and Trave
 cluster: providers-adapters
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-27 (commit 1dcffde on main)
 entity: src/main/java/dev/aurelia/adapter/backpack/BackpacksAdapter.java
 ---
 
@@ -20,7 +20,7 @@ Exposing Curios slots via `MuseModAdapter.CuriosAccessProvider` lets both backpa
 ## Shape
 
 - `CuriosAdapter` (`modId = "curios"`): implements `MuseModAdapter.CuriosAccessProvider` (`listCurioSlots`, `equipCurio`, `unequipCurio`) plus `POST /adapters/call` RPC (`CuriosAdapter.java:32-70`).
-- `BackpacksAdapter` (`modId = "sophisticatedbackpacks"`): implements `ProviderAware`, `StorageProvider` (`Tier.BACKPACK`), and `UpgradeUiProvider` (filter/toggle control on `UpgradeHandler`); registers into `storageService` and `upgradeUiRegistry` (`BackpacksAdapter.java:44-80`).
+- `BackpacksAdapter` (`modId = "sophisticatedbackpacks"`): implements `ProviderAware`, `StorageProvider` (`Tier.BACKPACK`, including upgrade-slot exposure for `CompanionInventoryMenu`), and `UpgradeUiProvider` (filter/toggle control on `UpgradeHandler`); registers into `storageService` and `upgradeUiRegistry` (`BackpacksAdapter.java:44-80`).
 - `TravelersBackpackAdapter` (`modId = "travelersbackpack"`): implements `ProviderAware` and `StorageProvider` (`Tier.BACKPACK`, `priority = 40`); registers into `storageService` (`TravelersBackpackAdapter.java:30-70`).
 
 Citations: `src/main/java/dev/aurelia/adapter/curios/CuriosAdapter.java:32-70`, `src/main/java/dev/aurelia/adapter/backpack/BackpacksAdapter.java:44-80`, `src/main/java/dev/aurelia/adapter/backpack/TravelersBackpackAdapter.java:30-70`

@@ -5,7 +5,7 @@ description: Central orchestrator owning the synthetic player lifecycle, 20 TPS 
 cluster: companion
 universe: live
 status: verified
-verified: 2026-12-26 (m10-lua-skill-runtime)
+verified: 2026-12-26 (commit 6c3cf20 on main)
 entity: src/main/java/dev/aurelia/player/CompanionSessionManager.java
 ---
 

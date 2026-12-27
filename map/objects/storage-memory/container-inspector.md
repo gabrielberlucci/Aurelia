@@ -5,7 +5,7 @@ description: Generic AbstractContainerMenu + IItemHandler slot introspection (ma
 cluster: storage-memory
 universe: live
 status: verified
-verified: 2026-12-27 (m23-block-inspection-subhit-menu-builder)
+verified: 2026-12-27 (commit 1dcffde on main)
 entity: src/main/java/dev/aurelia/storage/ContainerInspector.java
 ---
 
@@ -22,7 +22,7 @@ Opening a block's authentic `AbstractContainerMenu` (falling back to NeoForge `I
 - `ContainerInspector.inspect` (6-arg overload delegating with `eventQueue = null`, plus 7-arg overload taking `@Nullable EventQueue`) validates dimension/loaded chunk/FTB Chunks claim (`SafetyGuard`), resolves canonical double-chest position (`BaseChestIndexer.resolveCanonical`), computes an accessible exposed face and standing spot via pure-Java `ContainerAccessResolver` backed by `LocomotionController.createPathGrid(...)`, and opens menu or `IItemHandler` with `mayPlace` probes and `UpgradeUiProvider.Registry` checks.
 - When out of reach or wall-occluded (`move_if_needed=true`, `read_only=false`), `ContainerInspector.inspect` reuses an existing matching `ContainerInspectAction` (`already_navigating: true`, refreshing mutable probe fields) or starts a new idempotent `ContainerInspectAction` that navigates to `stand_pos` and auto-inspects via `inspectInReach(...)` on arrival (emitting `container_inspected` + `action_completed`).
 - `ContainerAccessResolver` evaluates all faces of single and double chests (skipping internal shared faces), checks unobstructed `PathGrid` eye-to-face line-of-sight, prefers exposed horizontal/front faces, and feeds both `tryOpenMenuViaBlockInteraction` and `ContainerTransferAction` instead of hardcoded `Direction.UP` / solid centers.
-- Enforces `SURVIVAL_REACH = 4.5`, `MAX_MOVE_IF_NEEDED_DISTANCE = 64.0`, and `MAX_TRANSFER_COUNT = 2304`; pairs with `ContainerTransferAction` for `POST /container/transfer` (`deposit`, `withdraw`, `install_upgrade`).
+- Enforces `SURVIVAL_REACH = 4.5`, `MAX_MOVE_IF_NEEDED_DISTANCE = 64.0`, and `MAX_TRANSFER_COUNT = 2304`; pairs with `ContainerTransferAction` and pure-Java `ContainerTransferContract` for lossless `POST /container/transfer` (`deposit`, `withdraw`, `install_upgrade`) with explicit partial/full semantics, and uses `PlayerContextContainerClassifier` to fall back to `useWithoutItem` for player-context containers like Lootr.
 - `SlotClassifier` is pure Java (tested offline by `SlotClassifierTest`) and classifies slot roles (`input`, `fuel`, `output`, `upgrade`, `storage`, etc.) from slot class names, stack limits, and probe results.
 - `ContainerInspector.clickMenuButton` serves `POST /container/click_button` (alive companion, reach `<= 4.5`, `SafetyGuard` `BlockOperation.INTERACT`, `button_id` in `0..1024`), snapshots `AbstractContainerMenu` `DataSlot` integers (`readContainerDataSnapshot`) and slot fingerprints before/after `clickMenuButton`, and always closes the menu in `finally`.
 - `BlockInspector` + pure-Java `BlockInspectionSupport` serve `POST /world/inspect_block` (loaded blocks within `<= 64` blocks, `BlockState` properties, per-face Energy/Fluid/Item capabilities across `center` + 6 faces, in-reach `DataSlot` snapshot, and opt-in bounded read-only NBT capped at depth 4 / list 16 / keys 32 / string 160 / 8192 bytes).
@@ -58,5 +58,5 @@ Citations: `src/main/java/dev/aurelia/storage/ContainerInspector.java`, `src/mai
 - Classifier: [SlotClassifier.java](../../../src/main/java/dev/aurelia/storage/SlotClassifier.java)
 - Access Resolver: [ContainerAccessResolver.java](../../../src/main/java/dev/aurelia/storage/ContainerAccessResolver.java)
 - Inspect Action: [ContainerInspectAction.java](../../../src/main/java/dev/aurelia/action/ContainerInspectAction.java)
-- Transfer Action: [ContainerTransferAction.java](../../../src/main/java/dev/aurelia/action/ContainerTransferAction.java)
+- Transfer Action & Contract: [ContainerTransferAction.java](../../../src/main/java/dev/aurelia/action/ContainerTransferAction.java), [ContainerTransferContract.java](../../../src/main/java/dev/aurelia/storage/ContainerTransferContract.java), [PlayerContextContainerClassifier.java](../../../src/main/java/dev/aurelia/storage/PlayerContextContainerClassifier.java)
 - Tests: [SlotClassifierTest.java](../../../src/test/java/dev/aurelia/storage/SlotClassifierTest.java), [ContainerAccessResolverTest.java](../../../src/test/java/dev/aurelia/storage/ContainerAccessResolverTest.java)

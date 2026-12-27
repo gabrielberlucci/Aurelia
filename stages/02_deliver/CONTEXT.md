@@ -21,8 +21,9 @@ Do NOT load: unrelated milestones, `_archive/`, or `_shared/` files not cited by
    `python -I _tools/links.py`
 4. Write `milestones/{id}/check.md` with its first line literally `pass` or `fail: <why>`, followed by commands run and key output. If `fail`, fix the issue or stop here without moving to review.
 5. On `pass`, write `milestones/{id}/summary.md` using `_templates/summary.md` (what changed, files touched, verification results, open follow-ups).
-6. Set `status: review` in `milestones/{id}/CONTEXT.md`, refresh indexes, and confirm links still pass:
-   `python -I _tools/index.py _shared milestones && python -I _tools/links.py`
+6. If the milestone added or reshaped live subsystems, update the affected card(s) under `map/` (refreshing `verified: YYYY-MM-DD (commit <short-sha> on <branch>)`) and `map/CONTEXT.md` if route/milestone counts changed.
+7. Set `status: review` in `milestones/{id}/CONTEXT.md`, refresh indexes (including `map/` if touched), and confirm links still pass:
+   `python -I _tools/index.py _shared milestones map/objects/core map/objects/companion map/objects/engine map/objects/storage-memory map/objects/providers-adapters map/processes && python -I _tools/links.py`
 
 ## Outputs
 

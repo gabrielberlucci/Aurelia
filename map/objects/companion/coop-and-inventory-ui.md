@@ -1,11 +1,11 @@
 ---
 type: object
 title: Co-op Presence and Inventory UI
-description: Smart bed sleeping, item pickup, right-click inventory/backpack handoff menu, expressions, and status sync
+description: Smart bed sleeping, item pickup, tabbed companion inventory/armor/backpack/curios menu, expressions, and status sync
 cluster: companion
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-27 (commit 1dcffde on main)
 entity: src/main/java/dev/aurelia/player/CompanionCoopHandler.java
 ---
 
@@ -21,9 +21,9 @@ Handling social/QoL behaviors locally at 20 TPS (greeting double-crouch, turning
 
 - `CompanionCoopHandler` manages greeting animation (`GREETING_TOTAL_TICKS = 22`), transient status pulses (`idle`, `thinking...`, `chatting`, `sleeping`, plus action/combat/survival statuses) synced via `StatusSyncPayload`, dropped item pickup, and smart bed sleeping (`CompanionCoopHandler.java:46-130`).
 - Integrates optionally with `UnifiedStorageService` (`setUnifiedStorageService`) so right-click handoff can expose equipped backpack slots alongside Muse's vanilla inventory.
-- `CompanionInventoryMenu` extends `AbstractContainerMenu` to let a real player directly transfer items with Muse's live inventory container.
+- `CompanionInventoryMenu` (registered via `AureliaMenus.COMPANION_INVENTORY`) extends `AbstractContainerMenu` with tabbed views (`INVENTORY`, `ARMOR`, `BACKPACK`, `CURIOS`), exposing Muse's live inventory, armor/offhand, equipped backpack + upgrade slots, and dynamic Curios slots; rendered on Aurelia clients by `CompanionInventoryScreen`.
 
-Citations: `src/main/java/dev/aurelia/player/CompanionCoopHandler.java:46-130`, `src/main/java/dev/aurelia/player/CompanionInventoryMenu.java:1-50`
+Citations: `src/main/java/dev/aurelia/player/CompanionCoopHandler.java:46-130`, `src/main/java/dev/aurelia/player/CompanionInventoryMenu.java:1-50`, `src/main/java/dev/aurelia/player/AureliaMenus.java:13-22`, `src/main/java/dev/aurelia/client/CompanionInventoryScreen.java:29-60`
 
 ## Connected to
 
@@ -47,4 +47,5 @@ Citations: `src/main/java/dev/aurelia/player/CompanionCoopHandler.java:46-130`, 
 ## See
 
 - Co-op Handler: [CompanionCoopHandler.java](../../../src/main/java/dev/aurelia/player/CompanionCoopHandler.java)
-- Inventory Menu: [CompanionInventoryMenu.java](../../../src/main/java/dev/aurelia/player/CompanionInventoryMenu.java)
+- Inventory Menu & Registration: [CompanionInventoryMenu.java](../../../src/main/java/dev/aurelia/player/CompanionInventoryMenu.java), [AureliaMenus.java](../../../src/main/java/dev/aurelia/player/AureliaMenus.java)
+- Client Screen: [CompanionInventoryScreen.java](../../../src/main/java/dev/aurelia/client/CompanionInventoryScreen.java)

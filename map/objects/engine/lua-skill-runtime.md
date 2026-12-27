@@ -5,7 +5,7 @@ description: Sandboxed Cobalt Lua 5.2 tick-sliced skill runtime, static validato
 cluster: engine
 universe: live
 status: verified
-verified: 2026-12-27 (m24-lua-skill-host-api-v2)
+verified: 2026-12-27 (commit 725b009 on main)
 entity: src/main/java/dev/aurelia/skills/LuaSandboxEngine.java
 ---
 

@@ -5,7 +5,7 @@ description: ModList-guarded AE2, Refined Storage, Tom's Simple Storage, Integra
 cluster: providers-adapters
 universe: live
 status: verified
-verified: 2026-12-26 (m12-wave2-storage-magic-adapters)
+verified: 2026-12-26 (commit 5b69fb4 on main)
 entity: src/main/java/dev/aurelia/adapter/storage/StorageNetworkSupport.java
 ---
 

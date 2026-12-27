@@ -5,7 +5,7 @@ description: Capabilities.ItemHandler chest indexer with double-chest canonicali
 cluster: storage-memory
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-27 (commit 1dcffde on main)
 entity: src/main/java/dev/aurelia/storage/BaseChestIndexer.java
 ---
 
@@ -21,7 +21,7 @@ Canonicalizing double chests to deterministic `(x, y, z)` primary coordinates pr
 
 - `resolveCanonical(level, pos)` pairs both halves of a non-`SINGLE` `ChestBlock` in deterministic coordinate order (`BaseChestIndexer.java:39-65`).
 - `hasItemHandler(level, pos)` checks `Capabilities.ItemHandler.BLOCK` on loaded chunks (`BaseChestIndexer.java:70-72`).
-- `indexPosition` and `indexPositionNoSave` upsert container snapshots into `WorldMemoryStore` or prune stale entries if the `IItemHandler` disappeared (`BaseChestIndexer.java:78-100`).
+- `indexPosition` and `indexPositionNoSave` upsert container snapshots into `WorldMemoryStore` or prune stale entries if the `IItemHandler` disappeared (`BaseChestIndexer.java:78-100`), skipping player-context containers classified by `PlayerContextContainerClassifier` (e.g., Lootr chests that open via `useWithoutItem`).
 
 Citations: `src/main/java/dev/aurelia/storage/BaseChestIndexer.java:31-100`
 
@@ -46,4 +46,4 @@ Citations: `src/main/java/dev/aurelia/storage/BaseChestIndexer.java:31-100`
 
 ## See
 
-- Source: [BaseChestIndexer.java](../../../src/main/java/dev/aurelia/storage/BaseChestIndexer.java)
+- Source: [BaseChestIndexer.java](../../../src/main/java/dev/aurelia/storage/BaseChestIndexer.java), [PlayerContextContainerClassifier.java](../../../src/main/java/dev/aurelia/storage/PlayerContextContainerClassifier.java)

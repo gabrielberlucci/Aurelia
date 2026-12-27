@@ -28,4 +28,4 @@ Catalog of first-order impact groups. Open only the listed cards before touching
 
 Checked with the owner on `2026-12-26`:
 - **None active in development.** No external repos, cron jobs, or automation scripts currently hardcode absolute paths into this tree.
-- **Planned future consumer:** Muse Cloud App Custom Connector (`muse.ai`) via Tailscale Funnel will consume `GET /openapi.yaml` (`src/main/resources/openapi/aurelia-openapi.yaml`) and `GET /events/wait` once deployed. Record concrete connector dependencies here when production deployment begins.
+- **Planned future consumer:** Muse Cloud App Custom Connector (`muse.ai`) via Tailscale Serve (or Funnel) will consume `GET /openapi.yaml` (`src/main/resources/openapi/aurelia-openapi.yaml`) and `GET /events/wait` once deployed. Record concrete connector dependencies here when production deployment begins.

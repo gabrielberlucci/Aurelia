@@ -5,7 +5,7 @@ description: Server-safe NeoForge entrypoint wiring events, config, session mana
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-26 (m10-lua-skill-runtime)
+verified: 2026-12-26 (commit 15f4b69 on main)
 entity: src/main/java/dev/aurelia/AureliaMod.java
 ---
 

@@ -5,7 +5,7 @@ description: Pure-Java shared runtime state, WorldOperations contract, and long-
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-27 (m23-block-inspection-subhit-menu-builder)
+verified: 2026-12-27 (commit 1dcffde on main)
 entity: src/main/java/dev/aurelia/bridge/BridgeState.java
 ---
 
@@ -19,7 +19,7 @@ Keeping `BridgeState` and `EventQueue` free of Minecraft classes allows `BrainBr
 
 ## Shape
 
-- `BridgeState` holds atomic flags/refs: `autonomyMode` (`off`/`assist`/`partner`), `serverRunning`, `companionOnline`, `worldPaused`, `trustedMode`, `bindAddress`, `activeActionSummary`, `latestOpportunitySnapshot`, and `snapshotUnread` (`BridgeState.java:20-185`). Switching away from `partner` clears cached snapshots; toggling `trustedMode` re-applies `OpportunityPolicy` live.
+- `BridgeState` holds atomic flags/refs: `autonomyMode` (`off`/`assist`/`partner`), `serverRunning`, `companionOnline`, `worldPaused`, `trustedMode`, `bindAddress`, `activeActionSummary`, `latestOpportunitySnapshot` (containing `OpportunityItem` entries), and `snapshotUnread` (`BridgeState.java:20-185`). Switching away from `partner` clears cached snapshots; toggling `trustedMode` re-applies `OpportunityPolicy` live.
 - Declares all request/result DTO records (including `BlockInspectRequest`, `ContainerClickButtonRequest`, `hitOffset` on `InteractActionRequest`, `/knowledge/*`, `QuestClaimRequest`, `SkillSaveRequest`, `SkillListRequest`, `SkillRunRequest`, `BuildBlueprintCreateRequest`, `BuildSchematicUploadRequest`, `BuildBomRequest`, `BuildPreviewRequest`, `BuildExecuteRequest`, `VisionCaptureRequest`, and `skill_state` mutations) and the `WorldOperations` interface (including `inspectBlock`, `clickContainerButton`, `/quests/*`, `/skills/*`, `/build/*`, async `CompletableFuture` `requestPlayerViewCapture`, and `buildOpportunitySnapshot`).
 - `EventQueue` maintains a bounded FIFO ring buffer (`DEFAULT_CAPACITY = 500`) with monotonic `nextEventId` and `ReentrantLock`/`Condition` wake-up for `waitForEvents(sinceId, timeout)` (`EventQueue.java:20-90`), carrying compact metadata events such as `player_view_shared` (no raw base64 payloads).
 
@@ -48,5 +48,5 @@ Citations: `src/main/java/dev/aurelia/bridge/BridgeState.java:18-175`, `src/main
 ## See
 
 - Source: [BridgeState.java](../../../src/main/java/dev/aurelia/bridge/BridgeState.java)
-- Queue: [EventQueue.java](../../../src/main/java/dev/aurelia/bridge/EventQueue.java)
+- Queue & Autonomy DTO: [EventQueue.java](../../../src/main/java/dev/aurelia/bridge/EventQueue.java), [OpportunityItem.java](../../../src/main/java/dev/aurelia/autonomy/OpportunityItem.java)
 - Tests: [EventQueueTest.java](../../../src/test/java/dev/aurelia/bridge/EventQueueTest.java)

@@ -5,7 +5,7 @@ description: Async background modpack indexer with SHA-256 disk cache, recipes/t
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-26 (m08-modpack-knowledge-indexer)
+verified: 2026-12-26 (commit 6c3cf20 on main)
 entity: src/main/java/dev/aurelia/knowledge/ModpackKnowledgeService.java
 ---
 

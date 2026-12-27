@@ -6,9 +6,9 @@ One job: orient cold agents on what exists in code today (`live`), what is histo
 
 | Universe | Scope in this repo | Rule |
 |---|---|---|
-| **live** | `src/main/java/dev/aurelia/**`, `src/test/java/dev/aurelia/**`, `src/main/resources/openapi/aurelia-openapi.yaml` (`1.0.0`, 46 routes), `src/main/resources/aurelia.mixins.json`, `src/main/resources/assets/aurelia/lang/en_us.json`, `src/main/templates/META-INF/neoforge.mods.toml`, `README.md`, `CONTRIBUTING.md`, `LICENSE`, `milestones/m00..m14` | In force. All Phase 0–5 subsystems and Wave 1–2 adapters are implemented and verified. |
+| **live** | `src/main/java/dev/aurelia/**`, `src/test/java/dev/aurelia/**`, `src/main/resources/openapi/aurelia-openapi.yaml` (`1.5.0`, 58 routes), `src/main/resources/aurelia.mixins.json`, `src/main/resources/assets/aurelia/lang/en_us.json`, `src/main/templates/META-INF/neoforge.mods.toml`, `README.md`, `CONTRIBUTING.md`, `LICENSE`, `milestones/m00..m24` | In force. All Phase 0–5 subsystems, Wave 1–2 adapters, post-v1.0 engine/control milestones (`m15`–`m24`), and tabbed companion inventory UI are implemented and verified. |
 | **leftover** | `poc/` (`m00-bridge-poc` Python mock server + Lua/JS sandbox benchmark), `_archive/ARCHITECTURE-original.md` | Historical Phase 0 / archived material. Touch only if explicitly in scope. |
-| **ghost** | *(none)* — All roadmap items in `_shared/` through Phase 5 (`m14`) are live in `src/`. | Add new future items here only before implementation begins. |
+| **ghost** | *(none)* — All roadmap items in `_shared/` and milestones `m00`–`m24` are live in `src/`. | Add new future items here only before implementation begins. |
 
 ## How to walk
 

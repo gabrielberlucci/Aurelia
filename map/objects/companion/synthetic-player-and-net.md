@@ -5,7 +5,7 @@ description: Carpet-style ServerPlayer with fake EmbeddedChannel connection and 
 cluster: companion
 universe: live
 status: verified
-verified: 2026-12-27 (m22-fine-grained-control-verbs-and-rescue)
+verified: 2026-12-27 (commit a1a4de1 on main)
 entity: src/main/java/dev/aurelia/player/SyntheticPlayer.java
 ---
 

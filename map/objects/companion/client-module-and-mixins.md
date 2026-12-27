@@ -5,7 +5,7 @@ description: Dist-isolated client entrypoint, optional S2C/C2S payloads, skin ca
 cluster: companion
 universe: live
 status: verified
-verified: 2026-12-27 (m14-player-vision-and-oss-polish)
+verified: 2026-12-27 (commit 1dcffde on main)
 entity: src/main/java/dev/aurelia/client/AureliaClientMod.java
 ---
 
@@ -19,7 +19,7 @@ Registering optional S2C channels (`event.registrar("1").optional()`) and decoup
 
 ## Shape
 
-- `AureliaClientMod` registers `AureliaClientConfig.SPEC`, installs `CompanionSkinCache`, `AntiPauseHandler`, `CompanionHudOverlay` (including the transient vision capture pill), `ClientKnowledgeBridge`, `GhostPreviewRenderer` (`RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS`), and `ClientVisionCapture` (`RegisterKeyMappingsEvent` + `ClientTickEvent.Post`) listeners, and clears client caches (including active ghost previews and vision cooldowns) on logout.
+- `AureliaClientMod` registers `AureliaClientConfig.SPEC`, binds `CompanionInventoryScreen` to `AureliaMenus.COMPANION_INVENTORY`, installs `CompanionSkinCache`, `AntiPauseHandler`, `CompanionHudOverlay` (including the transient vision capture pill and vanilla HUD icons/XP level), `ClientKnowledgeBridge`, `GhostPreviewRenderer` (`RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS`), and `ClientVisionCapture` (`RegisterKeyMappingsEvent` + `ClientTickEvent.Post`) listeners, and clears client caches (including active ghost previews and vision cooldowns) on logout.
 - `AureliaPayloads` registers optional `playToClient` channels for `IdentitySyncPayload`, `StatusSyncPayload`, `GhostPreviewPayload` (chunked gzipped translucent ghost block previews), and `VisionCaptureRequestPayload` (on-demand framebuffer capture), plus optional `playToServer` channels `KnowledgeClientSyncPayload` (capped gzipped chunks for reflection-guarded EMI/JEI recipes and `BlockColors`/resource-pack tints) and `VisionCaptureResponsePayload` (chunked JPEG/PNG frames or structured errors), skipping `SyntheticPlayer` and clients lacking the channel.
 - `aurelia.mixins.json` wires 1 common mixin (`SleepStatusMixin`: excludes awake `SyntheticPlayer` from blocking night skip, `SleepStatusMixin.java:17-41`) and 3 client mixins (`MinecraftAntiPauseMixin`, `AbstractClientPlayerSkinMixin`, `PlayerInfoSkinMixin`).
 
@@ -27,7 +27,7 @@ Citations: `src/main/java/dev/aurelia/client/AureliaClientMod.java:20-50`, `src/
 
 ## Connected to
 
-- **owns:** `CompanionSkinCache`, `CompanionHudOverlay`, `AntiPauseHandler`, `ClientKnowledgeBridge`, `GhostPreviewRenderer`, `ClientVisionCapture`, `IdentitySyncPayload`, `StatusSyncPayload`, `GhostPreviewPayload`, `KnowledgeClientSyncPayload`, `VisionCaptureRequestPayload`, `VisionCaptureResponsePayload`, 4 mixins
+- **owns:** `CompanionInventoryScreen`, `CompanionSkinCache`, `CompanionHudOverlay`, `AntiPauseHandler`, `ClientKnowledgeBridge`, `GhostPreviewRenderer`, `ClientVisionCapture`, `IdentitySyncPayload`, `StatusSyncPayload`, `GhostPreviewPayload`, `KnowledgeClientSyncPayload`, `VisionCaptureRequestPayload`, `VisionCaptureResponsePayload`, 4 mixins
 - **owned-by:** NeoForge client mod loader (`@Mod(value = "aurelia", dist = Dist.CLIENT)`) and Mixin subsystem
 - **joins:** [AureliaMod](../core/aurelia-mod.md) (`onRegisterPayloadHandlers`, `onClientPauseStateChanged`), [IdentityStore](identity-store.md), [Co-op Presence and Inventory UI](coop-and-inventory-ui.md)
 - **looks-like-but-is-not:** Dedicated-server core (`AureliaMod` must never import any `dev.aurelia.client.*` class)
@@ -46,6 +46,6 @@ Citations: `src/main/java/dev/aurelia/client/AureliaClientMod.java:20-50`, `src/
 
 ## See
 
-- Client Entry: [AureliaClientMod.java](../../../src/main/java/dev/aurelia/client/AureliaClientMod.java)
+- Client Entry & Screen: [AureliaClientMod.java](../../../src/main/java/dev/aurelia/client/AureliaClientMod.java), [CompanionInventoryScreen.java](../../../src/main/java/dev/aurelia/client/CompanionInventoryScreen.java)
 - Payloads: [AureliaPayloads.java](../../../src/main/java/dev/aurelia/network/AureliaPayloads.java)
 - Mixins: [aurelia.mixins.json](../../../src/main/resources/aurelia.mixins.json), [SleepStatusMixin.java](../../../src/main/java/dev/aurelia/mixin/SleepStatusMixin.java)

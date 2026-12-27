@@ -2,7 +2,7 @@
 # Companion
 
 - [Client Module, Payloads, and Mixins](client-module-and-mixins.md) - Dist-isolated client entrypoint, optional S2C/C2S payloads, skin cache, HUD overlay, anti-pause, knowledge bridge, and 4 mixins (verified)
-- [Co-op Presence and Inventory UI](coop-and-inventory-ui.md) - Smart bed sleeping, item pickup, right-click inventory/backpack handoff menu, expressions, and status sync (verified)
+- [Co-op Presence and Inventory UI](coop-and-inventory-ui.md) - Smart bed sleeping, item pickup, tabbed companion inventory/armor/backpack/curios menu, expressions, and status sync (verified)
 - [IdentityStore and Validator](identity-store.md) - Immutable-UUID profile persistence in config/muse_identity.json and PATCH /identity validation (verified)
 - [Player Framebuffer Vision](player-vision.md) - Pure-Java vision core, optional S2C/C2S vision payloads, and Dist.CLIENT framebuffer capture with HUD indicator and hotkey (verified)
 - [CompanionSessionManager](session-manager.md) - Central orchestrator owning the synthetic player lifecycle, 20 TPS tick loop, and subsystem wiring (verified)

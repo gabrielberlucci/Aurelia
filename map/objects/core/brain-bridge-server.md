@@ -5,7 +5,7 @@ description: Embedded JDK 21 virtual-thread HTTP/OpenAPI server exposing 59 rout
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-27 (m23-block-inspection-subhit-menu-builder)
+verified: 2026-12-27 (commit 6ccffc8 on main)
 entity: src/main/java/dev/aurelia/bridge/BrainBridgeServer.java
 ---
 

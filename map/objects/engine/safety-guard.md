@@ -5,7 +5,7 @@ description: Three-tier safety policy (foreign FTB claims hard-deny, player/func
 cluster: engine
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-27 (commit 1dcffde on main)
 entity: src/main/java/dev/aurelia/safety/SafetyGuard.java
 ---
 
@@ -21,9 +21,10 @@ Enforcing foreign-claim hard denials inside `SafetyGuard` ensures `/aurelia trus
 
 - `SafetyGuard.evaluateBlock` checks in order: (1) foreign FTB Chunks claim via `ClaimChecker` -> **hard deny** (never bypassed by trust or confirmation), (2) `INTERACT` on unclaimed/allied -> allow, (3) `PlayerBlockTracker` or functional/`BlockEntity` block -> requires `/aurelia trust` or approved `confirmationId` (`SafetyGuard.java:63-130`). Rare-item checks mirror the trust-or-confirmation gate (`RARE_RARITY_NAMES`, `SAFETY_RARE_ITEMS`).
 - `ConfirmationManager` issues short IDs (`c1`, `c2`, ...), publishes `safety_confirmation_requested`, resolves via `/aurelia confirm`/`deny` or direct chat replies (`yes`/`no`), expires pending prompts on tick, and grants 300s (`APPROVAL_GRANT_TTL_SECONDS`) scoped approvals (`ConfirmationManager.java:24-100`).
-- `PlayerBlockTracker` persists up to `200_000` packed `BlockPos` longs per dimension in `SavedData` (`aurelia_player_blocks`), updated by `AureliaMod.onBlockPlaced` / `onBlockBroken` (`PlayerBlockTracker.java:16-79`).
+- `PlayerBlockTracker` persists up to `200_000` packed `BlockPos` longs per dimension in `SavedData` (`aurelia_player_blocks`), updated by `AureliaMod.onBlockPlaced` / `onBlockBroken` (`PlayerBlockTracker.java:16-79`), while `AureliaWorldState` persists operator runtime flags (`/aurelia trust`) on the Overworld in `aurelia_world_state` (`AureliaWorldState.java:12-50`).
+- `RescuePolicy` is a pure-Java safeguard evaluator for `POST /action/rescue`, enforcing alive-only, combat-lock, cooldown, and verified stuck-freshness (`STUCK_EVENT_FRESHNESS_MS = 60_000`) or owner confirmation/trust (`RescuePolicy.java:11-45`).
 
-Citations: `src/main/java/dev/aurelia/safety/SafetyGuard.java:19-130`, `src/main/java/dev/aurelia/safety/ConfirmationManager.java:22-100`, `src/main/java/dev/aurelia/safety/PlayerBlockTracker.java:16-79`
+Citations: `src/main/java/dev/aurelia/safety/SafetyGuard.java:19-130`, `src/main/java/dev/aurelia/safety/ConfirmationManager.java:22-100`, `src/main/java/dev/aurelia/safety/PlayerBlockTracker.java:16-79`, `src/main/java/dev/aurelia/safety/AureliaWorldState.java:12-50`, `src/main/java/dev/aurelia/safety/RescuePolicy.java:11-45`
 
 ## Connected to
 
@@ -49,5 +50,6 @@ Citations: `src/main/java/dev/aurelia/safety/SafetyGuard.java:19-130`, `src/main
 
 - Guard: [SafetyGuard.java](../../../src/main/java/dev/aurelia/safety/SafetyGuard.java)
 - Confirmations: [ConfirmationManager.java](../../../src/main/java/dev/aurelia/safety/ConfirmationManager.java)
-- Block Tracker: [PlayerBlockTracker.java](../../../src/main/java/dev/aurelia/safety/PlayerBlockTracker.java)
+- Block Tracker & World State: [PlayerBlockTracker.java](../../../src/main/java/dev/aurelia/safety/PlayerBlockTracker.java), [AureliaWorldState.java](../../../src/main/java/dev/aurelia/safety/AureliaWorldState.java)
+- Rescue Policy: [RescuePolicy.java](../../../src/main/java/dev/aurelia/safety/RescuePolicy.java)
 - Tests: [SafetyGuardTest.java](../../../src/test/java/dev/aurelia/safety/SafetyGuardTest.java)
