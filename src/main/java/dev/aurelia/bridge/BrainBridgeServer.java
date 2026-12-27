@@ -61,7 +61,7 @@ public final class BrainBridgeServer implements AutoCloseable {
     private static final Set<String> VALID_SPELL_MODES = Set.of("cast", "list");
     private static final Set<String> VALID_TELEPORT_MODES = Set.of("list", "teleport");
     private static final Set<String> VALID_MEMORY_SECTIONS = Set.of(
-            "all", "base_center", "waypoints", "chests", "death_history", "notes", "skill_state"
+            "all", "base_center", "waypoints", "chests", "death_history", "notes", "skill_state", "storage_terminals"
     );
     private static final Set<String> VALID_MEMORY_ACTIONS = Set.of(
             "set_base_center", "clear_base_center",

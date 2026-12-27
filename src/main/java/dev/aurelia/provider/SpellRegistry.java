@@ -5,8 +5,11 @@ import net.minecraft.world.entity.Entity;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -82,6 +85,32 @@ public final class SpellRegistry {
             }
         }
         return List.copyOf(result);
+    }
+
+    /**
+     * Reads current mana ratio {@code [0.0, 1.0]} from all registered providers (or a single
+     * requested provider), isolating any provider exceptions.
+     */
+    public Map<String, Double> manaRatios(SyntheticPlayer player, @Nullable String providerId) {
+        if (providers.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Double> result = new LinkedHashMap<>();
+        for (SpellProvider provider : providers) {
+            if (providerId != null && !providerId.isBlank() && !provider.id().equals(providerId.trim())) {
+                continue;
+            }
+            try {
+                double ratio = provider.manaRatio(player);
+                if (Double.isFinite(ratio)) {
+                    double clamped = Math.clamp(ratio, 0.0, 1.0);
+                    result.put(provider.id(), Math.round(clamped * 100.0) / 100.0);
+                }
+            } catch (Throwable t) {
+                LOGGER.log(Level.WARNING, "SpellProvider '" + provider.id() + "' threw during manaRatio; isolating failure", t);
+            }
+        }
+        return Collections.unmodifiableMap(result);
     }
 
     /**

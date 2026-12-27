@@ -78,6 +78,9 @@ public final class AureliaConfig {
     public static final ModConfigSpec.BooleanValue BUILDER_REQUIRE_PREVIEW_CONFIRMATION;
     public static final ModConfigSpec.DoubleValue BUILDER_RESTOCK_MAX_DISTANCE;
 
+    public static final ModConfigSpec.IntValue ADAPTERS_STORAGE_NETWORK_SCAN_RADIUS;
+    public static final ModConfigSpec.DoubleValue ADAPTERS_COMBAT_SPELL_MIN_MANA_RATIO;
+
     public static final ModConfigSpec SPEC;
 
     static {
@@ -277,6 +280,18 @@ public final class AureliaConfig {
 
         BUILDER.pop();
 
+        BUILDER.push("adapters");
+
+        ADAPTERS_STORAGE_NETWORK_SCAN_RADIUS = BUILDER
+                .comment("Loaded-chunk scan radius around companion and base_center when discovering storage network access blocks.")
+                .defineInRange("storageNetworkScanRadius", 24, 4, 64);
+
+        ADAPTERS_COMBAT_SPELL_MIN_MANA_RATIO = BUILDER
+                .comment("Minimum mana ratio threshold (0.0-1.0) for non-emergency autonomous combat spellcasting.")
+                .defineInRange("combatSpellMinManaRatio", 0.20, 0.0, 1.0);
+
+        BUILDER.pop();
+
         SPEC = BUILDER.build();
     }
 
@@ -444,5 +459,13 @@ public final class AureliaConfig {
 
     public static double resolvedBuilderRestockMaxDistance() {
         return Math.clamp(BUILDER_RESTOCK_MAX_DISTANCE.get(), 8.0, 128.0);
+    }
+
+    public static int resolvedStorageNetworkScanRadius() {
+        return Math.clamp(ADAPTERS_STORAGE_NETWORK_SCAN_RADIUS.get(), 4, 64);
+    }
+
+    public static double resolvedCombatSpellMinManaRatio() {
+        return Math.clamp(ADAPTERS_COMBAT_SPELL_MIN_MANA_RATIO.get(), 0.0, 1.0);
     }
 }

@@ -5,7 +5,7 @@ description: Five live category interfaces/registries (Flight, Spell, Storage, T
 cluster: providers-adapters
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-26 (m12-wave2-storage-magic-adapters)
 entity: src/main/java/dev/aurelia/provider/FlightHierarchy.java
 ---
 
@@ -20,9 +20,9 @@ Coding `LocomotionController`, `CombatController`, `UnifiedStorageService`, `Tel
 ## Shape
 
 - **Flight (`FlightProvider` + `FlightHierarchy`):** priority order `CreativeFlightProvider (100)` -> future jetpack slot (`75`, `ghost`) -> `ElytraFlightProvider (50)` -> `ScaffoldingFlightProvider (10)` (`FlightHierarchy.java:36-62`).
-- **Spells (`SpellProvider` + `SpellRegistry`):** exception-isolated registry for `CombatController` and `POST /action/cast_spell`; returns structured `no_spell_provider` until Wave 2 magic adapters register (`SpellRegistry.java:21-100`).
+- **Spells (`SpellProvider` + `SpellRegistry`):** exception-isolated registry for `CombatController` and `POST /action/cast_spell` (with `mana_by_provider` in `mode: "list"`), joined by `IronsSpellsAdapter` (`priority = 80`) and `ArsNouveauAdapter` (`priority = 70`); returns structured `no_spell_provider` when no magic adapter is loaded (`SpellRegistry.java`).
 - **Teleport (`TeleportProvider` + `TeleportRegistry` + `NativeTeleportProvider`):** priority-sorted, exception-isolated registry pre-loaded with `NativeTeleportProvider` (Ender Pearl, Chorus Fruit, warp items) and joined by `WaystonesAdapter` (`priority = 50`) (`TeleportRegistry.java:21-110`, `CompanionSessionManager.java:181-182`).
-- **Storage (`StorageProvider`):** registered inside `UnifiedStorageService` with tiers `BACKPACK` / `NETWORK`.
+- **Storage (`StorageProvider`):** registered inside `UnifiedStorageService` with tiers `BACKPACK` (Wave 1 backpacks) and `NETWORK` (`ae2`, `refinedstorage`, `toms_storage`, `integrateddynamics`).
 - **Upgrade UI (`UpgradeUiProvider` + `UpgradeUiProvider.Registry`):** registered on `CompanionSessionManager` for proprietary upgrade screens (`BackpacksAdapter`).
 
 Citations: `src/main/java/dev/aurelia/provider/FlightHierarchy.java:36-85`, `src/main/java/dev/aurelia/provider/SpellRegistry.java:21-100`, `src/main/java/dev/aurelia/provider/TeleportRegistry.java:21-110`

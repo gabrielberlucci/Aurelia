@@ -155,7 +155,9 @@ public final class AureliaMod {
                 AureliaConfig::resolvedBuilderPlaceCooldownTicks,
                 AureliaConfig::resolvedBuilderCheckpointEveryBlocks,
                 AureliaConfig::resolvedBuilderRequirePreviewConfirmation,
-                AureliaConfig::resolvedBuilderRestockMaxDistance
+                AureliaConfig::resolvedBuilderRestockMaxDistance,
+                AureliaConfig::resolvedStorageNetworkScanRadius,
+                AureliaConfig::resolvedCombatSpellMinManaRatio
         );
         adapterRegistry.bindProviders(sessionManager.providerContext());
 

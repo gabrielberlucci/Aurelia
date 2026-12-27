@@ -154,6 +154,8 @@ public final class CompanionSessionManager {
     private final IntSupplier skillsMaxChatMessagesSupplier;
     private final AtomicInteger nextSkillRunId = new AtomicInteger(0);
     private final BlueprintManager blueprintManager;
+    private final IntSupplier storageNetworkScanRadiusSupplier;
+    private final DoubleSupplier combatSpellMinManaRatioSupplier;
 
     @Nullable
     private SyntheticPlayer activePlayer;
@@ -248,6 +250,65 @@ public final class CompanionSessionManager {
             BooleanSupplier builderRequirePreviewConfirmationSupplier,
             DoubleSupplier builderRestockMaxDistanceSupplier
     ) {
+        this(
+                server, identityStore, bridgeState, adapterRegistry, skillsDirectory,
+                schematicsDirectory, knowledgeServiceSupplier,
+                maxChunkRadiusSupplier, nearbyScanRadiusSupplier, bedSearchRadiusSupplier,
+                destructiveDefaultSupplier, confirmationTimeoutSupplier, rareItemsSupplier,
+                maxPathNodesSupplier, maxScanRadiusSupplier, survivalEnabledSupplier,
+                autoCombatSupplier, eatHungerThresholdSupplier, retreatHealthRatioSupplier,
+                combatRadiusSupplier, preferNewFoodsSupplier, idleSnapshotSecondsSupplier,
+                snapshotCooldownSecondsSupplier, maxOpportunitiesSupplier,
+                skillsEnabledSupplier, skillsInstructionsPerTickSupplier,
+                skillsMaxTotalInstructionsSupplier, skillsDefaultMaxTicksSupplier,
+                skillsMaxTraceStepsSupplier, skillsMaxChatMessagesSupplier,
+                builderEnabledSupplier, builderMaxBlocksSupplier,
+                builderPlaceCooldownTicksSupplier, builderCheckpointEveryBlocksSupplier,
+                builderRequirePreviewConfirmationSupplier, builderRestockMaxDistanceSupplier,
+                () -> 24, () -> 0.20
+        );
+    }
+
+    public CompanionSessionManager(
+            MinecraftServer server,
+            IdentityStore identityStore,
+            BridgeState bridgeState,
+            AdapterRegistry adapterRegistry,
+            Path skillsDirectory,
+            Path schematicsDirectory,
+            Supplier<ModpackKnowledgeService> knowledgeServiceSupplier,
+            IntSupplier maxChunkRadiusSupplier,
+            IntSupplier nearbyScanRadiusSupplier,
+            IntSupplier bedSearchRadiusSupplier,
+            BooleanSupplier destructiveDefaultSupplier,
+            IntSupplier confirmationTimeoutSupplier,
+            Supplier<Set<String>> rareItemsSupplier,
+            IntSupplier maxPathNodesSupplier,
+            IntSupplier maxScanRadiusSupplier,
+            BooleanSupplier survivalEnabledSupplier,
+            BooleanSupplier autoCombatSupplier,
+            IntSupplier eatHungerThresholdSupplier,
+            DoubleSupplier retreatHealthRatioSupplier,
+            DoubleSupplier combatRadiusSupplier,
+            BooleanSupplier preferNewFoodsSupplier,
+            IntSupplier idleSnapshotSecondsSupplier,
+            IntSupplier snapshotCooldownSecondsSupplier,
+            IntSupplier maxOpportunitiesSupplier,
+            BooleanSupplier skillsEnabledSupplier,
+            IntSupplier skillsInstructionsPerTickSupplier,
+            LongSupplier skillsMaxTotalInstructionsSupplier,
+            IntSupplier skillsDefaultMaxTicksSupplier,
+            IntSupplier skillsMaxTraceStepsSupplier,
+            IntSupplier skillsMaxChatMessagesSupplier,
+            BooleanSupplier builderEnabledSupplier,
+            IntSupplier builderMaxBlocksSupplier,
+            IntSupplier builderPlaceCooldownTicksSupplier,
+            IntSupplier builderCheckpointEveryBlocksSupplier,
+            BooleanSupplier builderRequirePreviewConfirmationSupplier,
+            DoubleSupplier builderRestockMaxDistanceSupplier,
+            IntSupplier storageNetworkScanRadiusSupplier,
+            DoubleSupplier combatSpellMinManaRatioSupplier
+    ) {
         this.server = Objects.requireNonNull(server, "server");
         this.identityStore = Objects.requireNonNull(identityStore, "identityStore");
         this.bridgeState = Objects.requireNonNull(bridgeState, "bridgeState");
@@ -256,6 +317,8 @@ public final class CompanionSessionManager {
         this.nearbyScanRadiusSupplier = Objects.requireNonNull(nearbyScanRadiusSupplier, "nearbyScanRadiusSupplier");
         this.destructiveDefaultSupplier = Objects.requireNonNull(destructiveDefaultSupplier, "destructiveDefaultSupplier");
         this.maxScanRadiusSupplier = Objects.requireNonNull(maxScanRadiusSupplier, "maxScanRadiusSupplier");
+        this.storageNetworkScanRadiusSupplier = Objects.requireNonNull(storageNetworkScanRadiusSupplier, "storageNetworkScanRadiusSupplier");
+        this.combatSpellMinManaRatioSupplier = Objects.requireNonNull(combatSpellMinManaRatioSupplier, "combatSpellMinManaRatioSupplier");
         this.coopHandler = new CompanionCoopHandler(server, Objects.requireNonNull(bedSearchRadiusSupplier, "bedSearchRadiusSupplier"));
         this.confirmationManager = new ConfirmationManager(
                 bridgeState.eventQueue(),
@@ -364,9 +427,12 @@ public final class CompanionSessionManager {
                 this.unifiedStorageService,
                 this.upgradeUiRegistry,
                 this.teleportRegistry,
+                this.spellRegistry,
                 this.worldMemoryStore,
                 this.actionRunner,
-                this.safetyGuard
+                this.safetyGuard,
+                this.storageNetworkScanRadiusSupplier,
+                this.combatSpellMinManaRatioSupplier
         );
     }
 
@@ -997,6 +1063,7 @@ public final class CompanionSessionManager {
             body.put("mode", "list");
             body.put("code", spellRegistry.isEmpty() ? "no_spell_provider" : "ok");
             body.put("providers", spellRegistry.providerIds());
+            body.put("mana_by_provider", spellRegistry.manaRatios(companion, request.provider()));
             body.put("spells", spells);
             return body;
         }

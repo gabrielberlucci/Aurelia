@@ -1638,7 +1638,7 @@ class BrainBridgeServerTest {
 
     @Test
     void skillsEndpointsValidateSaveListRunAndSupportSkillStateMemory() throws Exception {
-        // OpenAPI serves 0.8.0 with /skills/* and /build/* paths
+        // OpenAPI serves 0.9.0 with /skills/*, /build/*, and Wave 2 metadata
         HttpResponse<String> openApi = client.send(
                 HttpRequest.newBuilder(URI.create(baseUrl + "/openapi.yaml"))
                         .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
@@ -1647,7 +1647,9 @@ class BrainBridgeServerTest {
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(200, openApi.statusCode());
-        assertTrue(openApi.body().contains("version: 0.8.0"));
+        assertTrue(openApi.body().contains("version: 0.9.0"));
+        assertTrue(openApi.body().contains("mana_by_provider:"));
+        assertTrue(openApi.body().contains("storage_terminals:"));
         assertTrue(openApi.body().contains("/skills/save:"));
         assertTrue(openApi.body().contains("/skills/list:"));
         assertTrue(openApi.body().contains("/skills/run:"));

@@ -179,4 +179,41 @@ class WorldMemoryStoreTest {
         assertTrue(reloaded.getSkillState("chest_sorter", "sorter_cursor").isEmpty());
         assertEquals(9, reloaded.getSkillState("smelt_loop", "runs").orElseThrow().getAsInt());
     }
+
+    @Test
+    void persistsStorageTerminalsCapsAt64AndStaysBackwardsCompatible() throws Exception {
+        Path file = tempDir.resolve("data").resolve(WorldMemoryStore.FILE_NAME);
+        Files.createDirectories(file.getParent());
+        // Legacy JSON without storage_terminals key loads cleanly
+        Files.writeString(file, "{\"version\":1,\"waypoints\":[],\"chests\":[],\"death_history\":[],\"notes\":{}}", StandardCharsets.UTF_8);
+
+        WorldMemoryStore legacy = new WorldMemoryStore(file);
+        legacy.load();
+        assertTrue(legacy.listStorageTerminals(null, null).isEmpty());
+        assertEquals(List.of(), legacy.toResponseMap("storage_terminals", null).get("storage_terminals"));
+
+        // Persist, deduplicate, and distance-sort terminals
+        legacy.upsertStorageTerminal("ae2", "minecraft:overworld", 10, 64, 0, "ae2:terminal", "Far");
+        legacy.upsertStorageTerminal("ae2", "minecraft:overworld", 2, 64, 0, "ae2:terminal", "Near");
+        legacy.upsertStorageTerminal("ae2", "minecraft:overworld", 2, 64, 0, "ae2:terminal", "Near Updated");
+        legacy.upsertStorageTerminal("toms_storage", "minecraft:overworld", 5, 64, 0, "toms_storage:ts.storage_terminal", "Tom");
+
+        WorldMemoryStore reloaded = new WorldMemoryStore(file);
+        reloaded.load();
+        assertEquals(3, reloaded.listStorageTerminals(null, null).size());
+        List<WorldMemoryStore.StorageTerminalEntry> ae2Sorted =
+                reloaded.listStorageTerminalsSortedByDistance("ae2", "minecraft:overworld", 0.0, 64.0, 0.0);
+        assertEquals(2, ae2Sorted.size());
+        assertEquals("Near Updated", ae2Sorted.get(0).label());
+        assertEquals("Far", ae2Sorted.get(1).label());
+
+        assertTrue(reloaded.removeStorageTerminal("toms_storage", "minecraft:overworld", 5, 64, 0));
+        assertEquals(2, reloaded.listStorageTerminals(null, null).size());
+
+        // Enforce MAX_STORAGE_TERMINALS cap (64)
+        for (int i = 0; i < WorldMemoryStore.MAX_STORAGE_TERMINALS + 5; i++) {
+            reloaded.upsertStorageTerminal("refinedstorage", "minecraft:overworld", i, 70, 0, "refinedstorage:grid", "Grid " + i);
+        }
+        assertEquals(WorldMemoryStore.MAX_STORAGE_TERMINALS, reloaded.listStorageTerminals(null, null).size());
+    }
 }

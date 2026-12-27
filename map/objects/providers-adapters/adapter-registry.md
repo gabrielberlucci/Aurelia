@@ -5,7 +5,7 @@ description: ModList-guarded reflective adapter loader, lifecycle broadcaster, a
 cluster: providers-adapters
 universe: live
 status: verified
-verified: 2026-12-26 (m09-quests-apotheosis-autonomy)
+verified: 2026-12-26 (m12-wave2-storage-magic-adapters)
 entity: src/main/java/dev/aurelia/adapter/AdapterRegistry.java
 ---
 
@@ -19,8 +19,8 @@ Loading adapter classes reflectively by FQCN only when `ModList.isLoaded(modId)`
 
 ## Shape
 
-- `AdapterRegistry.registerBuiltins()` registers 10 Wave 1 adapters (`ftbteams`, `ftbchunks`, `curios`, `sophisticatedbackpacks`, `travelersbackpack`, `tombstone`, `corpse`, `waystones`, `ftbquests`, `apotheosis`) by class-name constants (`AdapterRegistry.java:29-125`).
-- `MuseModAdapter` defines lifecycle hooks (`onCompanionJoin`, `onCompanionLeave`, `onRealPlayerJoin`), generic RPC (`call`), and optional capability sub-interfaces: `ChunkClaimProvider`, `CuriosAccessProvider`, `QuestAccessProvider`, `GearMetadataProvider`, and `ProviderAware` (receiving `ProviderContext`) (`MuseModAdapter.java:25-206`).
+- `AdapterRegistry.registerBuiltins()` registers 10 Wave 1 adapters (`ftbteams`, `ftbchunks`, `curios`, `sophisticatedbackpacks`, `travelersbackpack`, `tombstone`, `corpse`, `waystones`, `ftbquests`, `apotheosis`) and 6 Wave 2 adapters (`ae2`, `refinedstorage`, `toms_storage`, `integrateddynamics`, `irons_spellbooks`, `ars_nouveau`) by class-name constants.
+- `MuseModAdapter` defines lifecycle hooks (`onCompanionJoin`, `onCompanionLeave`, `onRealPlayerJoin`), generic RPC (`call`), and optional capability sub-interfaces: `ChunkClaimProvider`, `CuriosAccessProvider`, `QuestAccessProvider`, `GearMetadataProvider`, and `ProviderAware` (receiving `ProviderContext`, now including `SpellRegistry`, `storageNetworkScanRadius`, and `combatSpellMinManaRatio`).
 - `CallResult` wraps RPC `data` in `Collections.unmodifiableMap(new LinkedHashMap<>(data))` so explicit `null` values in wire-contract payloads never throw `NullPointerException`.
 - Uses `System.Logger` and a testable `Predicate<String>` constructor so `AdapterRegistryTest` and `AdapterCallDispatchTest` run offline without FML `ModList`.
 
@@ -30,7 +30,7 @@ Citations: `src/main/java/dev/aurelia/adapter/AdapterRegistry.java:27-160`, `src
 
 - **owns:** `RegisteredAdapter` map, reflective factories, RPC dispatch & capability lookup (`ChunkClaimProvider`, `CuriosAccessProvider`)
 - **owned-by:** [AureliaMod](../core/aurelia-mod.md)
-- **joins:** [CompanionSessionManager](../companion/session-manager.md) (`providerContext()` -> `bindProviders`), [FTB Adapters](ftb-adapters.md), [Backpacks and Curios](backpacks-and-curios.md), [Graves and Waystones](graves-and-waystones.md), [BrainBridgeServer](../core/brain-bridge-server.md) (`GET /adapters/list`, `POST /adapters/call`)
+- **joins:** [CompanionSessionManager](../companion/session-manager.md) (`providerContext()` -> `bindProviders`), [FTB Adapters](ftb-adapters.md), [Backpacks and Curios](backpacks-and-curios.md), [Graves and Waystones](graves-and-waystones.md), [Wave 2 Storage and Magic](wave2-storage-and-magic.md), [BrainBridgeServer](../core/brain-bridge-server.md) (`GET /adapters/list`, `POST /adapters/call`)
 - **looks-like-but-is-not:** [Category Providers](category-providers.md) (category registries hold gameplay capabilities; `AdapterRegistry` owns mod presence, lifecycle, and raw RPC)
 
 ## If you change this

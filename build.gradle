@@ -113,6 +113,14 @@ dependencies {
     compileOnly 'maven.modrinth:apothic-attributes:64fZbLnj'
     compileOnly 'maven.modrinth:apotheosis:HmPKjBaR'
 
+    // Wave 2 optional storage network & magic adapters (strictly compileOnly; zero runtime requirement)
+    compileOnly 'maven.modrinth:ae2:7Ac6mXbf'
+    compileOnly 'maven.modrinth:refined-storage:sHHQkypn'
+    compileOnly 'maven.modrinth:toms-storage:WQAMoIMC'
+    compileOnly 'maven.modrinth:integrated-dynamics:U0xjC2El'
+    compileOnly 'maven.modrinth:irons-spells-n-spellbooks:ZRR0xe46'
+    compileOnly 'maven.modrinth:ars-nouveau:QdnXYimH'
+
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
     testImplementation 'com.google.code.gson:gson:2.10.1'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

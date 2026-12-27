@@ -3,6 +3,7 @@ package dev.aurelia.adapter;
 import dev.aurelia.action.ActionRunner;
 import dev.aurelia.memory.WorldMemoryStore;
 import dev.aurelia.player.SyntheticPlayer;
+import dev.aurelia.provider.SpellRegistry;
 import dev.aurelia.provider.TeleportRegistry;
 import dev.aurelia.provider.UpgradeUiProvider;
 import dev.aurelia.safety.SafetyGuard;
@@ -17,6 +18,8 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.DoubleSupplier;
+import java.util.function.IntSupplier;
 
 /**
  * Pluggable integration contract for optional third-party mod adapters.
@@ -198,9 +201,12 @@ public interface MuseModAdapter {
             UnifiedStorageService storageService,
             UpgradeUiProvider.Registry upgradeUiRegistry,
             TeleportRegistry teleportRegistry,
+            SpellRegistry spellRegistry,
             WorldMemoryStore worldMemoryStore,
             ActionRunner actionRunner,
-            SafetyGuard safetyGuard
+            SafetyGuard safetyGuard,
+            IntSupplier storageNetworkScanRadius,
+            DoubleSupplier combatSpellMinManaRatio
     ) {
     }
 }

@@ -45,6 +45,7 @@ public final class WorldMemoryStore {
     public static final int MAX_SKILL_STATE_ENTRIES = 256;
     public static final int MAX_SKILL_STATE_VALUE_BYTES = 16_384;
     public static final int MAX_SKILL_STATE_KEY_LENGTH = 128;
+    public static final int MAX_STORAGE_TERMINALS = 64;
 
     private static final System.Logger LOGGER = System.getLogger("aurelia-memory");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().serializeNulls().create();
@@ -56,6 +57,7 @@ public final class WorldMemoryStore {
     private final List<DeathEntry> deathHistory = new ArrayList<>();
     private final Map<String, String> notes = new LinkedHashMap<>();
     private final Map<String, Map<String, JsonElement>> skillState = new LinkedHashMap<>();
+    private final Map<String, StorageTerminalEntry> storageTerminals = new LinkedHashMap<>();
     private boolean dirty = false;
 
     public WorldMemoryStore(Path filePath) {
@@ -548,6 +550,99 @@ public final class WorldMemoryStore {
         return count;
     }
 
+    // --- Storage Network Terminals ---
+
+    public static String storageTerminalKey(String networkType, String dimension, int x, int y, int z) {
+        String normType = (networkType == null || networkType.isBlank()) ? "unknown" : networkType.trim().toLowerCase(Locale.ROOT);
+        return normType + ":" + normalizeDimension(dimension) + "@" + x + "," + y + "," + z;
+    }
+
+    public synchronized StorageTerminalEntry upsertStorageTerminal(
+            String networkType,
+            String dimension,
+            int x,
+            int y,
+            int z,
+            String blockId,
+            String label
+    ) {
+        if (networkType == null || networkType.isBlank()) {
+            throw new IllegalArgumentException("networkType must not be blank");
+        }
+        String normType = networkType.trim().toLowerCase(Locale.ROOT);
+        String normDim = normalizeDimension(dimension);
+        String key = storageTerminalKey(normType, normDim, x, y, z);
+        if (!storageTerminals.containsKey(key) && storageTerminals.size() >= MAX_STORAGE_TERMINALS) {
+            evictOldestStorageTerminal();
+        }
+        String safeBlockId = (blockId == null || blockId.isBlank()) ? "unknown" : truncate(blockId.trim(), 128);
+        String safeLabel = (label == null || label.isBlank()) ? null : truncate(label.trim(), 128);
+        StorageTerminalEntry entry = new StorageTerminalEntry(
+                normType,
+                normDim,
+                x,
+                y,
+                z,
+                safeBlockId,
+                safeLabel,
+                Instant.now().toString()
+        );
+        storageTerminals.put(key, entry);
+        dirty = true;
+        saveNow();
+        return entry;
+    }
+
+    public synchronized boolean removeStorageTerminal(String networkType, String dimension, int x, int y, int z) {
+        String key = storageTerminalKey(networkType, dimension, x, y, z);
+        if (storageTerminals.remove(key) != null) {
+            dirty = true;
+            saveNow();
+            return true;
+        }
+        return false;
+    }
+
+    public synchronized List<StorageTerminalEntry> listStorageTerminals(String networkTypeFilter, String dimensionFilter) {
+        String normType = (networkTypeFilter == null || networkTypeFilter.isBlank())
+                ? null
+                : networkTypeFilter.trim().toLowerCase(Locale.ROOT);
+        List<StorageTerminalEntry> result = new ArrayList<>();
+        for (StorageTerminalEntry entry : storageTerminals.values()) {
+            if (normType != null && !entry.networkType().equals(normType)) {
+                continue;
+            }
+            if (!matchesDimension(entry.dimension(), dimensionFilter)) {
+                continue;
+            }
+            result.add(entry);
+        }
+        result.sort(Comparator
+                .comparing(StorageTerminalEntry::networkType)
+                .thenComparing(StorageTerminalEntry::dimension)
+                .thenComparingInt(StorageTerminalEntry::x)
+                .thenComparingInt(StorageTerminalEntry::y)
+                .thenComparingInt(StorageTerminalEntry::z));
+        return List.copyOf(result);
+    }
+
+    public synchronized List<StorageTerminalEntry> listStorageTerminalsSortedByDistance(
+            String networkTypeFilter,
+            String dimension,
+            double originX,
+            double originY,
+            double originZ
+    ) {
+        List<StorageTerminalEntry> filtered = new ArrayList<>(listStorageTerminals(networkTypeFilter, dimension));
+        filtered.sort(Comparator.comparingDouble(e -> {
+            double dx = (e.x() + 0.5) - originX;
+            double dy = (e.y() + 0.5) - originY;
+            double dz = (e.z() + 0.5) - originZ;
+            return dx * dx + dy * dy + dz * dz;
+        }));
+        return List.copyOf(filtered);
+    }
+
     // --- Wire response serialization ---
 
     public synchronized Map<String, Object> toResponseMap(String sectionFilter, String dimensionFilter) {
@@ -598,6 +693,13 @@ public final class WorldMemoryStore {
         if (all || "skill_state".equals(section)) {
             root.put("skill_state", listSkillState());
         }
+        if (all || "storage_terminals".equals(section)) {
+            List<Map<String, Object>> terminals = new ArrayList<>();
+            for (StorageTerminalEntry t : listStorageTerminals(null, dim)) {
+                terminals.add(storageTerminalToMap(t));
+            }
+            root.put("storage_terminals", terminals);
+        }
 
         return root;
     }
@@ -642,6 +744,12 @@ public final class WorldMemoryStore {
             skillStateObj.add(scope.getKey(), scopeObj);
         }
         root.add("skill_state", skillStateObj);
+
+        JsonArray terminalArray = new JsonArray();
+        for (StorageTerminalEntry t : storageTerminals.values()) {
+            terminalArray.add(GSON.toJsonTree(storageTerminalToMap(t)));
+        }
+        root.add("storage_terminals", terminalArray);
         return root;
     }
 
@@ -823,6 +931,51 @@ public final class WorldMemoryStore {
                 }
             }
         }
+
+        if (root.has("storage_terminals") && root.get("storage_terminals").isJsonArray()) {
+            for (JsonElement elem : root.getAsJsonArray("storage_terminals")) {
+                if (!elem.isJsonObject() || storageTerminals.size() >= MAX_STORAGE_TERMINALS) {
+                    continue;
+                }
+                JsonObject obj = elem.getAsJsonObject();
+                String networkType = getString(obj, "network_type");
+                String dim = getString(obj, "dimension");
+                Integer x = getInt(obj, "x");
+                Integer y = getInt(obj, "y");
+                Integer z = getInt(obj, "z");
+                if (networkType == null || networkType.isBlank() || dim == null || x == null || y == null || z == null) {
+                    continue;
+                }
+                String normType = networkType.trim().toLowerCase(Locale.ROOT);
+                String normDim = normalizeDimension(dim);
+                String key = storageTerminalKey(normType, normDim, x, y, z);
+                storageTerminals.put(key, new StorageTerminalEntry(
+                        normType,
+                        normDim,
+                        x,
+                        y,
+                        z,
+                        getStringOrDefault(obj, "block_id", "unknown"),
+                        getString(obj, "label"),
+                        getStringOrDefault(obj, "updated_at", "")
+                ));
+            }
+        }
+    }
+
+    private void evictOldestStorageTerminal() {
+        String oldestKey = null;
+        String oldestUpdatedAt = null;
+        for (Map.Entry<String, StorageTerminalEntry> entry : storageTerminals.entrySet()) {
+            String ts = entry.getValue().updatedAt() == null ? "" : entry.getValue().updatedAt();
+            if (oldestKey == null || ts.compareTo(oldestUpdatedAt) < 0) {
+                oldestKey = entry.getKey();
+                oldestUpdatedAt = ts;
+            }
+        }
+        if (oldestKey != null) {
+            storageTerminals.remove(oldestKey);
+        }
     }
 
     private void evictOldestChest() {
@@ -846,6 +999,7 @@ public final class WorldMemoryStore {
         deathHistory.clear();
         notes.clear();
         skillState.clear();
+        storageTerminals.clear();
         dirty = false;
     }
 
@@ -962,6 +1116,19 @@ public final class WorldMemoryStore {
         map.put("z", d.z());
         map.put("cause", d.cause());
         map.put("timestamp", d.timestamp());
+        return map;
+    }
+
+    private static Map<String, Object> storageTerminalToMap(StorageTerminalEntry t) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("network_type", t.networkType());
+        map.put("dimension", t.dimension());
+        map.put("x", t.x());
+        map.put("y", t.y());
+        map.put("z", t.z());
+        map.put("block_id", t.blockId());
+        map.put("label", t.label());
+        map.put("updated_at", t.updatedAt());
         return map;
     }
 
@@ -1093,6 +1260,18 @@ public final class WorldMemoryStore {
             double z,
             String cause,
             String timestamp
+    ) {
+    }
+
+    public record StorageTerminalEntry(
+            String networkType,
+            String dimension,
+            int x,
+            int y,
+            int z,
+            String blockId,
+            String label,
+            String updatedAt
     ) {
     }
 }

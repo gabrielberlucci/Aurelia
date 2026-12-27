@@ -38,6 +38,12 @@ public final class AdapterRegistry {
     public static final String WAYSTONES_ADAPTER_CLASS = "dev.aurelia.adapter.waystones.WaystonesAdapter";
     public static final String FTB_QUESTS_ADAPTER_CLASS = "dev.aurelia.adapter.ftb.FtbQuestsAdapter";
     public static final String APOTHEOSIS_ADAPTER_CLASS = "dev.aurelia.adapter.apotheosis.ApotheosisAdapter";
+    public static final String AE2_STORAGE_ADAPTER_CLASS = "dev.aurelia.adapter.storage.Ae2StorageAdapter";
+    public static final String REFINED_STORAGE_ADAPTER_CLASS = "dev.aurelia.adapter.storage.RefinedStorageAdapter";
+    public static final String TOMS_STORAGE_ADAPTER_CLASS = "dev.aurelia.adapter.storage.TomsStorageAdapter";
+    public static final String INTEGRATED_DYNAMICS_STORAGE_ADAPTER_CLASS = "dev.aurelia.adapter.storage.IntegratedDynamicsStorageAdapter";
+    public static final String IRONS_SPELLS_ADAPTER_CLASS = "dev.aurelia.adapter.magic.IronsSpellsAdapter";
+    public static final String ARS_NOUVEAU_ADAPTER_CLASS = "dev.aurelia.adapter.magic.ArsNouveauAdapter";
 
     private static final System.Logger LOGGER = System.getLogger("aurelia-adapters");
 
@@ -120,6 +126,42 @@ public final class AdapterRegistry {
                 "apotheosis",
                 List.of("world_tier_sync", "gear_affix_inspect", "gear_socket_inspect", "reforging_table"),
                 () -> instantiateReflectively(APOTHEOSIS_ADAPTER_CLASS)
+        );
+        register(
+                "ae2",
+                "ae2",
+                List.of("storage_network", "network_search", "network_extract", "network_insert", "wireless_terminal"),
+                () -> instantiateReflectively(AE2_STORAGE_ADAPTER_CLASS)
+        );
+        register(
+                "refinedstorage",
+                "refinedstorage",
+                List.of("storage_network", "network_search", "network_extract", "network_insert", "wireless_grid"),
+                () -> instantiateReflectively(REFINED_STORAGE_ADAPTER_CLASS)
+        );
+        register(
+                "toms_storage",
+                "toms_storage",
+                List.of("storage_network", "network_search", "network_extract", "network_insert", "wireless_terminal"),
+                () -> instantiateReflectively(TOMS_STORAGE_ADAPTER_CLASS)
+        );
+        register(
+                "integrateddynamics",
+                "integrateddynamics",
+                List.of("storage_network", "network_search", "network_extract", "network_insert"),
+                () -> instantiateReflectively(INTEGRATED_DYNAMICS_STORAGE_ADAPTER_CLASS)
+        );
+        register(
+                "irons_spellbooks",
+                "irons_spellbooks",
+                List.of("spell_provider", "spellbook_slots", "scroll_inscribe", "mana_status", "combat_spells"),
+                () -> instantiateReflectively(IRONS_SPELLS_ADAPTER_CLASS)
+        );
+        register(
+                "ars_nouveau",
+                "ars_nouveau",
+                List.of("spell_provider", "spellbook_slots", "glyph_list", "glyph_recipe", "mana_status", "combat_spells"),
+                () -> instantiateReflectively(ARS_NOUVEAU_ADAPTER_CLASS)
         );
     }
 

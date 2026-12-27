@@ -140,4 +140,29 @@ class AdapterRegistryTest {
         assertFalse(curios.get("active").getAsBoolean());
         assertTrue(curios.get("error").isJsonNull());
     }
+
+    @Test
+    void registersWave2StorageAndMagicAdaptersAsInactiveWhenModsAbsent() {
+        AdapterRegistry registry = new AdapterRegistry(modId -> false);
+        registry.registerBuiltins();
+
+        List<String> wave2Ids = List.of(
+                "ae2", "refinedstorage", "toms_storage", "integrateddynamics",
+                "irons_spellbooks", "ars_nouveau"
+        );
+        List<AdapterRegistry.AdapterStatus> list = registry.listAdapters();
+        for (String id : wave2Ids) {
+            AdapterRegistry.AdapterStatus status = list.stream()
+                    .filter(s -> s.id().equals(id))
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError("Missing Wave 2 adapter: " + id));
+            assertFalse(status.modLoaded());
+            assertFalse(status.active());
+            assertNull(status.error());
+
+            AdapterRegistry.CallResult res = registry.callOffline(id, "status", java.util.Map.of());
+            assertFalse(res.ok());
+            assertEquals("adapter_inactive", res.code());
+        }
+    }
 }
