@@ -23,6 +23,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.RangedAttackMob;
@@ -66,8 +67,7 @@ import java.util.function.DoubleSupplier;
 public final class CombatController {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("aurelia-combat");
-    private static final double MELEE_REACH = 3.6;
-    private static final double RANGED_MIN_DISTANCE = 5.5;
+    private static final double MELEE_REACH = CombatTactics.MELEE_REACH;
     private static final double CREEPER_ABORT_DISTANCE = 5.5;
     private static final double CREEPER_IMMINENT_DISTANCE = 7.0;
     private static final int RECENT_ATTACKER_TTL_TICKS = 200; // 10 seconds
@@ -92,6 +92,7 @@ public final class CombatController {
     private String currentTargetName = null;
     private boolean bowCharging = false;
     private boolean shieldRaising = false;
+    private int unreachableMeleeTicks = 0;
     private int spellCooldownTicks = 0;
     private int strafeDir = 1;
     private int strafeSwitchTicks = 30;
@@ -142,6 +143,7 @@ public final class CombatController {
         currentTargetName = null;
         recentAttackers.clear();
         engagedEntityIds.clear();
+        unreachableMeleeTicks = 0;
         spellCooldownTicks = 0;
         gearRefreshCooldown = 0;
     }
@@ -271,6 +273,9 @@ public final class CombatController {
 
         LivingEntity target = scan.primaryTarget();
         boolean justEngaged = !combatActive;
+        if (target.getId() != currentTargetId) {
+            unreachableMeleeTicks = 0;
+        }
         combatActive = true;
         currentTargetId = target.getId();
         currentTargetName = target.getName().getString();
@@ -347,13 +352,29 @@ public final class CombatController {
         }
 
         boolean hasLineOfSight = companion.hasLineOfSight(target);
-        boolean useRanged = dist > RANGED_MIN_DISTANCE && hasLineOfSight && hasUsableRangedWeapon(companion);
+        double horizDist = Math.hypot(target.getX() - companion.getX(), target.getZ() - companion.getZ());
+        double deltaY = target.getY() - companion.getY();
+        boolean projectileImmune = target instanceof WitherBoss wither && wither.isPowered();
+        boolean useRanged = CombatTactics.shouldUseRanged(
+                dist,
+                deltaY,
+                hasLineOfSight,
+                hasUsableRangedWeapon(companion),
+                projectileImmune,
+                bowCharging,
+                unreachableMeleeTicks
+        );
 
         if (useRanged) {
-            tickRangedCombat(companion, target, dist);
+            tickRangedCombat(companion, target, dist, horizDist, deltaY);
         } else {
+            if (dist <= MELEE_REACH) {
+                unreachableMeleeTicks = 0;
+            } else if (hasLineOfSight) {
+                unreachableMeleeTicks++;
+            }
             stopBowCharge(companion);
-            tickMeleeCombat(companion, target, dist, hasLineOfSight);
+            tickMeleeCombat(companion, target, dist, horizDist, deltaY, hasLineOfSight);
         }
 
         return new CombatTickResult(true, currentTargetId, scan.hostileCount());
@@ -381,12 +402,12 @@ public final class CombatController {
         }
     }
 
-    private void tickRangedCombat(SyntheticPlayer companion, LivingEntity target, double dist) {
+    private void tickRangedCombat(SyntheticPlayer companion, LivingEntity target, double dist, double horizDist, double deltaY) {
         lowerShield(companion);
         equipBestRanged(companion);
         ItemStack main = companion.getMainHandItem();
         if (main.isEmpty()) {
-            tickMeleeCombat(companion, target, dist, true);
+            tickMeleeCombat(companion, target, dist, horizDist, deltaY, true);
             return;
         }
 
@@ -426,7 +447,14 @@ public final class CombatController {
         }
     }
 
-    private void tickMeleeCombat(SyntheticPlayer companion, LivingEntity target, double dist, boolean hasLineOfSight) {
+    private void tickMeleeCombat(
+            SyntheticPlayer companion,
+            LivingEntity target,
+            double dist,
+            double horizDist,
+            double deltaY,
+            boolean hasLineOfSight
+    ) {
         GearEvaluator.TargetType targetType = classifyTarget(target);
         equipBestMelee(companion, targetType);
 
@@ -460,7 +488,8 @@ public final class CombatController {
             companion.xxa = strafeDir * 0.55f;
             companion.setSprinting(false);
         }
-        companion.setJumping((companion.horizontalCollision && companion.onGround()) || companion.isInWater());
+        boolean jumpForReach = CombatTactics.shouldJumpForMeleeReach(horizDist, deltaY, companion.onGround());
+        companion.setJumping((companion.horizontalCollision && companion.onGround()) || companion.isInWater() || jumpForReach);
 
         // Authentic cooldown-timed melee attack
         if (dist <= MELEE_REACH && hasLineOfSight && attackScale >= 0.9f) {
@@ -468,6 +497,7 @@ public final class CombatController {
             companion.attack(target);
             companion.swing(InteractionHand.MAIN_HAND);
             companion.resetAttackStrengthTicker();
+            unreachableMeleeTicks = 0;
         }
     }
 
@@ -534,6 +564,7 @@ public final class CombatController {
         currentTargetId = -1;
         currentTargetName = null;
         engagedEntityIds.clear();
+        unreachableMeleeTicks = 0;
 
         if (companion != null) {
             companion.zza = 0.0f;
