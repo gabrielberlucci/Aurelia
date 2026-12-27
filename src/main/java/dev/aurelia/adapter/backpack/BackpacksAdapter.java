@@ -208,6 +208,24 @@ public final class BackpacksAdapter implements MuseModAdapter, MuseModAdapter.Pr
 
     @Override
     @Nullable
+    public Container primaryBackpackUpgradeView(SyntheticPlayer player) {
+        List<BackpackRef> backpacks = discoverBackpacks(player);
+        if (backpacks.isEmpty()) {
+            return null;
+        }
+        BackpackRef primary = backpacks.get(0);
+        UpgradeHandler uh = primary.wrapper().getUpgradeHandler();
+        if (uh == null || uh.getSlots() <= 0) {
+            return null;
+        }
+        return new HandlerContainerView(player, uh, () -> {
+            uh.saveInventory();
+            primary.wrapper().onContentsNbtUpdated();
+        });
+    }
+
+    @Override
+    @Nullable
     public BackpackStats summarizeBackpacks(SyntheticPlayer player) {
         List<BackpackRef> backpacks = discoverBackpacks(player);
         if (backpacks.isEmpty()) {

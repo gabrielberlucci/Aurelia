@@ -168,6 +168,31 @@ public final class UnifiedStorageService {
     }
 
     /**
+     * Returns a live {@link Container} view of the companion's primary backpack upgrade slots, if any.
+     */
+    @Nullable
+    public Container openPrimaryBackpackUpgradeContainer(SyntheticPlayer companion) {
+        if (companion == null) {
+            return null;
+        }
+        for (StorageProvider provider : providers) {
+            if (provider.tier() != StorageProvider.Tier.BACKPACK) {
+                continue;
+            }
+            try {
+                Container view = provider.primaryBackpackUpgradeView(companion);
+                if (view != null && view.getContainerSize() > 0) {
+                    return view;
+                }
+            } catch (Throwable t) {
+                LOGGER.log(java.util.logging.Level.WARNING,
+                        "Backpack StorageProvider '" + provider.id() + "' threw during primaryBackpackUpgradeView; isolating failure", t);
+            }
+        }
+        return null;
+    }
+
+    /**
      * Aggregates backpack statistics across all active {@link StorageProvider.Tier#BACKPACK}
      * providers for {@code GET /world/state}, returning {@code null} when no backpack adapter is active.
      */

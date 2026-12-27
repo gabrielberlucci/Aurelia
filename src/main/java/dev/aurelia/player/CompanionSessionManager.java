@@ -632,6 +632,7 @@ public final class CompanionSessionManager {
         );
         this.unifiedStorageService = new UnifiedStorageService(this.worldMemoryStore);
         this.coopHandler.setUnifiedStorageService(this.unifiedStorageService);
+        this.coopHandler.setAdapterRegistry(this.adapterRegistry);
         this.upgradeUiRegistry = new UpgradeUiProvider.Registry();
         this.autonomyIdleTracker = new AutonomyIdleTracker(
                 Objects.requireNonNull(idleSnapshotSecondsSupplier, "idleSnapshotSecondsSupplier"),

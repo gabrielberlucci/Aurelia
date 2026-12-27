@@ -3,12 +3,14 @@ package dev.aurelia.client;
 import dev.aurelia.AureliaMod;
 import dev.aurelia.config.AureliaClientConfig;
 import dev.aurelia.network.AureliaPayloads;
+import dev.aurelia.player.AureliaMenus;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,6 +39,7 @@ public final class AureliaClientMod {
 
         modEventBus.addListener(CompanionHudOverlay::onRegisterGuiLayers);
         modEventBus.addListener(ClientVisionCapture::onRegisterKeyMappings);
+        modEventBus.addListener(this::onRegisterMenuScreens);
 
         NeoForge.EVENT_BUS.addListener(AntiPauseHandler::onClientPauseChangePost);
         NeoForge.EVENT_BUS.addListener(CompanionHudOverlay::onRenderNameTag);
@@ -46,6 +49,10 @@ public final class AureliaClientMod {
         NeoForge.EVENT_BUS.addListener(this::onClientLoggingOut);
 
         LOGGER.info("Aurelia {} client module initialized (anti-pause, skin cache, status HUD, knowledge bridge, ghost preview, player vision)", AureliaMod.MOD_VERSION);
+    }
+
+    private void onRegisterMenuScreens(RegisterMenuScreensEvent event) {
+        event.register(AureliaMenus.COMPANION_INVENTORY.get(), CompanionInventoryScreen::new);
     }
 
     private void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {

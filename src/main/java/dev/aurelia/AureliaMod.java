@@ -9,6 +9,7 @@ import dev.aurelia.command.AureliaCommands;
 import dev.aurelia.config.AureliaConfig;
 import dev.aurelia.knowledge.ModpackKnowledgeService;
 import dev.aurelia.network.AureliaPayloads;
+import dev.aurelia.player.AureliaMenus;
 import dev.aurelia.player.CompanionSessionManager;
 import dev.aurelia.player.IdentityStore;
 import dev.aurelia.safety.AureliaWorldState;
@@ -71,6 +72,7 @@ public final class AureliaMod {
     public AureliaMod(IEventBus modEventBus, ModContainer modContainer) {
         activeBridgeState = bridgeState;
         modContainer.registerConfig(ModConfig.Type.COMMON, AureliaConfig.SPEC);
+        AureliaMenus.MENUS.register(modEventBus);
         modEventBus.addListener(AureliaPayloads::onRegisterPayloadHandlers);
 
         NeoForge.EVENT_BUS.addListener(this::onRegisterCommands);

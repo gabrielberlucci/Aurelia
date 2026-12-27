@@ -1,5 +1,7 @@
 package dev.aurelia.player;
 
+import dev.aurelia.adapter.AdapterRegistry;
+import dev.aurelia.adapter.MuseModAdapter;
 import dev.aurelia.network.AureliaPayloads;
 import dev.aurelia.network.StatusSyncPayload;
 import dev.aurelia.provider.StorageProvider;
@@ -64,6 +66,8 @@ public final class CompanionCoopHandler {
     private final IntSupplier bedSearchRadiusSupplier;
     @Nullable
     private volatile UnifiedStorageService unifiedStorageService;
+    @Nullable
+    private volatile AdapterRegistry adapterRegistry;
 
     private int greetingTicksRemaining = 0;
     private int sleepRetryCooldown = 0;
@@ -91,6 +95,10 @@ public final class CompanionCoopHandler {
 
     public void setUnifiedStorageService(@Nullable UnifiedStorageService unifiedStorageService) {
         this.unifiedStorageService = unifiedStorageService;
+    }
+
+    public void setAdapterRegistry(@Nullable AdapterRegistry adapterRegistry) {
+        this.adapterRegistry = adapterRegistry;
     }
 
     public String currentStatus() {
@@ -237,17 +245,101 @@ public final class CompanionCoopHandler {
             faceEntity(companion, realPlayer);
         }
 
-        UnifiedStorageService storage = this.unifiedStorageService;
-        Container backpackView = storage != null ? storage.openPrimaryBackpackContainer(companion) : null;
-        String suffix = backpackView != null ? "'s Inventory + Backpack" : "'s Inventory";
-        Component title = Component.literal(companion.companionUsername() + suffix);
-        realPlayer.openMenu(new SimpleMenuProvider(
-                (containerId, viewerInventory, viewer) ->
-                        new CompanionInventoryMenu(containerId, viewerInventory, companion, backpackView),
-                title
-        ));
+        openCompanionMenu(realPlayer, companion, CompanionInventoryMenu.CompanionTab.INVENTORY, 0);
         event.setCancellationResult(InteractionResult.SUCCESS);
         event.setCanceled(true);
+    }
+
+    public void openCompanionMenu(
+            ServerPlayer realPlayer,
+            SyntheticPlayer companion,
+            CompanionInventoryMenu.CompanionTab tab,
+            int page
+    ) {
+        UnifiedStorageService storage = this.unifiedStorageService;
+        Container backpackView = storage != null ? storage.openPrimaryBackpackContainer(companion) : null;
+        Container upgradeView = storage != null ? storage.openPrimaryBackpackUpgradeContainer(companion) : null;
+        boolean hasBackpack = backpackView != null && backpackView.getContainerSize() > 0;
+        int upgradeSlotCount = (tab == CompanionInventoryMenu.CompanionTab.BACKPACK && upgradeView != null)
+                ? Math.min(upgradeView.getContainerSize(), 6)
+                : 0;
+
+        AdapterRegistry registry = this.adapterRegistry;
+        List<MuseModAdapter.CurioSlotEntry> curioEntries = (registry != null && registry.hasCuriosAccess())
+                ? registry.listCurioSlots(companion).stream().filter(e -> !e.cosmetic()).toList()
+                : List.of();
+        boolean hasCurios = !curioEntries.isEmpty();
+
+        int totalPages = switch (tab) {
+            case BACKPACK -> hasBackpack
+                    ? Math.max(1, (backpackView.getContainerSize() + CompanionInventoryMenu.BACKPACK_PAGE_SIZE - 1)
+                            / CompanionInventoryMenu.BACKPACK_PAGE_SIZE)
+                    : 1;
+            case CURIOS -> hasCurios
+                    ? Math.max(1, (curioEntries.size() + CompanionInventoryMenu.CURIOS_PAGE_SIZE - 1)
+                            / CompanionInventoryMenu.CURIOS_PAGE_SIZE)
+                    : 1;
+            default -> 1;
+        };
+        int safePage = Math.max(0, Math.min(page, totalPages - 1));
+
+        int activeSlotCount = switch (tab) {
+            case INVENTORY -> CompanionInventoryMenu.INVENTORY_MAIN_SLOTS
+                    + CompanionInventoryMenu.HOTBAR_SLOTS
+                    + CompanionInventoryMenu.OFFHAND_SLOT_COUNT;
+            case ARMOR -> CompanionInventoryMenu.ARMOR_SLOT_COUNT + CompanionInventoryMenu.OFFHAND_SLOT_COUNT;
+            case BACKPACK -> hasBackpack
+                    ? Math.max(0, Math.min(CompanionInventoryMenu.BACKPACK_PAGE_SIZE,
+                            backpackView.getContainerSize() - safePage * CompanionInventoryMenu.BACKPACK_PAGE_SIZE))
+                    : 0;
+            case CURIOS -> hasCurios
+                    ? Math.max(0, Math.min(CompanionInventoryMenu.CURIOS_PAGE_SIZE,
+                            curioEntries.size() - safePage * CompanionInventoryMenu.CURIOS_PAGE_SIZE))
+                    : 0;
+        };
+
+        List<String> curioLabels = List.of();
+        if (tab == CompanionInventoryMenu.CompanionTab.CURIOS && activeSlotCount > 0) {
+            int start = safePage * CompanionInventoryMenu.CURIOS_PAGE_SIZE;
+            curioLabels = curioEntries.subList(start, start + activeSlotCount).stream()
+                    .map(e -> (e.cosmetic() ? "cos:" : "") + e.slotType() + "[" + e.slotIndex() + "]")
+                    .toList();
+        }
+
+        String titleSuffix = switch (tab) {
+            case INVENTORY -> "'s Inventory";
+            case ARMOR -> "'s Armor";
+            case BACKPACK -> "'s Backpack";
+            case CURIOS -> "'s Curios";
+        };
+        Component title = Component.literal(companion.companionUsername() + titleSuffix);
+        final List<String> finalCurioLabels = curioLabels;
+        realPlayer.openMenu(
+                new SimpleMenuProvider(
+                        (containerId, viewerInventory, viewer) -> new CompanionInventoryMenu(
+                                containerId,
+                                viewerInventory,
+                                companion,
+                                tab,
+                                safePage,
+                                totalPages,
+                                backpackView,
+                                upgradeView,
+                                curioEntries,
+                                hasBackpack,
+                                hasCurios,
+                                (v, nextTab, nextPage) -> {
+                                    if (v instanceof ServerPlayer sp) {
+                                        openCompanionMenu(sp, companion, nextTab, nextPage);
+                                    }
+                                }
+                        ),
+                        title
+                ),
+                buf -> CompanionInventoryMenu.writeOpenData(
+                        buf, tab, safePage, totalPages, hasBackpack, hasCurios, activeSlotCount, upgradeSlotCount, finalCurioLabels
+                )
+        );
     }
 
     /**

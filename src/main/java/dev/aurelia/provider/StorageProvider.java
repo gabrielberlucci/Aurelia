@@ -57,6 +57,14 @@ public interface StorageProvider {
     }
 
     /**
+     * Optional live {@link Container} view for the primary backpack's upgrade slots.
+     */
+    @Nullable
+    default Container primaryBackpackUpgradeView(SyntheticPlayer player) {
+        return null;
+    }
+
+    /**
      * Optionally summarizes carried backpacks for {@code GET /world/state}.
      */
     @Nullable
