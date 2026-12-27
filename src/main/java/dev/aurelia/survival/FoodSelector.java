@@ -126,6 +126,11 @@ public final class FoodSelector {
 
         if (urgentHeal) {
             score += saturationGain * URGENT_HEAL_SATURATION_BONUS;
+            if ("minecraft:enchanted_golden_apple".equals(id)) {
+                score += 150.0;
+            } else if ("minecraft:golden_apple".equals(id)) {
+                score += 120.0;
+            }
         }
         if (hungerMissing > 0 && candidate.nutrition() > hungerMissing) {
             score -= (candidate.nutrition() - hungerMissing) * OVERSHOOT_PENALTY_PER_POINT;

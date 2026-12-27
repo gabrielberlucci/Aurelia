@@ -205,13 +205,14 @@ public final class SurvivalReflexController {
         Set<String> externalEaten = preferNewFoods ? readExternalSolEatenFoods(companion) : Set.of();
 
         List<FoodSelector.FoodCandidate> foodCandidates = collectFoodCandidates(inv, safetyGuard);
+        boolean allowEmergencyRareFood = healthRatio <= (float) retreatHealthRatioSupplier.getAsDouble();
         Optional<FoodSelector.FoodScore> bestFood = foodSelector.selectBestFood(
                 foodCandidates,
                 foodLevel,
                 healthRatio,
                 preferNewFoods,
                 externalEaten,
-                false
+                allowEmergencyRareFood
         );
 
         SurvivalReflexEvaluator.SurvivalSnapshot snapshot = new SurvivalReflexEvaluator.SurvivalSnapshot(
