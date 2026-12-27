@@ -2633,6 +2633,8 @@ components:
           default: 1.5
         destructive:
           type: boolean
+          default: true
+          description: Allow SafetyGuard-gated breaking/bridging of non-protected blocks; defaults to safety.destructivePathfinding when omitted.
         allow_flight:
           type: boolean
           default: true
@@ -2661,6 +2663,8 @@ components:
           default: 6.0
         destructive:
           type: boolean
+          default: true
+          description: Allow SafetyGuard-gated breaking/bridging of non-protected blocks; defaults to safety.destructivePathfinding when omitted.
         allow_flight:
           type: boolean
           default: true

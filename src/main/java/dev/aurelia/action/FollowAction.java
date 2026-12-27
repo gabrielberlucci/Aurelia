@@ -27,6 +27,8 @@ public final class FollowAction implements CompanionAction {
 
     private static final int PORTAL_SEARCH_RADIUS = 24;
     private static final double BOAT_BOARD_REACH_SQ = 4.2 * 4.2;
+    private static final int REPLAN_COOLDOWN_TICKS = 40;
+    private static final double REPLAN_RESET_MOVE_SQ = 1.5 * 1.5;
 
     private final String id;
     @Nullable
@@ -40,6 +42,9 @@ public final class FollowAction implements CompanionAction {
 
     private boolean moving = false;
     private String currentStatus = "following";
+    private int replanCooldownTicks = 0;
+    @Nullable
+    private Vec3 lastFailedTargetPos;
     @Nullable
     private BlockPos portalTarget;
 
@@ -121,6 +126,19 @@ public final class FollowAction implements CompanionAction {
         }
 
         double dist = companion.position().distanceTo(target.position());
+        if (replanCooldownTicks > 0) {
+            boolean targetMoved = lastFailedTargetPos != null
+                    && target.position().distanceToSqr(lastFailedTargetPos) >= REPLAN_RESET_MOVE_SQ;
+            if (targetMoved) {
+                replanCooldownTicks = 0;
+                lastFailedTargetPos = null;
+            } else {
+                replanCooldownTicks--;
+                currentStatus = "following";
+                LocomotionController.facePoint(companion, target.getEyePosition());
+                return ActionTickResult.running();
+            }
+        }
         if (dist > maxDistance) {
             driveToward(ctx, target.position(), minDistance);
         } else if (moving) {
@@ -165,12 +183,19 @@ public final class FollowAction implements CompanionAction {
             ctx.locomotion().updateGoal(dest);
         }
         LocomotionController.TickOutcome outcome = ctx.locomotion().tick(ctx.companion());
-        currentStatus = ctx.locomotion().isFlying() ? "flying" : "following";
         if (outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED) {
             moving = false;
+            replanCooldownTicks = 0;
+            lastFailedTargetPos = null;
+            currentStatus = "following";
         } else if (outcome.status() == LocomotionController.TickOutcome.Status.FAILED) {
-            // Reset so next tick can replan as target moves
+            // Back off briefly so stuck situations do not flicker flight status or spam A*
             moving = false;
+            replanCooldownTicks = REPLAN_COOLDOWN_TICKS;
+            lastFailedTargetPos = dest;
+            currentStatus = "following";
+        } else {
+            currentStatus = ctx.locomotion().isFlying() ? "flying" : "following";
         }
     }
 

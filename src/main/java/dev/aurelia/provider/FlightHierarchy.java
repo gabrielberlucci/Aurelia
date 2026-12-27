@@ -38,6 +38,7 @@ import java.util.logging.Logger;
  */
 public final class FlightHierarchy {
 
+    public static final String SCAFFOLDING_PROVIDER_ID = "scaffolding";
     public static final int PRIORITY_CREATIVE_FLIGHT = 100;
     public static final int PRIORITY_JETPACK_SLOT = 75;
     public static final int PRIORITY_ELYTRA = 50;
@@ -180,6 +181,14 @@ public final class FlightHierarchy {
      */
     Optional<String> selectBestIdForTest(boolean requireHover) {
         return selectBest(null, requireHover).map(FlightProvider::id);
+    }
+
+    /**
+     * Returns {@code true} only for actual airborne flight provider IDs, excluding ground-based
+     * {@link #SCAFFOLDING_PROVIDER_ID} pillaring/bridging.
+     */
+    public static boolean isFlyingProviderId(String providerId) {
+        return providerId != null && !SCAFFOLDING_PROVIDER_ID.equals(providerId);
     }
 
     /**
@@ -438,7 +447,7 @@ public final class FlightHierarchy {
      */
     public static final class ScaffoldingFlightProvider implements FlightProvider {
 
-        public static final String ID = "scaffolding";
+        public static final String ID = SCAFFOLDING_PROVIDER_ID;
         public static final Set<String> DISPOSABLE_BLOCK_IDS = Set.of(
                 "minecraft:scaffolding",
                 "minecraft:dirt",
@@ -509,12 +518,19 @@ public final class FlightHierarchy {
 
             // Pillar upward when target is significantly higher
             if (dy > 1.2) {
+                ServerLevel level = player.serverLevel();
+                BlockPos headroom = player.blockPosition().above(2);
+                if (!level.getBlockState(headroom).getCollisionShape(level, headroom).isEmpty()) {
+                    return false;
+                }
                 if (player.onGround()) {
                     player.setDeltaMovement(0.0, 0.42, 0.0);
                     player.setJumping(true);
-                } else if (placeCooldown == 0 && player.getY() - Math.floor(player.getY()) > 0.55) {
-                    BlockPos belowPos = BlockPos.containing(player.getX(), player.getY() - 0.9, player.getZ());
-                    if (tryPlaceDisposableBlock(player, belowPos, null)) {
+                } else if (placeCooldown == 0) {
+                    // Place into the block directly beneath the player's feet once a full jump clears it
+                    BlockPos belowPos = player.blockPosition().below();
+                    if (level.getBlockState(belowPos).canBeReplaced()
+                            && tryPlaceDisposableBlock(player, belowPos, null)) {
                         placeCooldown = 4;
                     }
                 }
@@ -528,18 +544,18 @@ public final class FlightHierarchy {
                 Vec3 dir = horiz.scale(1.0 / horizLen);
                 BlockPos aheadFeet = BlockPos.containing(current.x + dir.x * 0.85, current.y - 1.0, current.z + dir.z * 0.85);
                 ServerLevel level = player.serverLevel();
-                if (placeCooldown == 0 && level.getBlockState(aheadFeet).canBeReplaced()) {
-                    if (tryPlaceDisposableBlock(player, aheadFeet, null)) {
+                if (level.getBlockState(aheadFeet).canBeReplaced()) {
+                    if (placeCooldown == 0 && tryPlaceDisposableBlock(player, aheadFeet, null)) {
                         placeCooldown = 4;
                     }
+                    player.zza = 0.7f;
+                    player.setShiftKeyDown(true);
+                    return true;
                 }
-                player.zza = 0.7f;
-                player.setShiftKeyDown(true);
-            } else {
-                player.zza = 0.0f;
-                player.setShiftKeyDown(false);
+                // Solid ground ahead and no significant climb needed -> return to normal pathfinding
+                return false;
             }
-            return true;
+            return false;
         }
 
         @Override

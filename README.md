@@ -43,7 +43,7 @@ Generated on first boot under `config/`:
 - **`aurelia-common.toml`:**
   - `[bridge]`: `enabled`, `host` (`127.0.0.1`), `port` (`8765`), auto-generated `apiKey` (256-bit hex), `requestTimeoutMs`.
   - `[autonomy]`: `defaultMode` (`partner`), `idleSnapshotSeconds`, `snapshotCooldownSeconds`, `maxOpportunities`.
-  - `[safety]`: `destructivePathfinding`, `confirmationTimeoutSeconds`, `rareItems`.
+  - `[safety]`: `destructivePathfinding` (`true`, `SafetyGuard`-gated), `confirmationTimeoutSeconds`, `rareItems`.
   - `[survival]`, `[locomotion]`, `[knowledge]`, `[skills]`, `[builder]`, `[adapters]`.
   - `[vision]`: `enabled`, `defaultMaxWidth` (`640`), `defaultMaxHeight` (`360`), `maxEncodedBytes` (`524288`), `captureTimeoutMs` (`5000`), `minCooldownMs` (`1000`).
 - **`aurelia-client.toml`:**

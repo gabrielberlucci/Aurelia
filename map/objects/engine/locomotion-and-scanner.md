@@ -19,8 +19,8 @@ Keeping `AStarPathfinder` and `PathGrid` pure Java allows deterministic unit tes
 
 ## Shape
 
-- `LocomotionController` drives walking, jumping, swimming, ladders, portals, boats/mounts/minecarts, destructive mining/bridging, stuck detection (`STUCK_CHECK_INTERVAL_TICKS = 20`, `MAX_REPLANS = 5`), and flight delegation via `FlightHierarchy` (`LocomotionController.java:43-120`).
-- `AStarPathfinder.findPath` expands at most `maxNodes` (config default 2,048) over `PathGrid` with `SafetyPredicate` gating destructive transitions (`AStarPathfinder.java:24-100`).
+- `LocomotionController` drives walking, jumping, swimming, ladders, portals, boats/mounts/minecarts, destructive mining/bridging, stuck detection (`STUCK_CHECK_INTERVAL_TICKS = 20`, `MAX_REPLANS = 5`), and flight delegation via `FlightHierarchy` with `FlightProgressTracker` stuck detection (`FLIGHT_STUCK_CHECK_TICKS = 40`, `flight_stuck`), `setTarget()` cleanup of active flight, and `isFlying()` returning `false` for `scaffolding` (`LocomotionController.java:43-220`).
+- `AStarPathfinder.findPath` expands at most `maxNodes` (config default 2,048) over `PathGrid` with `SafetyPredicate` gating destructive transitions (`safety.destructivePathfinding` defaults to `true`) (`AStarPathfinder.java:24-100`).
 - `WorldScanner` serves `POST /world/scan` (clamped by `maxScanRadius`, max 48) and batch-indexes discovered `IItemHandler` containers via `BaseChestIndexer.indexPositionNoSave`.
 
 Citations: `src/main/java/dev/aurelia/locomotion/LocomotionController.java:43-120`, `src/main/java/dev/aurelia/locomotion/AStarPathfinder.java:24-100`, `src/main/java/dev/aurelia/locomotion/WorldScanner.java:1-50`
@@ -49,4 +49,4 @@ Citations: `src/main/java/dev/aurelia/locomotion/LocomotionController.java:43-12
 - Controller: [LocomotionController.java](../../../src/main/java/dev/aurelia/locomotion/LocomotionController.java)
 - Pathfinder: [AStarPathfinder.java](../../../src/main/java/dev/aurelia/locomotion/AStarPathfinder.java), [PathGrid.java](../../../src/main/java/dev/aurelia/locomotion/PathGrid.java)
 - Scanner: [WorldScanner.java](../../../src/main/java/dev/aurelia/locomotion/WorldScanner.java)
-- Tests: [AStarPathfinderTest.java](../../../src/test/java/dev/aurelia/locomotion/AStarPathfinderTest.java)
+- Tests: [AStarPathfinderTest.java](../../../src/test/java/dev/aurelia/locomotion/AStarPathfinderTest.java), [LocomotionFlightGuardTest.java](../../../src/test/java/dev/aurelia/locomotion/LocomotionFlightGuardTest.java)

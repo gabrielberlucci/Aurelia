@@ -160,8 +160,8 @@ public final class AureliaConfig {
         BUILDER.push("safety");
 
         SAFETY_DESTRUCTIVE_PATHFINDING = BUILDER
-                .comment("Default setting for destructive pathfinding (breaking/bridging non-protected blocks) when omitted from move/follow requests.")
-                .define("destructivePathfinding", false);
+                .comment("Default setting for SafetyGuard-gated destructive pathfinding (breaking/bridging non-protected blocks) when omitted from move/follow requests.")
+                .define("destructivePathfinding", true);
 
         SAFETY_CONFIRMATION_TIMEOUT_SECONDS = BUILDER
                 .comment("Default expiration time in seconds for POST /safety/request_confirmation prompts.")

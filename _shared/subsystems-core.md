@@ -38,7 +38,7 @@ Detailed design for subsystems 1–4 of the server-side core. See [decisions.md]
 3. **Social Interruption:** pauses non-critical tasks and turns to face the player when they speak in chat.
 4. **Extended Vanilla:** native engine support for **Villager trading (`MerchantMenu`)**, **Enchanting Table**, **Anvil**, and **Generic Container Introspection**.
 5. **Locomotion, Dimensions & Flight Hierarchy:**
-   * 3D A* pathfinder (with configurable destructive mode respecting `SafetyGuard`), swimming, boarding and rowing **boats** (including alongside the player), minecarts, modded mounts, and dimensional portal traversal.
+   * 3D A* pathfinder (with configurable destructive mode defaulting to `true`, respecting `SafetyGuard`), swimming, boarding and rowing **boats** (including alongside the player), minecarts, modded mounts, and dimensional portal traversal.
    * **Flight Hierarchy (`FlightProvider`):** Creative Flight (`NeoForgeMod.CREATIVE_FLIGHT`) → Jetpack (with energy margin reserved for landing) → Elytra → Scaffolding/Pillaring.
    * **Unified Teleportation (`TeleportProvider`):** abstracts native teleport items (Ender Pearl, bound Dislocator, Warp Scroll, Grave's Key) and teleport networks via adapters (Waystones, Draconic Advanced Dislocator, RFTools Matter Transmitter/Receiver).
 

@@ -45,6 +45,9 @@ public final class LocomotionController {
     private static final double STUCK_MIN_PROGRESS = 0.25;
     private static final int MAX_REPLANS = 5;
     private static final int MAX_STEP_TICKS = 80;
+    static final int FLIGHT_STUCK_CHECK_TICKS = 40;
+    static final double FLIGHT_PROGRESS_MIN_MOVE = 1.5;
+    static final double FLIGHT_PROGRESS_MIN_GOAL_GAIN = 0.25;
 
     private final SafetyGuard safetyGuard;
     private final FlightHierarchy flightHierarchy;
@@ -68,7 +71,10 @@ public final class LocomotionController {
     @Nullable
     private FlightProvider activeFlightProvider;
     @Nullable
+    private FlightProvider pendingFlightStop;
+    @Nullable
     private String lastUsedFlightProviderId;
+    private final FlightProgressTracker flightProgress = new FlightProgressTracker();
 
     @Nullable
     private BlockPos breakingPos;
@@ -114,6 +120,11 @@ public final class LocomotionController {
         this.breakProgress = 0.0f;
         this.lastProgressCheckPos = null;
         this.ticksSinceProgressCheck = 0;
+        if (this.activeFlightProvider != null) {
+            this.pendingFlightStop = this.activeFlightProvider;
+            this.activeFlightProvider = null;
+        }
+        this.flightProgress.reset();
         this.lastUsedFlightProviderId = null;
     }
 
@@ -129,8 +140,30 @@ public final class LocomotionController {
         }
     }
 
+    /**
+     * Returns {@code true} only when an actual airborne flight provider is active (excluding
+     * {@link FlightHierarchy.ScaffoldingFlightProvider}, which pillars/bridges with blocks).
+     */
     public boolean isFlying() {
-        return activeFlightProvider != null;
+        return activeFlightProvider != null && FlightHierarchy.isFlyingProviderId(activeFlightProvider.id());
+    }
+
+    private void activateFlightProvider(FlightProvider provider, SyntheticPlayer player) {
+        activeFlightProvider = provider;
+        lastUsedFlightProviderId = provider.id();
+        flightProgress.reset(player.getX(), player.getY(), player.getZ(), player.position().distanceTo(goal));
+    }
+
+    private void clearActiveFlight(@Nullable SyntheticPlayer player) {
+        if (pendingFlightStop != null) {
+            pendingFlightStop.stop(player);
+            pendingFlightStop = null;
+        }
+        if (activeFlightProvider != null) {
+            activeFlightProvider.stop(player);
+            activeFlightProvider = null;
+        }
+        flightProgress.reset();
     }
 
     @Nullable
@@ -143,10 +176,7 @@ public final class LocomotionController {
      */
     public void stop(SyntheticPlayer player) {
         clearBreakProgress(player);
-        if (activeFlightProvider != null) {
-            activeFlightProvider.stop(player);
-            activeFlightProvider = null;
-        }
+        clearActiveFlight(player);
         if (player != null) {
             player.zza = 0.0f;
             player.xxa = 0.0f;
@@ -169,6 +199,11 @@ public final class LocomotionController {
             return TickOutcome.failed("invalid_state", "Locomotion target is not set");
         }
 
+        if (pendingFlightStop != null) {
+            pendingFlightStop.stop(player);
+            pendingFlightStop = null;
+        }
+
         // Check arrival
         double distToGoal = player.position().distanceTo(goal);
         if (distToGoal <= tolerance) {
@@ -178,6 +213,7 @@ public final class LocomotionController {
 
         // 1. Vehicle steering (boat, mount, minecart)
         if (player.isPassenger() && player.getVehicle() != null) {
+            clearActiveFlight(player);
             return tickVehicleSteering(player, player.getVehicle());
         }
 
@@ -185,24 +221,36 @@ public final class LocomotionController {
         if (allowFlight) {
             if (activeFlightProvider != null) {
                 if (activeFlightProvider.isAvailable(player)) {
-                    lastUsedFlightProviderId = activeFlightProvider.id();
+                    String providerId = activeFlightProvider.id();
+                    lastUsedFlightProviderId = providerId;
                     boolean flew = activeFlightProvider.tickToward(player, goal);
                     if (flew) {
+                        boolean flightStuck = flightProgress.recordTick(
+                                player.getX(), player.getY(), player.getZ(), distToGoal
+                        );
+                        if (flightStuck) {
+                            clearActiveFlight(player);
+                            return TickOutcome.failed(
+                                    "flight_stuck",
+                                    "Companion became stuck while using " + providerId
+                            );
+                        }
                         return TickOutcome.moving();
                     }
                 }
-                activeFlightProvider.stop(player);
-                activeFlightProvider = null;
+                clearActiveFlight(player);
             } else if (shouldPreferHoverFlight(player, goal)) {
                 Optional<FlightProvider> hover = flightHierarchy.selectBest(player, true);
                 if (hover.isPresent()) {
-                    activeFlightProvider = hover.get();
-                    lastUsedFlightProviderId = activeFlightProvider.id();
+                    activateFlightProvider(hover.get(), player);
                     if (activeFlightProvider.tickToward(player, goal)) {
                         return TickOutcome.moving();
                     }
+                    clearActiveFlight(player);
                 }
             }
+        } else if (activeFlightProvider != null) {
+            clearActiveFlight(player);
         }
 
         // 3. Plan path if needed
@@ -218,11 +266,11 @@ public final class LocomotionController {
                 if (allowFlight) {
                     Optional<FlightProvider> flight = flightHierarchy.selectBest(player, false);
                     if (flight.isPresent()) {
-                        activeFlightProvider = flight.get();
-                        lastUsedFlightProviderId = activeFlightProvider.id();
+                        activateFlightProvider(flight.get(), player);
                         if (activeFlightProvider.tickToward(player, goal)) {
                             return TickOutcome.moving();
                         }
+                        clearActiveFlight(player);
                     }
                 }
                 stop(player);
@@ -326,10 +374,11 @@ public final class LocomotionController {
         if (allowFlight) {
             Optional<FlightProvider> flight = flightHierarchy.selectBest(player, false);
             if (flight.isPresent()) {
-                activeFlightProvider = flight.get();
+                activateFlightProvider(flight.get(), player);
                 if (activeFlightProvider.tickToward(player, goal)) {
                     return TickOutcome.moving();
                 }
+                clearActiveFlight(player);
             }
         }
         stop(player);
@@ -704,6 +753,72 @@ public final class LocomotionController {
                     || state.is(Blocks.CAMPFIRE)
                     || state.is(Blocks.SOUL_CAMPFIRE)
                     || state.is(Blocks.WITHER_ROSE);
+        }
+    }
+
+    /**
+     * Pure-Java progress tracker that detects stuck flight/pillaring without being fooled by
+     * single-jump vertical oscillation or a target circling directly overhead.
+     */
+    static final class FlightProgressTracker {
+
+        private final int stuckTicks;
+        private final double minAnchorMove;
+        private final double minGoalGain;
+
+        private boolean anchored = false;
+        private double anchorX;
+        private double anchorY;
+        private double anchorZ;
+        private double bestDistToGoal = Double.POSITIVE_INFINITY;
+        private int ticksWithoutProgress = 0;
+
+        FlightProgressTracker() {
+            this(FLIGHT_STUCK_CHECK_TICKS, FLIGHT_PROGRESS_MIN_MOVE, FLIGHT_PROGRESS_MIN_GOAL_GAIN);
+        }
+
+        FlightProgressTracker(int stuckTicks, double minAnchorMove, double minGoalGain) {
+            this.stuckTicks = stuckTicks;
+            this.minAnchorMove = minAnchorMove;
+            this.minGoalGain = minGoalGain;
+        }
+
+        void reset() {
+            this.anchored = false;
+            this.bestDistToGoal = Double.POSITIVE_INFINITY;
+            this.ticksWithoutProgress = 0;
+        }
+
+        void reset(double x, double y, double z, double distToGoal) {
+            this.anchored = true;
+            this.anchorX = x;
+            this.anchorY = y;
+            this.anchorZ = z;
+            this.bestDistToGoal = distToGoal;
+            this.ticksWithoutProgress = 0;
+        }
+
+        boolean recordTick(double x, double y, double z, double distToGoal) {
+            if (!anchored) {
+                reset(x, y, z, distToGoal);
+                return false;
+            }
+            double dx = x - anchorX;
+            double dy = y - anchorY;
+            double dz = z - anchorZ;
+            double movedSq = dx * dx + dy * dy + dz * dz;
+            boolean movedFromAnchor = movedSq >= (minAnchorMove * minAnchorMove);
+            boolean closedGoal = distToGoal < bestDistToGoal - minGoalGain;
+            if (movedFromAnchor || closedGoal) {
+                anchorX = x;
+                anchorY = y;
+                anchorZ = z;
+                bestDistToGoal = Math.min(bestDistToGoal, distToGoal);
+                ticksWithoutProgress = 0;
+                return false;
+            }
+            ticksWithoutProgress++;
+            return ticksWithoutProgress >= stuckTicks;
         }
     }
 
