@@ -1,8 +1,11 @@
 package dev.aurelia.storage;
 
 import dev.aurelia.action.ActionRunner;
-import dev.aurelia.action.MoveAction;
+import dev.aurelia.action.ContainerInspectAction;
 import dev.aurelia.bridge.BridgeState;
+import dev.aurelia.bridge.EventQueue;
+import dev.aurelia.locomotion.LocomotionController;
+import dev.aurelia.locomotion.PathGrid;
 import dev.aurelia.memory.WorldMemoryStore;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.provider.UpgradeUiProvider;
@@ -31,6 +34,7 @@ import net.minecraft.world.level.block.JukeboxBlock;
 import net.minecraft.world.level.block.SignBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.capabilities.Capabilities;
@@ -62,7 +66,8 @@ public final class ContainerInspector {
 
     /**
      * Executes {@code POST /container/inspect} with real {@code slot.mayPlace(ItemStack)} probes
-     * and {@link SlotClassifier} role inference.
+     * and {@link SlotClassifier} role inference (6-arg overload retained for callers without an
+     * {@link EventQueue}).
      */
     public static Map<String, Object> inspect(
             SyntheticPlayer companion,
@@ -71,6 +76,53 @@ public final class ContainerInspector {
             WorldMemoryStore memoryStore,
             UpgradeUiProvider.Registry upgradeUiRegistry,
             ActionRunner actionRunner
+    ) {
+        return inspect(companion, request, safetyGuard, memoryStore, upgradeUiRegistry, actionRunner, null);
+    }
+
+    /**
+     * Executes {@code POST /container/inspect} with real {@code slot.mayPlace(ItemStack)} probes
+     * and {@link SlotClassifier} role inference. When out of reach with {@code move_if_needed=true},
+     * launches or reuses an idempotent {@link ContainerInspectAction} that auto-inspects on arrival
+     * and publishes {@code container_inspected} on {@code eventQueue}.
+     */
+    public static Map<String, Object> inspect(
+            SyntheticPlayer companion,
+            BridgeState.ContainerInspectRequest request,
+            SafetyGuard safetyGuard,
+            WorldMemoryStore memoryStore,
+            UpgradeUiProvider.Registry upgradeUiRegistry,
+            ActionRunner actionRunner,
+            @Nullable EventQueue eventQueue
+    ) {
+        return inspectInternal(companion, request, safetyGuard, memoryStore, upgradeUiRegistry, actionRunner, eventQueue, null, true);
+    }
+
+    /**
+     * Executes in-reach container inspection ({@code move_if_needed = false}) using an optional
+     * pre-resolved {@link ContainerAccessResolver.AccessTarget}.
+     */
+    public static Map<String, Object> inspectInReach(
+            SyntheticPlayer companion,
+            BridgeState.ContainerInspectRequest request,
+            SafetyGuard safetyGuard,
+            WorldMemoryStore memoryStore,
+            UpgradeUiProvider.Registry upgradeUiRegistry,
+            @Nullable ContainerAccessResolver.AccessTarget preResolvedTarget
+    ) {
+        return inspectInternal(companion, request, safetyGuard, memoryStore, upgradeUiRegistry, null, null, preResolvedTarget, false);
+    }
+
+    private static Map<String, Object> inspectInternal(
+            SyntheticPlayer companion,
+            BridgeState.ContainerInspectRequest request,
+            SafetyGuard safetyGuard,
+            WorldMemoryStore memoryStore,
+            UpgradeUiProvider.Registry upgradeUiRegistry,
+            @Nullable ActionRunner actionRunner,
+            @Nullable EventQueue eventQueue,
+            @Nullable ContainerAccessResolver.AccessTarget preResolvedTarget,
+            boolean allowNavigation
     ) {
         String companionDim = companion.serverLevel().dimension().location().toString();
         String targetDim = normalizeDimension(request.dimension(), companionDim);
@@ -122,33 +174,84 @@ public final class ContainerInspector {
         boolean playerContextContainer = isLikelyPlayerContextContainer(primaryState, primaryBe, canonical.blockId());
         Direction side = parseSide(request.side());
         boolean sameDimension = targetDim.equals(companionDim);
-        Vec3 center = Vec3.atCenterOf(primaryPos);
-        double distance = sameDimension ? companion.getEyePosition().distanceTo(center) : -1.0;
-        boolean inReach = sameDimension && distance <= SURVIVAL_REACH;
+
+        ContainerAccessResolver.AccessTarget directAccess = null;
+        ContainerAccessResolver.AccessTarget accessTarget = preResolvedTarget;
+        double distance = -1.0;
+        if (sameDimension) {
+            PathGrid grid = LocomotionController.createPathGrid(level, safetyGuard, request.confirmationId());
+            ContainerAccessResolver.Face preferredFace = ContainerAccessResolver.Face.fromName(request.side());
+            ContainerAccessResolver.Face blockFacing = resolveBlockFacing(primaryState);
+            Vec3 eyeVec = companion.getEyePosition();
+            ContainerAccessResolver.Point3 eye = new ContainerAccessResolver.Point3(eyeVec.x, eyeVec.y, eyeVec.z);
+            ContainerAccessResolver.Point3 feet = new ContainerAccessResolver.Point3(companion.getX(), companion.getY(), companion.getZ());
+            PathGrid.NodePos primaryNode = toNodePos(primaryPos);
+            PathGrid.NodePos secondaryNode = canonical.secondaryPos() != null ? toNodePos(canonical.secondaryPos()) : null;
+
+            directAccess = ContainerAccessResolver.findDirectAccessFromEye(
+                    grid, primaryNode, secondaryNode, eye, preferredFace, blockFacing, SURVIVAL_REACH
+            );
+            if (accessTarget == null) {
+                accessTarget = directAccess != null
+                        ? directAccess
+                        : ContainerAccessResolver.resolve(grid, primaryNode, secondaryNode, eye, feet, preferredFace, blockFacing, SURVIVAL_REACH);
+            }
+            distance = eye.distanceTo(accessTarget.hitPoint());
+        }
+
+        boolean inReach = sameDimension && (
+                directAccess != null
+                        || (accessTarget != null && !accessTarget.exposed() && distance <= SURVIVAL_REACH)
+        );
 
         boolean readOnly = request.readOnly();
-        boolean moveIfNeeded = request.moveIfNeeded();
+        boolean moveIfNeeded = allowNavigation && request.moveIfNeeded();
 
-        // If out of reach and caller asks to navigate for authentic menu inspection, trigger MoveAction
-        if (!readOnly && sameDimension && !inReach && moveIfNeeded && distance <= MAX_MOVE_IF_NEEDED_DISTANCE) {
-            MoveAction move = new MoveAction(
+        // If out of reach (or occluded behind a wall) and caller asks to navigate for authentic
+        // menu inspection, reuse or start an idempotent ContainerInspectAction.
+        if (!readOnly && sameDimension && !inReach && moveIfNeeded && actionRunner != null && distance <= MAX_MOVE_IF_NEEDED_DISTANCE) {
+            if (actionRunner.activeAction() instanceof ContainerInspectAction existing
+                    && existing.matchesCanonicalTarget(targetDim, primaryPos)) {
+                existing.refreshRequest(request);
+                ContainerAccessResolver.AccessTarget existingTarget = existing.accessTarget();
+                Map<String, Object> body = new LinkedHashMap<>();
+                body.put("ok", false);
+                body.put("code", "moving_into_reach");
+                body.put("navigation_started", false);
+                body.put("already_navigating", true);
+                body.put("action_id", existing.id());
+                body.put("distance", round2(distance));
+                body.put("position", posMap(primaryPos));
+                body.put("target_face", existingTarget.faceName());
+                body.put("stand_pos", nodePosMap(existingTarget.standPos()));
+                body.put("message", "Already navigating to container; inspection will complete automatically upon arrival.");
+                return body;
+            }
+
+            ContainerInspectAction inspectAction = new ContainerInspectAction(
                     actionRunner.allocateActionId(),
-                    center,
-                    3.0,
-                    false,
-                    true,
-                    true,
-                    request.confirmationId()
+                    targetDim,
+                    primaryPos,
+                    canonical.secondaryPos(),
+                    canonical.blockId(),
+                    request,
+                    accessTarget,
+                    memoryStore,
+                    upgradeUiRegistry,
+                    eventQueue
             );
-            ActionRunner.StartResult started = actionRunner.start(move, companion);
+            ActionRunner.StartResult started = actionRunner.start(inspectAction, companion);
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("ok", false);
             body.put("code", "moving_into_reach");
             body.put("navigation_started", true);
+            body.put("already_navigating", false);
             body.put("action_id", started.actionId());
             body.put("distance", round2(distance));
             body.put("position", posMap(primaryPos));
-            body.put("message", "Moving within reach of container; retry POST /container/inspect after action_completed.");
+            body.put("target_face", accessTarget.faceName());
+            body.put("stand_pos", nodePosMap(accessTarget.standPos()));
+            body.put("message", "Moving within reach of container; inspection will run automatically upon arrival (listen for container_inspected or action_completed).");
             return body;
         }
 
@@ -159,7 +262,7 @@ public final class ContainerInspector {
         if (playerContextContainer) {
             if (!readOnly && sameDimension && inReach && side == null) {
                 Map<String, Object> interactionResult = inspectViaBlockInteraction(
-                        companion, level, canonical, probeStack, probeItemId, memoryStore, upgradeUiRegistry
+                        companion, level, canonical, probeStack, probeItemId, memoryStore, upgradeUiRegistry, accessTarget
                 );
                 if (interactionResult != null) {
                     return interactionResult;
@@ -211,7 +314,7 @@ public final class ContainerInspector {
         // Fallback for other modded player-context containers that expose neither getMenuProvider nor IItemHandler
         if (!readOnly && sameDimension && inReach && side == null) {
             Map<String, Object> interactionResult = inspectViaBlockInteraction(
-                    companion, level, canonical, probeStack, probeItemId, memoryStore, upgradeUiRegistry
+                    companion, level, canonical, probeStack, probeItemId, memoryStore, upgradeUiRegistry, accessTarget
             );
             if (interactionResult != null) {
                 return interactionResult;
@@ -282,8 +385,15 @@ public final class ContainerInspector {
         BlockState primaryState = level.getBlockState(primaryPos);
         BlockEntity primaryBe = level.getBlockEntity(primaryPos);
         boolean playerContextContainer = isLikelyPlayerContextContainer(primaryState, primaryBe, canonical.blockId());
-        double distance = companion.getEyePosition().distanceTo(Vec3.atCenterOf(primaryPos));
-        if (distance > SURVIVAL_REACH) {
+        Direction side = parseSide(request.side());
+        ContainerAccessResolver.AccessTarget accessTarget = resolveAccessTarget(
+                companion, level, canonical, safetyGuard, request.side(), request.confirmationId()
+        );
+        double distance = companion.getEyePosition().distanceTo(toVec3(accessTarget.hitPoint()));
+        boolean inReach = accessTarget.clearLineOfSight()
+                ? distance <= SURVIVAL_REACH
+                : (!accessTarget.exposed() && distance <= SURVIVAL_REACH);
+        if (!inReach) {
             Map<String, Object> err = transferErrorMap("out_of_reach",
                     "Container is " + round2(distance) + " blocks away (survival reach is " + SURVIVAL_REACH + ")",
                     errReqCount);
@@ -292,7 +402,6 @@ public final class ContainerInspector {
         }
 
         String direction = request.direction().trim().toLowerCase(Locale.ROOT);
-        Direction side = parseSide(request.side());
         String normalizedItemId = normalizeOptionalItemId(request.itemId());
 
         // Pre-check rare-item lock on deposit / install_upgrade when item is known by slot or id
@@ -322,7 +431,7 @@ public final class ContainerInspector {
             Map<String, Object> interactionOutcome = transferViaBlockInteraction(
                     companion, level, canonical, direction,
                     normalizedItemId, request.sourceSlot(), request.targetSlot(), requestedCount, explicitCount,
-                    safetyGuard, request.confirmationId(), memoryStore
+                    safetyGuard, request.confirmationId(), memoryStore, accessTarget
             );
             if (interactionOutcome != null) {
                 return interactionOutcome;
@@ -363,7 +472,7 @@ public final class ContainerInspector {
             Map<String, Object> interactionOutcome = transferViaBlockInteraction(
                     companion, level, canonical, direction,
                     normalizedItemId, request.sourceSlot(), request.targetSlot(), requestedCount, explicitCount,
-                    safetyGuard, request.confirmationId(), memoryStore
+                    safetyGuard, request.confirmationId(), memoryStore, accessTarget
             );
             if (interactionOutcome != null) {
                 return interactionOutcome;
@@ -439,9 +548,13 @@ public final class ContainerInspector {
             @Nullable ItemStack probeStack,
             @Nullable String probeItemId,
             WorldMemoryStore memoryStore,
-            UpgradeUiProvider.Registry upgradeUiRegistry
+            UpgradeUiProvider.Registry upgradeUiRegistry,
+            @Nullable ContainerAccessResolver.AccessTarget accessTarget
     ) {
-        if (!tryOpenMenuViaBlockInteraction(companion, level, canonical.primaryPos())) {
+        BlockPos interactPos = accessTarget != null ? toBlockPos(accessTarget.targetPos()) : canonical.primaryPos();
+        Direction face = accessTarget != null ? toDirection(accessTarget.face()) : Direction.NORTH;
+        Vec3 hitPos = accessTarget != null ? toVec3(accessTarget.hitPoint()) : Vec3.atCenterOf(interactPos);
+        if (!tryOpenMenuViaBlockInteraction(companion, level, interactPos, face, hitPos)) {
             return null;
         }
         String title = resolveTitle(level, canonical.primaryPos(), level.getBlockEntity(canonical.primaryPos()));
@@ -650,9 +763,13 @@ public final class ContainerInspector {
             boolean explicitCount,
             SafetyGuard safetyGuard,
             @Nullable String confirmationId,
-            WorldMemoryStore memoryStore
+            WorldMemoryStore memoryStore,
+            @Nullable ContainerAccessResolver.AccessTarget accessTarget
     ) {
-        if (!tryOpenMenuViaBlockInteraction(companion, level, canonical.primaryPos())) {
+        BlockPos interactPos = accessTarget != null ? toBlockPos(accessTarget.targetPos()) : canonical.primaryPos();
+        Direction face = accessTarget != null ? toDirection(accessTarget.face()) : Direction.NORTH;
+        Vec3 hitPos = accessTarget != null ? toVec3(accessTarget.hitPoint()) : Vec3.atCenterOf(interactPos);
+        if (!tryOpenMenuViaBlockInteraction(companion, level, interactPos, face, hitPos)) {
             return null;
         }
         String title = resolveTitle(level, canonical.primaryPos(), level.getBlockEntity(canonical.primaryPos()));
@@ -1457,7 +1574,9 @@ public final class ContainerInspector {
     private static boolean tryOpenMenuViaBlockInteraction(
             SyntheticPlayer companion,
             ServerLevel level,
-            BlockPos pos
+            BlockPos pos,
+            Direction face,
+            Vec3 hitPos
     ) {
         BlockState state = level.getBlockState(pos);
         BlockEntity be = level.getBlockEntity(pos);
@@ -1467,8 +1586,7 @@ public final class ContainerInspector {
         if (companion.containerMenu != companion.inventoryMenu) {
             companion.closeContainer();
         }
-        Vec3 hitPos = Vec3.atCenterOf(pos);
-        BlockHitResult hit = new BlockHitResult(hitPos, Direction.UP, pos, false);
+        BlockHitResult hit = new BlockHitResult(hitPos, face, pos, false);
         boolean prevSneak = companion.isShiftKeyDown();
         companion.setShiftKeyDown(false);
         try {
@@ -1479,6 +1597,74 @@ public final class ContainerInspector {
             companion.setShiftKeyDown(prevSneak);
         }
         return companion.containerMenu != companion.inventoryMenu;
+    }
+
+    /**
+     * Resolves the best accessible exposed face and standing spot for a container using
+     * {@code m20}'s {@link PathGrid} geometry classifier.
+     */
+    public static ContainerAccessResolver.AccessTarget resolveAccessTarget(
+            SyntheticPlayer companion,
+            ServerLevel level,
+            BaseChestIndexer.CanonicalContainer canonical,
+            SafetyGuard safetyGuard,
+            @Nullable String side,
+            @Nullable String confirmationId
+    ) {
+        PathGrid grid = LocomotionController.createPathGrid(level, safetyGuard, confirmationId);
+        ContainerAccessResolver.Face preferredFace = ContainerAccessResolver.Face.fromName(side);
+        ContainerAccessResolver.Face blockFacing = resolveBlockFacing(level.getBlockState(canonical.primaryPos()));
+        Vec3 eyeVec = companion.getEyePosition();
+        ContainerAccessResolver.Point3 eye = new ContainerAccessResolver.Point3(eyeVec.x, eyeVec.y, eyeVec.z);
+        ContainerAccessResolver.Point3 feet = new ContainerAccessResolver.Point3(companion.getX(), companion.getY(), companion.getZ());
+        PathGrid.NodePos primaryNode = toNodePos(canonical.primaryPos());
+        PathGrid.NodePos secondaryNode = canonical.secondaryPos() != null ? toNodePos(canonical.secondaryPos()) : null;
+
+        ContainerAccessResolver.AccessTarget direct = ContainerAccessResolver.findDirectAccessFromEye(
+                grid, primaryNode, secondaryNode, eye, preferredFace, blockFacing, SURVIVAL_REACH
+        );
+        if (direct != null) {
+            return direct;
+        }
+        return ContainerAccessResolver.resolve(grid, primaryNode, secondaryNode, eye, feet, preferredFace, blockFacing, SURVIVAL_REACH);
+    }
+
+    @Nullable
+    public static ContainerAccessResolver.Face resolveBlockFacing(BlockState state) {
+        if (state.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
+            Direction d = state.getValue(BlockStateProperties.HORIZONTAL_FACING);
+            return ContainerAccessResolver.Face.fromName(d.getName());
+        }
+        if (state.hasProperty(BlockStateProperties.FACING)) {
+            Direction d = state.getValue(BlockStateProperties.FACING);
+            return ContainerAccessResolver.Face.fromName(d.getName());
+        }
+        return null;
+    }
+
+    private static Direction toDirection(ContainerAccessResolver.Face face) {
+        Direction d = Direction.byName(face.wireName());
+        return d != null ? d : Direction.NORTH;
+    }
+
+    private static Vec3 toVec3(ContainerAccessResolver.Point3 point) {
+        return new Vec3(point.x(), point.y(), point.z());
+    }
+
+    private static PathGrid.NodePos toNodePos(BlockPos pos) {
+        return new PathGrid.NodePos(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    private static BlockPos toBlockPos(PathGrid.NodePos pos) {
+        return new BlockPos(pos.x(), pos.y(), pos.z());
+    }
+
+    private static Map<String, Object> nodePosMap(PathGrid.NodePos pos) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("x", pos.x());
+        map.put("y", pos.y());
+        map.put("z", pos.z());
+        return map;
     }
 
     static boolean canTryBlockInteractionMenu(BlockState state, @Nullable BlockEntity be) {

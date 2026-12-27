@@ -7,6 +7,7 @@ import dev.aurelia.memory.WorldMemoryStore;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.safety.SafetyGuard;
 import dev.aurelia.storage.BaseChestIndexer;
+import dev.aurelia.storage.ContainerAccessResolver;
 import dev.aurelia.storage.ContainerInspector;
 import dev.aurelia.storage.ContainerTransferContract;
 import net.minecraft.core.BlockPos;
@@ -101,8 +102,15 @@ public final class ContainerTransferAction implements CompanionAction {
         }
 
         BaseChestIndexer.CanonicalContainer canonical = BaseChestIndexer.resolveCanonical(level, pos);
-        double distance = companion.getEyePosition().distanceTo(Vec3.atCenterOf(canonical.primaryPos()));
-        if (distance > ContainerInspector.SURVIVAL_REACH) {
+        ContainerAccessResolver.AccessTarget target = ContainerInspector.resolveAccessTarget(
+                companion, level, canonical, safetyGuard, request.side(), request.confirmationId()
+        );
+        Vec3 hitVec = new Vec3(target.hitPoint().x(), target.hitPoint().y(), target.hitPoint().z());
+        double distance = companion.getEyePosition().distanceTo(hitVec);
+        boolean accessible = target.clearLineOfSight()
+                ? distance <= ContainerInspector.SURVIVAL_REACH
+                : (!target.exposed() && distance <= ContainerInspector.SURVIVAL_REACH);
+        if (!accessible) {
             return null; // Caller should start ContainerTransferAction for async reach navigation.
         }
 
@@ -148,18 +156,35 @@ public final class ContainerTransferAction implements CompanionAction {
         }
 
         BaseChestIndexer.CanonicalContainer canonical = BaseChestIndexer.resolveCanonical(level, targetPos);
-        Vec3 center = Vec3.atCenterOf(canonical.primaryPos());
-        if (companion.getEyePosition().distanceTo(center) > ContainerInspector.SURVIVAL_REACH) {
+        ContainerAccessResolver.AccessTarget target = ContainerInspector.resolveAccessTarget(
+                companion, level, canonical, ctx.safetyGuard(), request.side(), request.confirmationId()
+        );
+        Vec3 hitVec = new Vec3(target.hitPoint().x(), target.hitPoint().y(), target.hitPoint().z());
+        boolean accessible = target.clearLineOfSight()
+                ? companion.getEyePosition().distanceTo(hitVec) <= ContainerInspector.SURVIVAL_REACH
+                : (!target.exposed() && companion.getEyePosition().distanceTo(hitVec) <= ContainerInspector.SURVIVAL_REACH);
+        if (!accessible) {
+            ContainerAccessResolver.Point3 standPt = target.standCenterPoint();
+            Vec3 standGoal = new Vec3(standPt.x(), standPt.y(), standPt.z());
             if (!navigating) {
-                ctx.locomotion().setTarget(center, 3.0, false, true, true, request.confirmationId());
+                ctx.locomotion().setTarget(standGoal, 1.2, false, true, true, request.confirmationId());
                 navigating = true;
+            } else {
+                ctx.locomotion().updateGoal(standGoal);
             }
             LocomotionController.TickOutcome outcome = ctx.locomotion().tick(companion);
             if (outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED) {
                 navigating = false;
             } else if (outcome.status() == LocomotionController.TickOutcome.Status.FAILED) {
                 navigating = false;
-                if (companion.getEyePosition().distanceTo(center) > ContainerInspector.SURVIVAL_REACH) {
+                ContainerAccessResolver.AccessTarget postTarget = ContainerInspector.resolveAccessTarget(
+                        companion, level, canonical, ctx.safetyGuard(), request.side(), request.confirmationId()
+                );
+                Vec3 postHit = new Vec3(postTarget.hitPoint().x(), postTarget.hitPoint().y(), postTarget.hitPoint().z());
+                boolean postAccessible = postTarget.clearLineOfSight()
+                        ? companion.getEyePosition().distanceTo(postHit) <= ContainerInspector.SURVIVAL_REACH
+                        : (!postTarget.exposed() && companion.getEyePosition().distanceTo(postHit) <= ContainerInspector.SURVIVAL_REACH);
+                if (!postAccessible) {
                     String errCode = outcome.errorCode() != null ? outcome.errorCode() : "container_unreachable";
                     String errMsg = outcome.message() != null ? outcome.message() : "Could not reach container at " + targetPos.toShortString();
                     int reqCount = request.count() != null ? Math.max(0, request.count()) : 0;
@@ -174,7 +199,7 @@ public final class ContainerTransferAction implements CompanionAction {
             ctx.locomotion().stop(companion);
             navigating = false;
         }
-        LocomotionController.facePoint(companion, center);
+        LocomotionController.facePoint(companion, hitVec);
 
         Map<String, Object> result = ContainerInspector.transfer(companion, request, ctx.safetyGuard(), memoryStore);
         if (Boolean.TRUE.equals(result.get("ok"))) {

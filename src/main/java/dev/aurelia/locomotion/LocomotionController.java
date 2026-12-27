@@ -946,6 +946,19 @@ public final class LocomotionController {
     }
 
     /**
+     * Exposes a {@link PathGrid} backed by a loaded {@link ServerLevel} so other subsystems
+     * (such as {@code ContainerAccessResolver}) reuse {@code m20}'s exact block-geometry classification.
+     */
+    public static PathGrid createPathGrid(
+            ServerLevel level,
+            SafetyGuard safetyGuard,
+            @Nullable String confirmationId
+    ) {
+        String dim = level.dimension().location().toString();
+        return new MinecraftPathGrid(level, safetyGuard, dim, confirmationId);
+    }
+
+    /**
      * Live {@link PathGrid} adapter backed by a loaded {@link ServerLevel} without forcing chunk loads.
      */
     private static final class MinecraftPathGrid implements PathGrid {

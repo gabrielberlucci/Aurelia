@@ -128,6 +128,9 @@ public final class InteractAction implements CompanionAction {
                 if (dropCollector.totalTicks() > 0) {
                     details.put("drop_collect_ticks", dropCollector.totalTicks());
                 }
+                if (dropCollector.skippedDropsCount() > 0) {
+                    details.put("skipped_unreachable_drops", dropCollector.skippedDropsCount());
+                }
                 return ActionTickResult.completed(details);
             }
             return ActionTickResult.running();
@@ -288,6 +291,9 @@ public final class InteractAction implements CompanionAction {
                 }
                 if (dropCollector.totalTicks() > 0) {
                     details.put("drop_collect_ticks", dropCollector.totalTicks());
+                }
+                if (dropCollector.skippedDropsCount() > 0) {
+                    details.put("skipped_unreachable_drops", dropCollector.skippedDropsCount());
                 }
             }
             return ActionTickResult.completed(details);

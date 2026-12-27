@@ -350,6 +350,9 @@ public final class MineAction implements CompanionAction {
         if (dropCollectTicks > 0) {
             details.put("drop_collect_ticks", dropCollectTicks);
         }
+        if (dropCollector != null && dropCollector.skippedDropsCount() > 0) {
+            details.put("skipped_unreachable_drops", dropCollector.skippedDropsCount());
+        }
         return ActionTickResult.completed(details);
     }
 
@@ -412,6 +415,9 @@ public final class MineAction implements CompanionAction {
         if (breaking) {
             map.put("break_progress", Math.round(Math.min(1.0f, breakProgress) * 100.0) / 100.0);
         }
+        if (collectingDrops && dropCollector != null) {
+            map.put("skipped_drops", dropCollector.skippedDropsCount());
+        }
         if (navigating) {
             double distRemaining = ctx.locomotion().distanceToGoal(ctx.companion());
             if (distRemaining >= 0.0) {
@@ -434,11 +440,7 @@ public final class MineAction implements CompanionAction {
     static final class BoundedDropCollector {
 
         private final List<BlockPos> anchors;
-        private final int maxTotalTicks;
-        private int totalTicks;
-        private int ticksOnCurrentDrop;
-        @Nullable
-        private Integer currentDropEntityId;
+        private final DropCollectionTracker tracker;
         private boolean navigating;
 
         BoundedDropCollector(List<BlockPos> anchors) {
@@ -447,11 +449,15 @@ public final class MineAction implements CompanionAction {
 
         BoundedDropCollector(List<BlockPos> anchors, int maxTotalTicks) {
             this.anchors = List.copyOf(anchors);
-            this.maxTotalTicks = Math.max(1, maxTotalTicks);
+            this.tracker = new DropCollectionTracker(MAX_TICKS_PER_DROP, maxTotalTicks);
         }
 
         int totalTicks() {
-            return totalTicks;
+            return tracker.totalTicks();
+        }
+
+        int skippedDropsCount() {
+            return tracker.skippedDropsCount();
         }
 
         /**
@@ -460,11 +466,10 @@ public final class MineAction implements CompanionAction {
          * @return {@code true} when collection is finished (no more reachable drops, inventory full, or timeout)
          */
         boolean tick(ActionContext ctx, SyntheticPlayer companion, ServerLevel level, @Nullable String confirmationId) {
-            if (anchors.isEmpty() || totalTicks >= maxTotalTicks) {
+            if (anchors.isEmpty() || !tracker.beginTick()) {
                 stopNav(ctx, companion);
                 return true;
             }
-            totalTicks++;
 
             ItemEntity target = findNearestCollectibleDrop(companion, level);
             if (target == null) {
@@ -472,17 +477,13 @@ public final class MineAction implements CompanionAction {
                 return true;
             }
 
-            if (currentDropEntityId == null || currentDropEntityId != target.getId()) {
-                currentDropEntityId = target.getId();
-                ticksOnCurrentDrop = 0;
-                navigating = false;
-            } else {
-                ticksOnCurrentDrop++;
-            }
-
-            if (ticksOnCurrentDrop >= MAX_TICKS_PER_DROP) {
+            Integer previousTargetId = tracker.currentDropEntityId();
+            if (previousTargetId == null || previousTargetId != target.getId()) {
                 stopNav(ctx, companion);
-                return true;
+            }
+            if (tracker.recordTarget(target.getId())) {
+                stopNav(ctx, companion);
+                return false;
             }
 
             double dist = companion.distanceTo(target);
@@ -499,13 +500,16 @@ public final class MineAction implements CompanionAction {
             }
 
             LocomotionController.TickOutcome outcome = ctx.locomotion().tick(companion);
-            if (outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED
-                    || outcome.status() == LocomotionController.TickOutcome.Status.FAILED) {
+            if (outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED) {
                 navigating = false;
-                if (outcome.status() == LocomotionController.TickOutcome.Status.FAILED) {
-                    stopNav(ctx, companion);
-                    return true;
+                if (companion.distanceTo(target) > 1.2) {
+                    if (tracker.recordArrivedOutsidePickup()) {
+                        stopNav(ctx, companion);
+                    }
                 }
+            } else if (outcome.status() == LocomotionController.TickOutcome.Status.FAILED) {
+                tracker.recordNavigationFailed();
+                stopNav(ctx, companion);
             }
             return false;
         }
@@ -527,6 +531,9 @@ public final class MineAction implements CompanionAction {
             for (BlockPos anchor : anchors) {
                 AABB box = new AABB(anchor).inflate(DROP_SCAN_RADIUS);
                 List<ItemEntity> items = level.getEntitiesOfClass(ItemEntity.class, box, item -> {
+                    if (tracker.isSkipped(item.getId())) {
+                        return false;
+                    }
                     if (item.isRemoved() || !item.isAlive()) {
                         return false;
                     }

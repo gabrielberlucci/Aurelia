@@ -1700,7 +1700,8 @@ public final class CompanionSessionManager {
                 safetyGuard,
                 worldMemoryStore,
                 upgradeUiRegistry,
-                actionRunner
+                actionRunner,
+                bridgeState.eventQueue()
         );
     }
 

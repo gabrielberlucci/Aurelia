@@ -302,6 +302,9 @@ public final class AttackAction implements CompanionAction {
         if (dropCollectTicks > 0) {
             map.put("drop_collect_ticks", dropCollectTicks);
         }
+        if (dropCollector != null && dropCollector.skippedDropsCount() > 0) {
+            map.put("skipped_unreachable_drops", dropCollector.skippedDropsCount());
+        }
         return map;
     }
 

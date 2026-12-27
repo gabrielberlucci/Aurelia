@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 1.1.0
+  version: 1.2.2
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Serve (or Funnel),
@@ -25,7 +25,9 @@ info:
     draconicevolution), Phase 5 (m14) optional client framebuffer vision via
     POST /vision/capture_player_view and v1.0.0 OSS release polish, and Phase 5 (m19)
     action observability (current_action, action_stuck), lossless container transfer
-    semantics, portable 3x3 crafting documentation, and OpenAPI freshness metadata.
+    semantics, portable 3x3 crafting documentation, and OpenAPI freshness metadata,
+    and Phase 5 (m21) idempotent auto-inspecting ContainerInspectAction (container_inspected),
+    accessible exposed-face container targeting, and resilient per-drop skip lists.
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -206,7 +208,7 @@ paths:
         companion_chat, identity_updated, autonomy_changed, trust_mode_changed, world_pause_changed,
         safety_confirmation_requested, safety_confirmation_resolved, action_started, action_stuck,
         action_completed, action_failed, action_cancelled, survival_alert, survival_ate, survival_retreat,
-        combat_engaged, combat_resolved, spell_cast, teleport_executed, container_transferred,
+        combat_engaged, combat_resolved, spell_cast, teleport_executed, container_inspected, container_transferred,
         quest_reward_claimed, player_view_shared, and opportunity_snapshot.
       parameters:
         - name: since_id
@@ -967,7 +969,12 @@ paths:
         (with safe IItemHandler fallback for menuless containers, sided queries, or read_only mode),
         infers slot roles (UPGRADE, AUGMENT, FUEL, OUTPUT, INPUT, ARMOR, GENERAL), evaluates real
         `slot.mayPlace(ItemStack)` probes when `probe_item` or `probe_inventory_slot` is supplied,
-        closes the menu cleanly, and refreshes the Base Chest Map.
+        closes the menu cleanly, and refreshes the Base Chest Map. When out of reach (or occluded)
+        with `move_if_needed=true` and `read_only=false`, launches an idempotent
+        `ContainerInspectAction` targeting an accessible exposed face (`target_face`, `stand_pos`)
+        that automatically inspects upon arrival and emits `container_inspected` and
+        `action_completed` (repeating the call for the same canonical container returns
+        `already_navigating: true` and the existing `action_id` without cancelling movement).
       requestBody:
         required: true
         content:
@@ -3449,6 +3456,21 @@ components:
         ok:
           type: boolean
         code:
+          type: string
+        navigation_started:
+          type: boolean
+        already_navigating:
+          type: boolean
+        action_id:
+          type: string
+        distance:
+          type: number
+        target_face:
+          type: string
+          enum: [up, down, north, south, east, west]
+        stand_pos:
+          $ref: "#/components/schemas/BlockPos"
+        message:
           type: string
         dimension:
           type: string
