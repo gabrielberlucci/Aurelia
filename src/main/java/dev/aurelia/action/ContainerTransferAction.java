@@ -8,6 +8,7 @@ import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.safety.SafetyGuard;
 import dev.aurelia.storage.BaseChestIndexer;
 import dev.aurelia.storage.ContainerInspector;
+import dev.aurelia.storage.ContainerTransferContract;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
@@ -118,8 +119,13 @@ public final class ContainerTransferAction implements CompanionAction {
         ServerLevel level = companion.serverLevel();
         BlockPos targetPos = new BlockPos(request.pos().x(), request.pos().y(), request.pos().z());
         if (!level.isLoaded(targetPos)) {
-            return ActionTickResult.failed("chunk_not_loaded",
-                    "Target container at (" + targetPos.toShortString() + ") is not loaded", summary());
+            int reqCount = request.count() != null ? Math.max(0, request.count()) : 0;
+            Map<String, Object> fail = ContainerTransferContract.errorResponse(
+                    "chunk_not_loaded",
+                    "Target container at (" + targetPos.toShortString() + ") is not loaded",
+                    reqCount
+            );
+            return ActionTickResult.failed("chunk_not_loaded", String.valueOf(fail.get("message")), fail);
         }
 
         BlockState state = level.getBlockState(targetPos);
@@ -135,7 +141,10 @@ public final class ContainerTransferAction implements CompanionAction {
                 request.confirmationId()
         );
         if (!claim.allowed()) {
-            return ActionTickResult.failed(claim.code(), claim.reason(), Map.of("hard_denied", claim.hardDenied()));
+            int reqCount = request.count() != null ? Math.max(0, request.count()) : 0;
+            Map<String, Object> fail = ContainerTransferContract.errorResponse(claim.code(), claim.reason(), reqCount);
+            fail.put("hard_denied", claim.hardDenied());
+            return ActionTickResult.failed(claim.code(), claim.reason(), fail);
         }
 
         BaseChestIndexer.CanonicalContainer canonical = BaseChestIndexer.resolveCanonical(level, targetPos);
@@ -151,11 +160,11 @@ public final class ContainerTransferAction implements CompanionAction {
             } else if (outcome.status() == LocomotionController.TickOutcome.Status.FAILED) {
                 navigating = false;
                 if (companion.getEyePosition().distanceTo(center) > ContainerInspector.SURVIVAL_REACH) {
-                    return ActionTickResult.failed(
-                            outcome.errorCode() != null ? outcome.errorCode() : "container_unreachable",
-                            outcome.message() != null ? outcome.message() : "Could not reach container at " + targetPos.toShortString(),
-                            summary()
-                    );
+                    String errCode = outcome.errorCode() != null ? outcome.errorCode() : "container_unreachable";
+                    String errMsg = outcome.message() != null ? outcome.message() : "Could not reach container at " + targetPos.toShortString();
+                    int reqCount = request.count() != null ? Math.max(0, request.count()) : 0;
+                    Map<String, Object> fail = ContainerTransferContract.errorResponse(errCode, errMsg, reqCount);
+                    return ActionTickResult.failed(errCode, errMsg, fail);
                 }
             }
             return ActionTickResult.running();
@@ -188,6 +197,23 @@ public final class ContainerTransferAction implements CompanionAction {
         }
         if (request.count() != null) {
             map.put("count", request.count());
+        }
+        return map;
+    }
+
+    @Override
+    public Map<String, Object> progress(ActionContext ctx) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("phase", navigating ? "navigating" : "transferring");
+        map.put("direction", request.direction());
+        if (navigating) {
+            double distRemaining = ctx.locomotion().distanceToGoal(ctx.companion());
+            if (distRemaining >= 0.0) {
+                map.put("distance_remaining", Math.round(distRemaining * 100.0) / 100.0);
+            }
+            map.put("step_index", ctx.locomotion().stepIndex());
+            map.put("path_length", ctx.locomotion().pathLength());
+            map.put("replans", ctx.locomotion().replans());
         }
         return map;
     }

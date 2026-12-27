@@ -87,6 +87,8 @@ public final class BrainBridgeServer implements AutoCloseable {
     private final ServerExecutor serverExecutor;
     private final BridgeState.WorldOperations worldOperations;
     private final byte[] openApiSchemaBytes;
+    private final String openApiSchemaVersion;
+    private final String openApiSchemaHash;
 
     private HttpServer httpServer;
     private ExecutorService virtualThreadExecutor;
@@ -109,6 +111,16 @@ public final class BrainBridgeServer implements AutoCloseable {
         this.serverExecutor = serverExecutor;
         this.worldOperations = worldOperations;
         this.openApiSchemaBytes = loadOpenApiSchema();
+        this.openApiSchemaVersion = extractOpenApiVersion(this.openApiSchemaBytes);
+        this.openApiSchemaHash = computeSha256Hex(this.openApiSchemaBytes);
+    }
+
+    public String openApiSchemaVersion() {
+        return openApiSchemaVersion;
+    }
+
+    public String openApiSchemaHash() {
+        return openApiSchemaHash;
     }
 
     public synchronized void start() throws IOException {
@@ -175,6 +187,8 @@ public final class BrainBridgeServer implements AutoCloseable {
                         sendError(exchange, 405, "Method not allowed", "method_not_allowed");
                         return;
                     }
+                    exchange.getResponseHeaders().set("ETag", "\"" + openApiSchemaHash + "\"");
+                    exchange.getResponseHeaders().set("Cache-Control", "no-store");
                     sendBytes(exchange, 200, "application/yaml; charset=utf-8", openApiSchemaBytes);
                 }
                 case "/session/join" -> {
@@ -540,6 +554,9 @@ public final class BrainBridgeServer implements AutoCloseable {
         body.put("server_running", state.isServerRunning());
         body.put("companion_online", state.isCompanionOnline());
         body.put("last_event_id", state.eventQueue().latestEventId());
+        body.put("schema_version", openApiSchemaVersion);
+        body.put("schema_hash", openApiSchemaHash);
+        body.put("openapi_path", "/openapi.yaml");
         sendJson(exchange, 200, body);
     }
 
@@ -561,6 +578,9 @@ public final class BrainBridgeServer implements AutoCloseable {
         body.put("position", position);
         body.put("restored_from_save", result.restoredFromSave());
         body.put("event_id", result.eventId());
+        body.put("schema_version", openApiSchemaVersion);
+        body.put("schema_hash", openApiSchemaHash);
+        body.put("openapi_path", "/openapi.yaml");
         sendJson(exchange, 200, body);
     }
 
@@ -2420,6 +2440,51 @@ public final class BrainBridgeServer implements AutoCloseable {
         } catch (IOException e) {
             throw new IllegalStateException("Failed to read bundled OpenAPI schema", e);
         }
+    }
+
+    static String computeSha256Hex(byte[] bytes) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(bytes);
+            StringBuilder sb = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                sb.append(Character.forDigit((b >>> 4) & 0xF, 16));
+                sb.append(Character.forDigit(b & 0xF, 16));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException("SHA-256 algorithm unavailable", e);
+        }
+    }
+
+    static String extractOpenApiVersion(byte[] yamlBytes) {
+        String text = new String(yamlBytes, StandardCharsets.UTF_8);
+        boolean inInfo = false;
+        for (String rawLine : text.split("\\r?\\n")) {
+            String trimmed = rawLine.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                continue;
+            }
+            int indent = 0;
+            while (indent < rawLine.length() && rawLine.charAt(indent) == ' ') {
+                indent++;
+            }
+            if (indent == 0) {
+                inInfo = "info:".equals(trimmed);
+                continue;
+            }
+            if (inInfo && trimmed.startsWith("version:")) {
+                String value = trimmed.substring("version:".length()).trim();
+                if ((value.startsWith("\"") && value.endsWith("\""))
+                        || (value.startsWith("'") && value.endsWith("'"))) {
+                    value = value.substring(1, value.length() - 1).trim();
+                }
+                if (!value.isEmpty()) {
+                    return value;
+                }
+            }
+        }
+        return "unknown";
     }
 
     private static final class BadRequestException extends RuntimeException {

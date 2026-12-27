@@ -77,13 +77,42 @@ public interface CompanionAction {
      */
     Map<String, Object> summary();
 
+    /**
+     * Live JSON-serializable progress snapshot exposed via {@code companion.current_action.progress}
+     * in {@code GET /world/state}. Defaults to an empty map for actions without incremental progress.
+     */
+    default Map<String, Object> progress(ActionContext ctx) {
+        return Map.of();
+    }
+
+    @FunctionalInterface
+    interface StuckEventEmitter {
+        void emit(String code, String reason, Map<String, Object> details);
+    }
+
     record ActionContext(
             SyntheticPlayer companion,
             MinecraftServer server,
             SafetyGuard safetyGuard,
             LocomotionController locomotion,
-            FlightHierarchy flightHierarchy
+            FlightHierarchy flightHierarchy,
+            @Nullable StuckEventEmitter stuckEmitter
     ) {
+        public ActionContext(
+                SyntheticPlayer companion,
+                MinecraftServer server,
+                SafetyGuard safetyGuard,
+                LocomotionController locomotion,
+                FlightHierarchy flightHierarchy
+        ) {
+            this(companion, server, safetyGuard, locomotion, flightHierarchy, null);
+        }
+
+        public void emitStuck(String code, String reason, Map<String, Object> details) {
+            if (stuckEmitter != null) {
+                stuckEmitter.emit(code, reason, details == null ? Map.of() : details);
+            }
+        }
     }
 
     record ActionTickResult(

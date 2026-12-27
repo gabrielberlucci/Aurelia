@@ -715,6 +715,10 @@ class BrainBridgeServerTest {
         assertEquals("1.0.0", json.get("mod_version").getAsString());
         assertTrue(json.get("server_running").getAsBoolean());
         assertFalse(json.get("companion_online").getAsBoolean());
+        assertEquals("1.1.0", json.get("schema_version").getAsString());
+        assertEquals(server.openApiSchemaHash(), json.get("schema_hash").getAsString());
+        assertEquals("/openapi.yaml", json.get("openapi_path").getAsString());
+        assertEquals(64, json.get("schema_hash").getAsString().length());
     }
 
     @Test
@@ -746,7 +750,14 @@ class BrainBridgeServerTest {
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(200, response.statusCode());
+        assertEquals("\"" + server.openApiSchemaHash() + "\"", response.headers().firstValue("ETag").orElse(null));
+        assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(null));
         assertTrue(response.body().contains("openapi: 3.1.0"));
+        assertTrue(response.body().contains("version: 1.1.0"));
+        assertTrue(response.body().contains("CurrentActionState:"));
+        assertTrue(response.body().contains("ActionStuckEventPayload:"));
+        assertTrue(response.body().contains("ContainerTransferResponse:"));
+        assertTrue(response.body().contains("action_stuck"));
         assertTrue(response.body().contains("/session/join:"));
         assertTrue(response.body().contains("/session/leave:"));
         assertTrue(response.body().contains("/events/wait:"));
@@ -1733,7 +1744,7 @@ class BrainBridgeServerTest {
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(200, openApi.statusCode());
-        assertTrue(openApi.body().contains("version: 1.0.0"));
+        assertTrue(openApi.body().contains("version: 1.1.0"));
         assertTrue(openApi.body().contains("ironjetpacks"));
         assertTrue(openApi.body().contains("mekanism"));
         assertTrue(openApi.body().contains("relics"));
@@ -2013,7 +2024,7 @@ class BrainBridgeServerTest {
         );
         assertEquals(200, openApi.statusCode());
         String yaml = openApi.body();
-        assertTrue(yaml.contains("version: 1.0.0"));
+        assertTrue(yaml.contains("version: 1.1.0"));
         assertTrue(yaml.contains("player_view_shared"));
 
         List<String> expectedRoutes = List.of(
@@ -2213,5 +2224,51 @@ class BrainBridgeServerTest {
         JsonObject interactPlainJson = JsonParser.parseString(interactPlain.body()).getAsJsonObject();
         assertFalse(interactPlainJson.get("ultimine").getAsBoolean());
         assertFalse(interactPlainJson.get("collect_drops").getAsBoolean());
+    }
+
+    @Test
+    void sessionJoinIncludesSchemaFreshnessMetadata() throws Exception {
+        HttpResponse<String> response = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/session/join"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, response.statusCode());
+        JsonObject json = JsonParser.parseString(response.body()).getAsJsonObject();
+        assertTrue(json.get("ok").getAsBoolean());
+        assertEquals(server.openApiSchemaVersion(), json.get("schema_version").getAsString());
+        assertEquals("1.1.0", json.get("schema_version").getAsString());
+        assertEquals(server.openApiSchemaHash(), json.get("schema_hash").getAsString());
+        assertEquals("/openapi.yaml", json.get("openapi_path").getAsString());
+    }
+
+    @Test
+    void everyBrainBridgeRouteIsDocumentedInOpenApiSchema() throws Exception {
+        String source = java.nio.file.Files.readString(
+                java.nio.file.Path.of("src/main/java/dev/aurelia/bridge/BrainBridgeServer.java"),
+                java.nio.charset.StandardCharsets.UTF_8
+        );
+        String openApi = java.nio.file.Files.readString(
+                java.nio.file.Path.of("src/main/resources/openapi/aurelia-openapi.yaml"),
+                java.nio.charset.StandardCharsets.UTF_8
+        );
+
+        java.util.Set<String> routes = new java.util.TreeSet<>();
+        routes.add("/health");
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("case\\s+\"(/[^\\\"]+)\"\\s*->").matcher(source);
+        while (matcher.find()) {
+            routes.add(matcher.group(1));
+        }
+
+        assertTrue(routes.size() >= 45, "Expected BrainBridgeServer to expose >= 45 routes, found " + routes.size());
+        List<String> missing = new ArrayList<>();
+        for (String route : routes) {
+            if (!openApi.contains("\n  " + route + ":") && !openApi.contains("\r\n  " + route + ":")) {
+                missing.add(route);
+            }
+        }
+        assertTrue(missing.isEmpty(), "Routes missing from aurelia-openapi.yaml: " + missing);
     }
 }

@@ -45,6 +45,7 @@ public final class LocomotionController {
     private static final double STUCK_MIN_PROGRESS = 0.25;
     private static final int MAX_REPLANS = 5;
     private static final int MAX_STEP_TICKS = 80;
+    static final double REPLAN_RESET_DISTANCE_SQ = 2.5 * 2.5;
     static final int FLIGHT_STUCK_CHECK_TICKS = 40;
     static final double FLIGHT_PROGRESS_MIN_MOVE = 1.5;
     static final double FLIGHT_PROGRESS_MIN_GOAL_GAIN = 0.25;
@@ -84,6 +85,13 @@ public final class LocomotionController {
     private Vec3 lastProgressCheckPos;
     private int ticksSinceProgressCheck = 0;
 
+    @Nullable
+    private ReplanEvent pendingReplanEvent;
+    @Nullable
+    private String lastReplanCode;
+    @Nullable
+    private String lastReplanMessage;
+
     public LocomotionController(
             SafetyGuard safetyGuard,
             FlightHierarchy flightHierarchy,
@@ -120,6 +128,9 @@ public final class LocomotionController {
         this.breakProgress = 0.0f;
         this.lastProgressCheckPos = null;
         this.ticksSinceProgressCheck = 0;
+        this.pendingReplanEvent = null;
+        this.lastReplanCode = null;
+        this.lastReplanMessage = null;
         if (this.activeFlightProvider != null) {
             this.pendingFlightStop = this.activeFlightProvider;
             this.activeFlightProvider = null;
@@ -130,14 +141,65 @@ public final class LocomotionController {
 
     /**
      * Updates the goal position dynamically (e.g., for {@code follow}) without losing flight state.
+     * Only resets the {@code replans} counter when the new goal moves materially ({@code > 2.5} blocks).
      */
     public void updateGoal(Vec3 newGoal) {
-        if (this.goal == null || this.goal.distanceToSqr(newGoal) > 1.0) {
+        if (this.goal == null) {
             this.goal = newGoal;
             this.currentPath = null;
             this.stepIndex = 0;
             this.replans = 0;
+            return;
         }
+        double distSq = this.goal.distanceToSqr(newGoal);
+        if (distSq > 1.0) {
+            this.goal = newGoal;
+            this.currentPath = null;
+            this.stepIndex = 0;
+            if (distSq > REPLAN_RESET_DISTANCE_SQ) {
+                this.replans = 0;
+            }
+        }
+    }
+
+    public int stepIndex() {
+        return stepIndex;
+    }
+
+    public int pathLength() {
+        return currentPath != null ? currentPath.size() : 0;
+    }
+
+    public int replans() {
+        return replans;
+    }
+
+    public int maxReplans() {
+        return MAX_REPLANS;
+    }
+
+    @Nullable
+    public String lastReplanCode() {
+        return lastReplanCode;
+    }
+
+    @Nullable
+    public String lastReplanMessage() {
+        return lastReplanMessage;
+    }
+
+    @Nullable
+    public ReplanEvent consumeReplanEvent() {
+        ReplanEvent event = this.pendingReplanEvent;
+        this.pendingReplanEvent = null;
+        return event;
+    }
+
+    public double distanceToGoal(@Nullable SyntheticPlayer player) {
+        if (player == null || goal == null) {
+            return -1.0;
+        }
+        return player.position().distanceTo(goal);
     }
 
     /**
@@ -360,8 +422,11 @@ public final class LocomotionController {
 
     private TickOutcome handleReplanOrFail(SyntheticPlayer player, String code, String message) {
         replans++;
+        lastReplanCode = code;
+        lastReplanMessage = message;
         clearBreakProgress(player);
         if (replans <= MAX_REPLANS) {
+            pendingReplanEvent = new ReplanEvent(code, message, replans, MAX_REPLANS);
             currentPath = null;
             stepIndex = 0;
             ticksOnCurrentStep = 0;
@@ -820,6 +885,9 @@ public final class LocomotionController {
             ticksWithoutProgress++;
             return ticksWithoutProgress >= stuckTicks;
         }
+    }
+
+    public record ReplanEvent(String code, String message, int replans, int maxReplans) {
     }
 
     public record TickOutcome(Status status, @Nullable String errorCode, @Nullable String message) {

@@ -226,5 +226,73 @@ class WorldStateSerializerTest {
         assertEquals(3, c.getAsJsonObject("survival").get("eaten_unique_foods").getAsInt());
         assertEquals("lava", c.getAsJsonObject("last_death").get("cause").getAsString());
         assertEquals("minecraft:the_nether", c.getAsJsonObject("last_death").get("dimension").getAsString());
+        assertTrue(c.has("current_action") && c.get("current_action").isJsonNull());
+    }
+
+    @Test
+    void serializesCurrentActionRunningSuspendedAndNullWhenIdle() {
+        java.util.Map<String, Object> runningAction = new java.util.LinkedHashMap<>();
+        runningAction.put("id", "act-7");
+        runningAction.put("type", "move");
+        runningAction.put("status", "moving");
+        runningAction.put("elapsed_ticks", 42);
+        runningAction.put("social_paused", false);
+        runningAction.put("suspended", false);
+        runningAction.put("suspended_reason", null);
+        runningAction.put("details", java.util.Map.of("tolerance", 1.5));
+        runningAction.put("progress", java.util.Map.of("distance_remaining", 12.5, "replans", 1, "stuck", false));
+
+        var runningCompanion = new WorldStateSerializer.CompanionStateData(
+                "11111111-2222-3333-4444-555555555555", "Muse", "minecraft:overworld",
+                new WorldStateSerializer.Vec3Data(0.0, 64.0, 0.0),
+                new WorldStateSerializer.RotationData(0.0, 0.0),
+                20.0, 20.0, 20, 5.0, 0, true, false, "survival",
+                new WorldStateSerializer.HeldItemsData(null, null),
+                new WorldStateSerializer.InventorySummaryData(0, 36, 36, List.of()),
+                List.of(), List.of(), null, null, null, null, runningAction
+        );
+        var runningWorld = new WorldStateSerializer.WorldStateData(
+                true, false, "partner", List.of("minecraft:overworld"),
+                100L, 200L, "clear", List.of("Muse"), 15L, runningCompanion
+        );
+        JsonObject runningJson = JsonParser.parseString(WorldStateSerializer.toJson(runningWorld))
+                .getAsJsonObject().getAsJsonObject("companion").getAsJsonObject("current_action");
+        assertEquals("act-7", runningJson.get("id").getAsString());
+        assertEquals("move", runningJson.get("type").getAsString());
+        assertEquals(42, runningJson.get("elapsed_ticks").getAsInt());
+        assertFalse(runningJson.get("suspended").getAsBoolean());
+        assertTrue(runningJson.get("suspended_reason").isJsonNull());
+        assertEquals(12.5, runningJson.getAsJsonObject("progress").get("distance_remaining").getAsDouble());
+
+        java.util.Map<String, Object> suspendedAction = new java.util.LinkedHashMap<>();
+        suspendedAction.put("id", "act-8");
+        suspendedAction.put("type", "follow");
+        suspendedAction.put("status", "suspended");
+        suspendedAction.put("elapsed_ticks", 120);
+        suspendedAction.put("social_paused", false);
+        suspendedAction.put("suspended", true);
+        suspendedAction.put("suspended_reason", "combat");
+        suspendedAction.put("details", java.util.Map.of("player", "Owner"));
+        suspendedAction.put("progress", java.util.Map.of("stuck", false, "consecutive_failures", 0));
+
+        var suspendedCompanion = new WorldStateSerializer.CompanionStateData(
+                "11111111-2222-3333-4444-555555555555", "Muse", "minecraft:overworld",
+                new WorldStateSerializer.Vec3Data(0.0, 64.0, 0.0),
+                new WorldStateSerializer.RotationData(0.0, 0.0),
+                14.0, 20.0, 20, 5.0, 0, true, false, "survival",
+                new WorldStateSerializer.HeldItemsData(null, null),
+                new WorldStateSerializer.InventorySummaryData(0, 36, 36, List.of()),
+                List.of(), List.of(), null, null, null, null, suspendedAction
+        );
+        var suspendedWorld = new WorldStateSerializer.WorldStateData(
+                true, false, "partner", List.of("minecraft:overworld"),
+                100L, 200L, "clear", List.of("Muse"), 16L, suspendedCompanion
+        );
+        JsonObject suspendedJson = JsonParser.parseString(WorldStateSerializer.toJson(suspendedWorld))
+                .getAsJsonObject().getAsJsonObject("companion").getAsJsonObject("current_action");
+        assertEquals("act-8", suspendedJson.get("id").getAsString());
+        assertEquals("suspended", suspendedJson.get("status").getAsString());
+        assertTrue(suspendedJson.get("suspended").getAsBoolean());
+        assertEquals("combat", suspendedJson.get("suspended_reason").getAsString());
     }
 }

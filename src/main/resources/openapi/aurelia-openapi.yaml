@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 1.0.0
+  version: 1.1.0
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Serve (or Funnel),
@@ -22,8 +22,10 @@ info:
     (irons_spellbooks, ars_nouveau) with storage_terminals memory and mana_by_provider,
     and Phase 5 (m13) SkillTreeProvider/SkillTreeRegistry with unspent perk opportunities
     plus Wave 2 tech, flight, and endgame adapters (ironjetpacks, mekanism, relics,
-    draconicevolution), and Phase 5 (m14) optional client framebuffer vision via
-    POST /vision/capture_player_view and v1.0.0 OSS release polish.
+    draconicevolution), Phase 5 (m14) optional client framebuffer vision via
+    POST /vision/capture_player_view and v1.0.0 OSS release polish, and Phase 5 (m19)
+    action observability (current_action, action_stuck), lossless container transfer
+    semantics, portable 3x3 crafting documentation, and OpenAPI freshness metadata.
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -51,6 +53,15 @@ paths:
       responses:
         "200":
           description: OpenAPI YAML schema.
+          headers:
+            ETag:
+              description: Quoted SHA-256 hex digest matching schema_hash from /health and /session/join.
+              schema:
+                type: string
+            Cache-Control:
+              description: Always set to no-store so clients refresh stale schemas promptly.
+              schema:
+                type: string
           content:
             application/yaml:
               schema:
@@ -193,10 +204,10 @@ paths:
         Waits up to `timeout` seconds (1-25, default 25) for events with ID strictly greater than `since_id`.
         Event types include: player_chat, companion_joined, companion_left, companion_damaged, companion_died,
         companion_chat, identity_updated, autonomy_changed, trust_mode_changed, world_pause_changed,
-        safety_confirmation_requested, safety_confirmation_resolved, action_started, action_completed,
-        action_failed, action_cancelled, survival_alert, survival_ate, survival_retreat, combat_engaged,
-        combat_resolved, spell_cast, teleport_executed, container_transferred, quest_reward_claimed,
-        player_view_shared, and opportunity_snapshot.
+        safety_confirmation_requested, safety_confirmation_resolved, action_started, action_stuck,
+        action_completed, action_failed, action_cancelled, survival_alert, survival_ate, survival_retreat,
+        combat_engaged, combat_resolved, spell_cast, teleport_executed, container_transferred,
+        quest_reward_claimed, player_view_shared, and opportunity_snapshot.
       parameters:
         - name: since_id
           in: query
@@ -757,7 +768,10 @@ paths:
       operationId: actionCraft
       summary: Craft, smelt, enchant, or use an Anvil via authentic vanilla menus and RecipeManager
       description: >
-        Supports `station: "crafting"` (2x2 hand or 3x3 Crafting Table via RecipeManager),
+        Supports `station: "crafting"` (2x2 hand or 3x3 Crafting Table via RecipeManager; automatically
+        uses portable 3x3 crafting items such as Crafting Table on a Stick when carried in inventory
+        or Curios, reporting `station_source: "portable_item"` and `portable_item_id` in
+        `action_completed` details without requiring a placed Crafting Table),
         `"smelting"` (Furnace / Blast Furnace / Smoker), `"enchanting"` (EnchantmentMenu list/apply),
         and `"anvil"` (AnvilMenu preview/apply). Navigates within survival reach when required and
         honors SafetyGuard rare-item locks and foreign-claim protection.
@@ -996,8 +1010,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: "#/components/schemas/ContainerTransferResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -2065,6 +2078,79 @@ components:
           oneOf:
             - $ref: "#/components/schemas/BackpackSummary"
             - type: "null"
+        current_action:
+          oneOf:
+            - $ref: "#/components/schemas/CurrentActionState"
+            - type: "null"
+    CurrentActionState:
+      type: object
+      required:
+        - id
+        - type
+        - status
+        - elapsed_ticks
+        - social_paused
+        - suspended
+        - details
+        - progress
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+        status:
+          type: string
+        elapsed_ticks:
+          type: integer
+          minimum: 0
+        social_paused:
+          type: boolean
+        suspended:
+          type: boolean
+        suspended_reason:
+          type: ["string", "null"]
+          description: Non-null when suspended for combat ("combat") or survival ("survival:<reason>").
+        details:
+          type: object
+          additionalProperties: true
+        progress:
+          type: object
+          additionalProperties: true
+    ActionStuckEventPayload:
+      type: object
+      required:
+        - action_id
+        - type
+        - code
+        - reason
+        - position
+        - details
+      properties:
+        action_id:
+          type: string
+        type:
+          type: string
+        code:
+          type: string
+        reason:
+          type: string
+        dimension:
+          type: string
+        position:
+          $ref: "#/components/schemas/Vec3"
+        consecutive_failures:
+          type: integer
+          minimum: 0
+        target_distance:
+          type: number
+          format: double
+        target_position:
+          $ref: "#/components/schemas/Vec3"
+        will_retry:
+          type: boolean
+        details:
+          type: object
+          additionalProperties: true
     CurioSlotSummary:
       type: object
       required:
@@ -2166,6 +2252,9 @@ components:
         - server_running
         - companion_online
         - last_event_id
+        - schema_version
+        - schema_hash
+        - openapi_path
       properties:
         status:
           type: string
@@ -2178,6 +2267,14 @@ components:
         last_event_id:
           type: integer
           format: int64
+        schema_version:
+          type: string
+        schema_hash:
+          type: string
+          description: SHA-256 hex digest of the bundled aurelia-openapi.yaml schema.
+        openapi_path:
+          type: string
+          example: /openapi.yaml
     SessionJoinResponse:
       type: object
       required:
@@ -2190,6 +2287,9 @@ components:
         - position
         - restored_from_save
         - event_id
+        - schema_version
+        - schema_hash
+        - openapi_path
       properties:
         ok:
           type: boolean
@@ -2210,6 +2310,14 @@ components:
         event_id:
           type: integer
           format: int64
+        schema_version:
+          type: string
+        schema_hash:
+          type: string
+          description: SHA-256 hex digest of the bundled aurelia-openapi.yaml schema.
+        openapi_path:
+          type: string
+          example: /openapi.yaml
     SessionLeaveResponse:
       type: object
       required:
@@ -3123,6 +3231,10 @@ components:
           type: string
           enum: [crafting, smelting, enchanting, anvil]
           default: crafting
+          description: >
+            Station mode. For `crafting`, 3x3 recipes automatically use portable crafting table
+            items (e.g. Crafting Table on a Stick) carried in inventory or Curios before searching
+            for a placed Crafting Table block.
         mode:
           type: string
           description: "smelting: smelt|collect|status; enchanting: list|apply; anvil: preview|apply"
@@ -3432,6 +3544,68 @@ components:
           enum: [up, down, north, south, east, west]
         confirmation_id:
           type: string
+    ContainerTransferResponse:
+      type: object
+      additionalProperties: true
+      required:
+        - ok
+        - transferred_count
+        - requested_count
+        - remaining_count
+        - partial
+      properties:
+        ok:
+          type: boolean
+        code:
+          type: string
+          description: Error code when ok is false (e.g. inventory_full, pickup_blocked, container_full, slot_incompatible).
+        message:
+          type: string
+        direction:
+          type: string
+          enum: [deposit, withdraw, install_upgrade]
+        dimension:
+          type: string
+        position:
+          $ref: "#/components/schemas/BlockPos"
+        secondary_pos:
+          oneOf:
+            - $ref: "#/components/schemas/BlockPos"
+            - type: "null"
+        block_id:
+          type: string
+        transferred_via:
+          type: string
+          enum: [menu, item_handler]
+        item_id:
+          type: ["string", "null"]
+        transferred_count:
+          type: integer
+          minimum: 0
+          description: Exact count of items transferred (always non-null integer >= 0).
+        requested_count:
+          type: integer
+          minimum: 0
+        remaining_count:
+          type: integer
+          minimum: 0
+        partial:
+          type: boolean
+        partial_reason:
+          type: ["string", "null"]
+          enum: [inventory_full, container_full, rare_item_locked, insufficient_items, slot_limit, null]
+        dropped_overflow_count:
+          type: integer
+          minimum: 0
+          description: Present when leftover items could not be re-inserted into the container and were dropped safely at the companion's feet.
+        transferred_slots:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        remaining_inventory:
+          type: object
+          additionalProperties: true
     TradeActionRequest:
       type: object
       properties:

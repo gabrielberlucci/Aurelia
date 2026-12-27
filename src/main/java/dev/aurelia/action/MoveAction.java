@@ -24,6 +24,12 @@ public final class MoveAction implements CompanionAction {
 
     private boolean initialized = false;
     private String currentStatus = "moving";
+    private boolean stuck = false;
+    private int lastStepIndex = -1;
+    @Nullable
+    private String lastStuckCode;
+    @Nullable
+    private String lastStuckReason;
 
     public MoveAction(
             String id,
@@ -74,9 +80,38 @@ public final class MoveAction implements CompanionAction {
             currentStatus = "moving";
         }
 
+        double distRemaining = round2(ctx.locomotion().distanceToGoal(ctx.companion()));
+        LocomotionController.ReplanEvent replan = ctx.locomotion().consumeReplanEvent();
+        if (replan != null) {
+            stuck = true;
+            lastStuckCode = replan.code();
+            lastStuckReason = replan.message();
+            Map<String, Object> stuckDetails = new LinkedHashMap<>();
+            stuckDetails.put("target", Map.of("x", target.x, "y", target.y, "z", target.z));
+            if (distRemaining >= 0.0) {
+                stuckDetails.put("distance_remaining", distRemaining);
+            }
+            stuckDetails.put("replans", replan.replans());
+            stuckDetails.put("max_replans", replan.maxReplans());
+            stuckDetails.put("will_retry", true);
+            if (ctx.locomotion().activeFlightProviderId() != null) {
+                stuckDetails.put("flight_provider", ctx.locomotion().activeFlightProviderId());
+            }
+            ctx.emitStuck(replan.code(), replan.message(), stuckDetails);
+        } else if (outcome.status() == LocomotionController.TickOutcome.Status.MOVING) {
+            int currentStep = ctx.locomotion().stepIndex();
+            if (currentStep > lastStepIndex) {
+                lastStepIndex = currentStep;
+                stuck = false;
+            }
+        }
+
         return switch (outcome.status()) {
             case MOVING -> ActionTickResult.running();
             case ARRIVED -> {
+                stuck = false;
+                lastStuckCode = null;
+                lastStuckReason = null;
                 Map<String, Object> details = new LinkedHashMap<>();
                 details.put("target", Map.of("x", target.x, "y", target.y, "z", target.z));
                 details.put("flight_provider", ctx.locomotion().activeFlightProviderId());
@@ -86,6 +121,11 @@ public final class MoveAction implements CompanionAction {
             case FAILED -> {
                 Map<String, Object> details = new LinkedHashMap<>();
                 details.put("target", Map.of("x", target.x, "y", target.y, "z", target.z));
+                if (distRemaining >= 0.0) {
+                    details.put("distance_remaining", distRemaining);
+                }
+                details.put("replans", ctx.locomotion().replans());
+                details.put("flight_provider", ctx.locomotion().activeFlightProviderId());
                 if ("player_placed_block".equals(outcome.errorCode()) || "functional_block".equals(outcome.errorCode())) {
                     details.put("requires_confirmation", true);
                 }
@@ -96,6 +136,33 @@ public final class MoveAction implements CompanionAction {
                 );
             }
         };
+    }
+
+    @Override
+    public Map<String, Object> progress(ActionContext ctx) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        double distRemaining = ctx.locomotion().distanceToGoal(ctx.companion());
+        if (distRemaining >= 0.0) {
+            map.put("distance_remaining", round2(distRemaining));
+        }
+        map.put("step_index", ctx.locomotion().stepIndex());
+        map.put("path_length", ctx.locomotion().pathLength());
+        map.put("replans", ctx.locomotion().replans());
+        map.put("stuck", stuck);
+        if (ctx.locomotion().activeFlightProviderId() != null) {
+            map.put("flight_provider", ctx.locomotion().activeFlightProviderId());
+        }
+        if (stuck && lastStuckCode != null) {
+            map.put("last_error_code", lastStuckCode);
+        }
+        if (stuck && lastStuckReason != null) {
+            map.put("last_error_reason", lastStuckReason);
+        }
+        return map;
+    }
+
+    private static double round2(double value) {
+        return Math.round(value * 100.0) / 100.0;
     }
 
     @Override

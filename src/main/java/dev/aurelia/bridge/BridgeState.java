@@ -7,6 +7,7 @@ import dev.aurelia.autonomy.OpportunityPolicy;
 import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.WorldStateSerializer;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -173,7 +174,7 @@ public final class BridgeState {
     }
 
     public void setActiveActionSummary(Map<String, Object> summary) {
-        activeActionSummary.set(summary == null ? null : Map.copyOf(summary));
+        activeActionSummary.set(summary == null ? null : Collections.unmodifiableMap(new LinkedHashMap<>(summary)));
     }
 
     /**

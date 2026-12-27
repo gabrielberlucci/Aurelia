@@ -238,15 +238,23 @@ public final class ContainerInspector {
     ) {
         String companionDim = companion.serverLevel().dimension().location().toString();
         String targetDim = normalizeDimension(request.dimension(), companionDim);
+        boolean explicitCount = request.count() != null;
+        int requestedCount = explicitCount
+                ? Math.clamp(request.count(), 1, MAX_TRANSFER_COUNT)
+                : MAX_TRANSFER_COUNT;
+        int errReqCount = explicitCount ? requestedCount : 0;
         if (!targetDim.equals(companionDim)) {
-            return errorMap("wrong_dimension",
-                    "Companion is in " + companionDim + " but target container is in " + targetDim);
+            return transferErrorMap("wrong_dimension",
+                    "Companion is in " + companionDim + " but target container is in " + targetDim,
+                    errReqCount);
         }
 
         ServerLevel level = companion.serverLevel();
         BlockPos requestedPos = new BlockPos(request.pos().x(), request.pos().y(), request.pos().z());
         if (!level.isLoaded(requestedPos)) {
-            return errorMap("chunk_not_loaded", "Block at (" + requestedPos.toShortString() + ") is not loaded");
+            return transferErrorMap("chunk_not_loaded",
+                    "Block at (" + requestedPos.toShortString() + ") is not loaded",
+                    errReqCount);
         }
 
         BlockState state = level.getBlockState(requestedPos);
@@ -264,7 +272,7 @@ public final class ContainerInspector {
                 request.confirmationId()
         );
         if (!claim.allowed()) {
-            Map<String, Object> err = errorMap(claim.code(), claim.reason());
+            Map<String, Object> err = transferErrorMap(claim.code(), claim.reason(), errReqCount);
             err.put("hard_denied", claim.hardDenied());
             return err;
         }
@@ -276,8 +284,9 @@ public final class ContainerInspector {
         boolean playerContextContainer = isLikelyPlayerContextContainer(primaryState, primaryBe, canonical.blockId());
         double distance = companion.getEyePosition().distanceTo(Vec3.atCenterOf(primaryPos));
         if (distance > SURVIVAL_REACH) {
-            Map<String, Object> err = errorMap("out_of_reach",
-                    "Container is " + round2(distance) + " blocks away (survival reach is " + SURVIVAL_REACH + ")");
+            Map<String, Object> err = transferErrorMap("out_of_reach",
+                    "Container is " + round2(distance) + " blocks away (survival reach is " + SURVIVAL_REACH + ")",
+                    errReqCount);
             err.put("distance", round2(distance));
             return err;
         }
@@ -285,9 +294,6 @@ public final class ContainerInspector {
         String direction = request.direction().trim().toLowerCase(Locale.ROOT);
         Direction side = parseSide(request.side());
         String normalizedItemId = normalizeOptionalItemId(request.itemId());
-        int requestedCount = request.count() != null
-                ? Math.clamp(request.count(), 1, MAX_TRANSFER_COUNT)
-                : MAX_TRANSFER_COUNT;
 
         // Pre-check rare-item lock on deposit / install_upgrade when item is known by slot or id
         if ("deposit".equals(direction) || "install_upgrade".equals(direction)) {
@@ -295,7 +301,7 @@ public final class ContainerInspector {
                     companion.getInventory(), request.sourceSlot(), normalizedItemId, safetyGuard, request.confirmationId()
             );
             if (!rare.allowed()) {
-                Map<String, Object> err = errorMap(rare.code(), rare.reason());
+                Map<String, Object> err = transferErrorMap(rare.code(), rare.reason(), errReqCount);
                 err.put("requires_confirmation", true);
                 if (normalizedItemId != null) {
                     err.put("scope", SafetyGuard.itemScopeKey(normalizedItemId));
@@ -308,21 +314,23 @@ public final class ContainerInspector {
         // so per-player loot tables are populated instead of touching an empty backing BlockEntity.
         if (playerContextContainer) {
             if (side != null) {
-                return errorMap("requires_player_interaction",
+                return transferErrorMap("requires_player_interaction",
                         "Container " + canonical.blockId() + " at (" + primaryPos.toShortString()
-                                + ") requires authentic player interaction (omit 'side')");
+                                + ") requires authentic player interaction (omit 'side')",
+                        errReqCount);
             }
             Map<String, Object> interactionOutcome = transferViaBlockInteraction(
                     companion, level, canonical, direction,
-                    normalizedItemId, request.sourceSlot(), request.targetSlot(), requestedCount,
+                    normalizedItemId, request.sourceSlot(), request.targetSlot(), requestedCount, explicitCount,
                     safetyGuard, request.confirmationId(), memoryStore
             );
             if (interactionOutcome != null) {
                 return interactionOutcome;
             }
-            return errorMap("container_blocked",
+            return transferErrorMap("container_blocked",
                     "Container " + canonical.blockId() + " at (" + primaryPos.toShortString()
-                            + ") did not open a menu on interaction (it may be blocked above or unable to open)");
+                            + ") did not open a menu on interaction (it may be blocked above or unable to open)",
+                    errReqCount);
         }
 
         // Prefer authentic AbstractContainerMenu when no explicit block side is requested
@@ -331,7 +339,7 @@ public final class ContainerInspector {
             if (provider != null) {
                 Map<String, Object> menuOutcome = transferViaMenu(
                         companion, level, canonical, provider, direction,
-                        normalizedItemId, request.sourceSlot(), request.targetSlot(), requestedCount,
+                        normalizedItemId, request.sourceSlot(), request.targetSlot(), requestedCount, explicitCount,
                         safetyGuard, request.confirmationId(), memoryStore
                 );
                 if (menuOutcome != null) {
@@ -343,7 +351,7 @@ public final class ContainerInspector {
         // Fallback to Capabilities.ItemHandler.BLOCK
         Map<String, Object> handlerOutcome = transferViaItemHandler(
                 companion, level, canonical, side, direction,
-                normalizedItemId, request.sourceSlot(), request.targetSlot(), requestedCount,
+                normalizedItemId, request.sourceSlot(), request.targetSlot(), requestedCount, explicitCount,
                 safetyGuard, request.confirmationId(), memoryStore
         );
         if (handlerOutcome != null) {
@@ -354,7 +362,7 @@ public final class ContainerInspector {
         if (side == null) {
             Map<String, Object> interactionOutcome = transferViaBlockInteraction(
                     companion, level, canonical, direction,
-                    normalizedItemId, request.sourceSlot(), request.targetSlot(), requestedCount,
+                    normalizedItemId, request.sourceSlot(), request.targetSlot(), requestedCount, explicitCount,
                     safetyGuard, request.confirmationId(), memoryStore
             );
             if (interactionOutcome != null) {
@@ -364,8 +372,9 @@ public final class ContainerInspector {
 
         memoryStore.removeChestCoveringPosNoSave(targetDim, requestedPos.getX(), requestedPos.getY(), requestedPos.getZ());
         memoryStore.flushIfDirty();
-        return errorMap("not_a_container",
-                "Block " + blockId + " at (" + primaryPos.toShortString() + ") exposes neither a MenuProvider nor an IItemHandler");
+        return transferErrorMap("not_a_container",
+                "Block " + blockId + " at (" + primaryPos.toShortString() + ") exposes neither a MenuProvider nor an IItemHandler",
+                errReqCount);
     }
 
     /**
@@ -611,6 +620,7 @@ public final class ContainerInspector {
             @Nullable Integer sourceSlot,
             @Nullable Integer targetSlot,
             int requestedCount,
+            boolean explicitCount,
             SafetyGuard safetyGuard,
             @Nullable String confirmationId,
             WorldMemoryStore memoryStore
@@ -622,7 +632,7 @@ public final class ContainerInspector {
         String title = provider.getDisplayName().getString();
         return transferOpenedMenu(
                 companion, level, canonical, title, direction,
-                itemId, sourceSlot, targetSlot, requestedCount,
+                itemId, sourceSlot, targetSlot, requestedCount, explicitCount,
                 safetyGuard, confirmationId, memoryStore
         );
     }
@@ -637,6 +647,7 @@ public final class ContainerInspector {
             @Nullable Integer sourceSlot,
             @Nullable Integer targetSlot,
             int requestedCount,
+            boolean explicitCount,
             SafetyGuard safetyGuard,
             @Nullable String confirmationId,
             WorldMemoryStore memoryStore
@@ -647,7 +658,7 @@ public final class ContainerInspector {
         String title = resolveTitle(level, canonical.primaryPos(), level.getBlockEntity(canonical.primaryPos()));
         return transferOpenedMenu(
                 companion, level, canonical, title, direction,
-                itemId, sourceSlot, targetSlot, requestedCount,
+                itemId, sourceSlot, targetSlot, requestedCount, explicitCount,
                 safetyGuard, confirmationId, memoryStore
         );
     }
@@ -662,6 +673,7 @@ public final class ContainerInspector {
             @Nullable Integer sourceSlot,
             @Nullable Integer targetSlot,
             int requestedCount,
+            boolean explicitCount,
             SafetyGuard safetyGuard,
             @Nullable String confirmationId,
             WorldMemoryStore memoryStore
@@ -683,19 +695,27 @@ public final class ContainerInspector {
 
             TransferStats stats;
             if ("withdraw".equals(direction)) {
-                stats = executeMenuWithdraw(companion, menu, containerSlotIndices, itemId, sourceSlot, targetSlot, requestedCount);
+                stats = executeMenuWithdraw(
+                        companion, menu, containerSlotIndices, itemId, sourceSlot, targetSlot, requestedCount, explicitCount
+                );
             } else if ("deposit".equals(direction) || "install_upgrade".equals(direction)) {
                 boolean upgradeOnly = "install_upgrade".equals(direction);
                 stats = executeMenuDeposit(
                         companion, menu, containerSlotIndices, roles, upgradeOnly,
-                        itemId, sourceSlot, targetSlot, requestedCount, safetyGuard, confirmationId
+                        itemId, sourceSlot, targetSlot, requestedCount, explicitCount, safetyGuard, confirmationId
                 );
             } else {
-                return errorMap("invalid_direction", "Unknown direction '" + direction + "'. Use: deposit, withdraw, install_upgrade");
+                return transferErrorMap("invalid_direction",
+                        "Unknown direction '" + direction + "'. Use: deposit, withdraw, install_upgrade",
+                        explicitCount ? requestedCount : 0);
             }
 
             if (stats.errorCode != null) {
-                return errorMap(stats.errorCode, stats.errorMessage);
+                Map<String, Object> err = transferErrorMap(stats.errorCode, stats.errorMessage, stats.requestedCount);
+                if (stats.droppedOverflowCount > 0) {
+                    err.put("dropped_overflow_count", stats.droppedOverflowCount);
+                }
+                return err;
             }
 
             menu.broadcastChanges();
@@ -724,22 +744,25 @@ public final class ContainerInspector {
             @Nullable Integer sourceInvSlot,
             @Nullable Integer targetMenuSlot,
             int requestedCount,
+            boolean explicitCount,
             SafetyGuard safetyGuard,
             @Nullable String confirmationId
     ) {
+        int errReqCount = explicitCount ? requestedCount : 0;
         Inventory inv = companion.getInventory();
         if (targetMenuSlot != null && !containerSlotIndices.contains(targetMenuSlot)) {
             return TransferStats.error("invalid_target_slot",
-                    "target_slot " + targetMenuSlot + " is not a container slot in this menu");
+                    "target_slot " + targetMenuSlot + " is not a container slot in this menu",
+                    errReqCount);
         }
 
         List<Integer> candidateSourceSlots = new ArrayList<>();
         if (sourceInvSlot != null) {
             if (sourceInvSlot < 0 || sourceInvSlot >= inv.items.size()) {
-                return TransferStats.error("invalid_source_slot", "source_slot out of range (0..35)");
+                return TransferStats.error("invalid_source_slot", "source_slot out of range (0..35)", errReqCount);
             }
             if (inv.items.get(sourceInvSlot).isEmpty()) {
-                return TransferStats.error("empty_source_slot", "Inventory slot " + sourceInvSlot + " is empty");
+                return TransferStats.error("empty_source_slot", "Inventory slot " + sourceInvSlot + " is empty", errReqCount);
             }
             candidateSourceSlots.add(sourceInvSlot);
         } else if (wantedItemId != null) {
@@ -750,23 +773,34 @@ public final class ContainerInspector {
                 }
             }
             if (candidateSourceSlots.isEmpty()) {
-                return TransferStats.error("item_not_found", "Item " + wantedItemId + " not found in inventory");
+                return TransferStats.error("item_not_found", "Item " + wantedItemId + " not found in inventory", errReqCount);
             }
         } else {
-            return TransferStats.error("missing_source", "Either item_id or source_slot is required");
+            return TransferStats.error("missing_source", "Either item_id or source_slot is required", errReqCount);
         }
+
+        int availableCount = 0;
+        for (int srcIdx : candidateSourceSlots) {
+            availableCount += inv.items.get(srcIdx).getCount();
+        }
+        int effectiveRequested = ContainerTransferContract.effectiveRequestedCount(explicitCount, requestedCount, availableCount);
 
         // Verify upgrade target slot compatibility explicitly if caller specified target_slot
         ItemStack firstSource = inv.items.get(candidateSourceSlots.get(0));
         if (targetMenuSlot != null) {
             Slot dst = menu.slots.get(targetMenuSlot);
             if (!safeMayPlace(dst, firstSource)) {
-                return TransferStats.error("slot_rejects_item",
-                        "Container slot " + targetMenuSlot + " rejected item " + BuiltInRegistries.ITEM.getKey(firstSource.getItem()));
+                return TransferStats.error(ContainerTransferContract.ERROR_SLOT_INCOMPATIBLE,
+                        "Container slot " + targetMenuSlot + " rejected item " + BuiltInRegistries.ITEM.getKey(firstSource.getItem()),
+                        effectiveRequested);
             }
         }
 
         // Build ordered target list: explicit target_slot, else compatible partial stacks then empty slots
+        boolean sawCompatibleSlot = targetMenuSlot != null;
+        boolean sawFullCompatibleSlot = false;
+        boolean rareBlocked = false;
+        boolean slotLimitHit = false;
         List<Integer> orderedTargets = new ArrayList<>();
         if (targetMenuSlot != null) {
             orderedTargets.add(targetMenuSlot);
@@ -780,6 +814,7 @@ public final class ContainerInspector {
                 SlotClassifier.SlotRole role = roles.getOrDefault(idx, SlotClassifier.SlotRole.GENERAL);
                 if (upgradeOnly) {
                     if (role.isUpgradeOrAugment() && safeMayPlace(dst, firstSource)) {
+                        sawCompatibleSlot = true;
                         upgradeMatching.add(idx);
                     }
                     continue;
@@ -790,17 +825,21 @@ public final class ContainerInspector {
                 if (!safeMayPlace(dst, firstSource)) {
                     continue;
                 }
+                sawCompatibleSlot = true;
                 ItemStack existing = dst.getItem();
                 if (!existing.isEmpty() && ItemStack.isSameItemSameComponents(existing, firstSource)) {
                     generalPartial.add(idx);
                 } else if (existing.isEmpty()) {
                     generalEmpty.add(idx);
+                } else {
+                    sawFullCompatibleSlot = true;
                 }
             }
             if (upgradeOnly) {
                 if (upgradeMatching.isEmpty()) {
-                    return TransferStats.error("no_compatible_upgrade_slot",
-                            "No UPGRADE or AUGMENT slot accepts " + BuiltInRegistries.ITEM.getKey(firstSource.getItem()));
+                    return TransferStats.error(ContainerTransferContract.ERROR_NO_COMPATIBLE_UPGRADE_SLOT,
+                            "No UPGRADE or AUGMENT slot accepts " + BuiltInRegistries.ITEM.getKey(firstSource.getItem()),
+                            effectiveRequested);
                 }
                 orderedTargets.addAll(upgradeMatching);
             } else {
@@ -826,8 +865,9 @@ public final class ContainerInspector {
             SafetyGuard.SafetyDecision rare = safetyGuard.evaluateRareItem(srcId, src.getRarity().name(), confirmationId);
             if (!rare.allowed()) {
                 if (transferred == 0) {
-                    return TransferStats.error(rare.code(), rare.reason());
+                    return TransferStats.error(rare.code(), rare.reason(), effectiveRequested);
                 }
+                rareBlocked = true;
                 break;
             }
 
@@ -839,16 +879,27 @@ public final class ContainerInspector {
                 if (!safeMayPlace(dst, src)) {
                     continue;
                 }
+                sawCompatibleSlot = true;
                 ItemStack existing = dst.getItem();
                 if (!existing.isEmpty() && !ItemStack.isSameItemSameComponents(existing, src)) {
+                    sawFullCompatibleSlot = true;
                     continue;
                 }
-                int maxAllowed = Math.min(dst.getMaxStackSize(src), src.getMaxStackSize());
+                int slotMax = dst.getMaxStackSize(src);
+                int maxAllowed = Math.min(slotMax, src.getMaxStackSize());
                 int space = existing.isEmpty() ? maxAllowed : maxAllowed - existing.getCount();
                 if (space <= 0) {
+                    if (slotMax < src.getMaxStackSize()) {
+                        slotLimitHit = true;
+                    } else {
+                        sawFullCompatibleSlot = true;
+                    }
                     continue;
                 }
                 int moveCount = Math.min(Math.min(remaining, src.getCount()), space);
+                if (moveCount < Math.min(remaining, src.getCount()) && slotMax < src.getMaxStackSize()) {
+                    slotLimitHit = true;
+                }
                 if (existing.isEmpty()) {
                     dst.set(src.copyWithCount(moveCount));
                 } else {
@@ -868,10 +919,18 @@ public final class ContainerInspector {
         }
 
         if (transferred == 0) {
-            return TransferStats.error("container_full_or_incompatible",
-                    "Could not deposit any items into compatible container slots");
+            String errCode = ContainerTransferContract.resolveDepositZeroErrorCode(
+                    sawCompatibleSlot, sawFullCompatibleSlot, upgradeOnly
+            );
+            String errMsg = ContainerTransferContract.ERROR_SLOT_INCOMPATIBLE.equals(errCode)
+                    ? "No container slot accepts this item"
+                    : "Container has no remaining space for this item";
+            return TransferStats.error(errCode, errMsg, effectiveRequested);
         }
-        return TransferStats.ok(movedItemId, transferred, requestedCount == MAX_TRANSFER_COUNT ? transferred : requestedCount, movedDetails);
+        String partialReason = ContainerTransferContract.resolveDepositPartialReason(
+                rareBlocked, sawFullCompatibleSlot || (availableCount >= effectiveRequested && transferred < effectiveRequested), slotLimitHit
+        );
+        return TransferStats.ok(movedItemId, transferred, effectiveRequested, partialReason, 0, movedDetails);
     }
 
     private static TransferStats executeMenuWithdraw(
@@ -881,21 +940,24 @@ public final class ContainerInspector {
             @Nullable String wantedItemId,
             @Nullable Integer sourceMenuSlot,
             @Nullable Integer targetInvSlot,
-            int requestedCount
+            int requestedCount,
+            boolean explicitCount
     ) {
+        int errReqCount = explicitCount ? requestedCount : 0;
         Inventory inv = companion.getInventory();
         if (targetInvSlot != null && (targetInvSlot < 0 || targetInvSlot >= inv.items.size())) {
-            return TransferStats.error("invalid_target_slot", "target_slot out of range (0..35)");
+            return TransferStats.error("invalid_target_slot", "target_slot out of range (0..35)", errReqCount);
         }
 
         List<Integer> candidateSlots = new ArrayList<>();
         if (sourceMenuSlot != null) {
             if (!containerSlotIndices.contains(sourceMenuSlot)) {
                 return TransferStats.error("invalid_source_slot",
-                        "source_slot " + sourceMenuSlot + " is not a container slot in this menu");
+                        "source_slot " + sourceMenuSlot + " is not a container slot in this menu",
+                        errReqCount);
             }
             if (menu.slots.get(sourceMenuSlot).getItem().isEmpty()) {
-                return TransferStats.error("empty_source_slot", "Container slot " + sourceMenuSlot + " is empty");
+                return TransferStats.error("empty_source_slot", "Container slot " + sourceMenuSlot + " is empty", errReqCount);
             }
             candidateSlots.add(sourceMenuSlot);
         } else if (wantedItemId != null) {
@@ -906,14 +968,23 @@ public final class ContainerInspector {
                 }
             }
             if (candidateSlots.isEmpty()) {
-                return TransferStats.error("item_not_found", "Item " + wantedItemId + " not found in container");
+                return TransferStats.error("item_not_found", "Item " + wantedItemId + " not found in container", errReqCount);
             }
         } else {
-            return TransferStats.error("missing_source", "Either item_id or source_slot is required");
+            return TransferStats.error("missing_source", "Either item_id or source_slot is required", errReqCount);
         }
+
+        int availableCount = 0;
+        for (int idx : candidateSlots) {
+            availableCount += menu.slots.get(idx).getItem().getCount();
+        }
+        int effectiveRequested = ContainerTransferContract.effectiveRequestedCount(explicitCount, requestedCount, availableCount);
 
         int remaining = requestedCount;
         int transferred = 0;
+        boolean sawExtractableItem = false;
+        boolean sawBlockedPickup = false;
+        boolean sawInventoryFull = false;
         String movedItemId = wantedItemId;
         List<Map<String, Object>> movedDetails = new ArrayList<>();
 
@@ -923,17 +994,23 @@ public final class ContainerInspector {
             }
             Slot srcSlot = menu.slots.get(srcIdx);
             if (!safeMayPickup(srcSlot, companion)) {
+                sawBlockedPickup = true;
                 continue;
             }
             ItemStack src = srcSlot.getItem();
             if (src.isEmpty()) {
                 continue;
             }
+            sawExtractableItem = true;
             String currentId = BuiltInRegistries.ITEM.getKey(src.getItem()).toString();
             int want = Math.min(remaining, src.getCount());
             int moved = insertIntoPlayerInventory(inv, src.copyWithCount(want), targetInvSlot);
             if (moved <= 0) {
+                sawInventoryFull = true;
                 break;
+            }
+            if (moved < want) {
+                sawInventoryFull = true;
             }
             ItemStack taken = src.copyWithCount(moved);
             src.shrink(moved);
@@ -955,10 +1032,16 @@ public final class ContainerInspector {
         }
 
         if (transferred == 0) {
-            return TransferStats.error("inventory_full_or_blocked",
-                    "Could not withdraw items (inventory full or pickup blocked)");
+            String errCode = ContainerTransferContract.resolveWithdrawZeroErrorCode(
+                    sawInventoryFull, sawBlockedPickup, sawExtractableItem
+            );
+            String errMsg = ContainerTransferContract.ERROR_INVENTORY_FULL.equals(errCode)
+                    ? "Companion inventory is full; could not withdraw items"
+                    : "Container slot blocked pickup of items";
+            return TransferStats.error(errCode, errMsg, effectiveRequested);
         }
-        return TransferStats.ok(movedItemId, transferred, requestedCount == MAX_TRANSFER_COUNT ? transferred : requestedCount, movedDetails);
+        String partialReason = ContainerTransferContract.resolveWithdrawPartialReason(sawInventoryFull);
+        return TransferStats.ok(movedItemId, transferred, effectiveRequested, partialReason, 0, movedDetails);
     }
 
     // --- IItemHandler fallback transfer ---
@@ -974,6 +1057,7 @@ public final class ContainerInspector {
             @Nullable Integer sourceSlot,
             @Nullable Integer targetSlot,
             int requestedCount,
+            boolean explicitCount,
             SafetyGuard safetyGuard,
             @Nullable String confirmationId,
             WorldMemoryStore memoryStore
@@ -982,6 +1066,7 @@ public final class ContainerInspector {
         if (bundle == null) {
             return null;
         }
+        int errReqCount = explicitCount ? requestedCount : 0;
         Inventory inv = companion.getInventory();
         TransferStats stats;
 
@@ -989,7 +1074,8 @@ public final class ContainerInspector {
             List<Integer> candidates = new ArrayList<>();
             if (sourceSlot != null) {
                 if (sourceSlot < 0 || sourceSlot >= bundle.totalSlots()) {
-                    return errorMap("invalid_source_slot", "source_slot out of range (0.." + (bundle.totalSlots() - 1) + ")");
+                    return transferErrorMap("invalid_source_slot",
+                            "source_slot out of range (0.." + (bundle.totalSlots() - 1) + ")", errReqCount);
                 }
                 candidates.add(sourceSlot);
             } else if (wantedItemId != null) {
@@ -1000,14 +1086,24 @@ public final class ContainerInspector {
                     }
                 }
                 if (candidates.isEmpty()) {
-                    return errorMap("item_not_found", "Item " + wantedItemId + " not found in container");
+                    return transferErrorMap("item_not_found", "Item " + wantedItemId + " not found in container", errReqCount);
                 }
             } else {
-                return errorMap("missing_source", "Either item_id or source_slot is required");
+                return transferErrorMap("missing_source", "Either item_id or source_slot is required", errReqCount);
             }
+
+            int availableCount = 0;
+            for (int idx : candidates) {
+                availableCount += bundle.getStackInSlot(idx).getCount();
+            }
+            int effectiveRequested = ContainerTransferContract.effectiveRequestedCount(explicitCount, requestedCount, availableCount);
 
             int remaining = requestedCount;
             int transferred = 0;
+            int droppedOverflowCount = 0;
+            boolean sawExtractableItem = false;
+            boolean sawBlockedPickup = false;
+            boolean sawInventoryFull = false;
             String movedItemId = wantedItemId;
             List<Map<String, Object>> details = new ArrayList<>();
 
@@ -1017,40 +1113,79 @@ public final class ContainerInspector {
                 }
                 ItemStack simulated = bundle.extractItem(srcIdx, remaining, true);
                 if (simulated.isEmpty()) {
+                    sawBlockedPickup = true;
                     continue;
                 }
+                sawExtractableItem = true;
                 String currentId = BuiltInRegistries.ITEM.getKey(simulated.getItem()).toString();
                 int space = computePlayerInventorySpace(inv, simulated, targetSlot);
                 int toTake = Math.min(remaining, Math.min(simulated.getCount(), space));
                 if (toTake <= 0) {
+                    sawInventoryFull = true;
                     break;
                 }
                 ItemStack extracted = bundle.extractItem(srcIdx, toTake, false);
                 if (extracted.isEmpty()) {
+                    sawBlockedPickup = true;
                     continue;
                 }
                 int moved = insertIntoPlayerInventory(inv, extracted, targetSlot);
+                int leftoverCount = extracted.getCount() - moved;
+                if (leftoverCount > 0) {
+                    // Lossless recovery: re-insert leftover into srcIdx first, then any accepting slot,
+                    // and finally drop at companion's feet so extracted items can never vanish.
+                    ContainerTransferContract.OverflowResult overflow = ContainerTransferContract.recoverOverflow(
+                            leftoverCount,
+                            srcIdx,
+                            bundle.totalSlots(),
+                            (slotIdx, amt) -> {
+                                ItemStack chunk = extracted.copyWithCount(amt);
+                                if (slotIdx != srcIdx && !bundle.isItemValid(slotIdx, chunk)) {
+                                    return 0;
+                                }
+                                ItemStack rem = bundle.insertItem(slotIdx, chunk, false);
+                                return amt - rem.getCount();
+                            }
+                    );
+                    if (overflow.droppedCount() > 0) {
+                        companion.drop(extracted.copyWithCount(overflow.droppedCount()), false);
+                        droppedOverflowCount += overflow.droppedCount();
+                    }
+                    sawInventoryFull = true;
+                }
                 remaining -= moved;
                 transferred += moved;
                 movedItemId = currentId;
                 details.add(Map.of("source_slot", srcIdx, "count", moved));
             }
 
-            stats = transferred > 0
-                    ? TransferStats.ok(movedItemId, transferred, requestedCount == MAX_TRANSFER_COUNT ? transferred : requestedCount, details)
-                    : TransferStats.error("inventory_full_or_blocked", "Could not withdraw items via IItemHandler");
+            if (transferred > 0) {
+                String partialReason = ContainerTransferContract.resolveWithdrawPartialReason(sawInventoryFull);
+                stats = TransferStats.ok(movedItemId, transferred, effectiveRequested, partialReason, droppedOverflowCount, details);
+            } else {
+                String errCode = ContainerTransferContract.resolveWithdrawZeroErrorCode(
+                        sawInventoryFull, sawBlockedPickup, sawExtractableItem
+                );
+                String errMsg = ContainerTransferContract.ERROR_INVENTORY_FULL.equals(errCode)
+                        ? "Companion inventory is full; could not withdraw items via IItemHandler"
+                        : "Container blocked extraction via IItemHandler";
+                stats = TransferStats.error(errCode, errMsg, effectiveRequested, droppedOverflowCount);
+            }
         } else if ("deposit".equals(direction) || "install_upgrade".equals(direction)) {
-            if ("install_upgrade".equals(direction) && targetSlot == null) {
-                return errorMap("no_compatible_upgrade_slot",
-                        "Container has no openable AbstractContainerMenu; specify target_slot explicitly for install_upgrade");
+            boolean upgradeOnly = "install_upgrade".equals(direction);
+            if (upgradeOnly && targetSlot == null) {
+                return transferErrorMap(ContainerTransferContract.ERROR_NO_COMPATIBLE_UPGRADE_SLOT,
+                        "Container has no openable AbstractContainerMenu; specify target_slot explicitly for install_upgrade",
+                        errReqCount);
             }
             if (targetSlot != null && (targetSlot < 0 || targetSlot >= bundle.totalSlots())) {
-                return errorMap("invalid_target_slot", "target_slot out of range (0.." + (bundle.totalSlots() - 1) + ")");
+                return transferErrorMap("invalid_target_slot",
+                        "target_slot out of range (0.." + (bundle.totalSlots() - 1) + ")", errReqCount);
             }
             List<Integer> srcSlots = new ArrayList<>();
             if (sourceSlot != null) {
                 if (sourceSlot < 0 || sourceSlot >= inv.items.size() || inv.items.get(sourceSlot).isEmpty()) {
-                    return errorMap("invalid_source_slot", "source_slot is invalid or empty");
+                    return transferErrorMap("invalid_source_slot", "source_slot is invalid or empty", errReqCount);
                 }
                 srcSlots.add(sourceSlot);
             } else if (wantedItemId != null) {
@@ -1061,14 +1196,24 @@ public final class ContainerInspector {
                     }
                 }
                 if (srcSlots.isEmpty()) {
-                    return errorMap("item_not_found", "Item " + wantedItemId + " not found in inventory");
+                    return transferErrorMap("item_not_found", "Item " + wantedItemId + " not found in inventory", errReqCount);
                 }
             } else {
-                return errorMap("missing_source", "Either item_id or source_slot is required");
+                return transferErrorMap("missing_source", "Either item_id or source_slot is required", errReqCount);
             }
+
+            int availableCount = 0;
+            for (int idx : srcSlots) {
+                availableCount += inv.items.get(idx).getCount();
+            }
+            int effectiveRequested = ContainerTransferContract.effectiveRequestedCount(explicitCount, requestedCount, availableCount);
 
             int remaining = requestedCount;
             int transferred = 0;
+            boolean sawCompatibleSlot = false;
+            boolean sawFullCompatibleSlot = false;
+            boolean rareBlocked = false;
+            boolean slotLimitHit = false;
             String movedItemId = wantedItemId;
             List<Map<String, Object>> details = new ArrayList<>();
 
@@ -1084,8 +1229,9 @@ public final class ContainerInspector {
                 SafetyGuard.SafetyDecision rare = safetyGuard.evaluateRareItem(srcId, src.getRarity().name(), confirmationId);
                 if (!rare.allowed()) {
                     if (transferred == 0) {
-                        return errorMap(rare.code(), rare.reason());
+                        return transferErrorMap(rare.code(), rare.reason(), effectiveRequested);
                     }
+                    rareBlocked = true;
                     break;
                 }
 
@@ -1097,6 +1243,7 @@ public final class ContainerInspector {
                     if (!bundle.isItemValid(dstIdx, candidate)) {
                         continue;
                     }
+                    sawCompatibleSlot = true;
                     ItemStack remainder = bundle.insertItem(dstIdx, candidate, false);
                     int moved = attempt - remainder.getCount();
                     if (moved > 0) {
@@ -1108,19 +1255,46 @@ public final class ContainerInspector {
                         transferred += moved;
                         movedItemId = srcId;
                         details.add(Map.of("source_slot", srcIdx, "target_slot", dstIdx, "count", moved));
+                        if (moved < attempt) {
+                            int slotLimit = bundle.getSlotLimit(dstIdx);
+                            if (slotLimit < src.getMaxStackSize() && bundle.getStackInSlot(dstIdx).getCount() >= slotLimit) {
+                                slotLimitHit = true;
+                            } else {
+                                sawFullCompatibleSlot = true;
+                            }
+                        }
+                    } else {
+                        sawFullCompatibleSlot = true;
                     }
                 }
             }
 
-            stats = transferred > 0
-                    ? TransferStats.ok(movedItemId, transferred, requestedCount == MAX_TRANSFER_COUNT ? transferred : requestedCount, details)
-                    : TransferStats.error("container_full_or_incompatible", "Could not deposit items via IItemHandler");
+            if (transferred > 0) {
+                String partialReason = ContainerTransferContract.resolveDepositPartialReason(
+                        rareBlocked, sawFullCompatibleSlot, slotLimitHit
+                );
+                stats = TransferStats.ok(movedItemId, transferred, effectiveRequested, partialReason, 0, details);
+            } else {
+                String errCode = ContainerTransferContract.resolveDepositZeroErrorCode(
+                        sawCompatibleSlot, sawFullCompatibleSlot, upgradeOnly
+                );
+                String errMsg = ContainerTransferContract.ERROR_SLOT_INCOMPATIBLE.equals(errCode)
+                        ? "No IItemHandler slot accepts this item"
+                        : "Container has no remaining space via IItemHandler";
+                stats = TransferStats.error(errCode, errMsg, effectiveRequested);
+            }
         } else {
-            return errorMap("invalid_direction", "Unknown direction '" + direction + "'. Use: deposit, withdraw, install_upgrade");
+            return transferErrorMap("invalid_direction",
+                    "Unknown direction '" + direction + "'. Use: deposit, withdraw, install_upgrade",
+                    errReqCount);
         }
 
         if (stats.errorCode != null) {
-            return errorMap(stats.errorCode, stats.errorMessage);
+            Map<String, Object> err = transferErrorMap(stats.errorCode, stats.errorMessage, stats.requestedCount);
+            if (stats.droppedOverflowCount > 0) {
+                err.put("dropped_overflow_count", stats.droppedOverflowCount);
+            }
+            return err;
         }
 
         List<ItemStack> updatedStacks = new ArrayList<>(bundle.totalSlots());
@@ -1152,7 +1326,9 @@ public final class ContainerInspector {
         body.put("block_id", canonical.blockId());
         body.put("transferred_via", via);
         body.put("item_id", stats.itemId);
-        body.put("transferred_count", stats.transferredCount);
+        ContainerTransferContract.applyOutcomeFields(
+                body, stats.transferredCount, stats.requestedCount, stats.partialReason, stats.droppedOverflowCount
+        );
         body.put("transferred_slots", stats.slotMoves);
         body.put("remaining_inventory", summarizeInventoryCompact(companion.getInventory()));
         return body;
@@ -1476,6 +1652,10 @@ public final class ContainerInspector {
         return map;
     }
 
+    private static Map<String, Object> transferErrorMap(String code, String message, int requestedCount) {
+        return ContainerTransferContract.errorResponse(code, message, requestedCount);
+    }
+
     private static double round2(double value) {
         return Math.round(value * 100.0) / 100.0;
     }
@@ -1496,14 +1676,27 @@ public final class ContainerInspector {
             @Nullable String itemId,
             int transferredCount,
             int requestedCount,
+            @Nullable String partialReason,
+            int droppedOverflowCount,
             List<Map<String, Object>> slotMoves
     ) {
-        static TransferStats ok(String itemId, int transferredCount, int requestedCount, List<Map<String, Object>> moves) {
-            return new TransferStats(null, null, itemId, transferredCount, requestedCount, moves);
+        static TransferStats ok(
+                String itemId,
+                int transferredCount,
+                int requestedCount,
+                @Nullable String partialReason,
+                int droppedOverflowCount,
+                List<Map<String, Object>> moves
+        ) {
+            return new TransferStats(null, null, itemId, transferredCount, requestedCount, partialReason, droppedOverflowCount, moves);
         }
 
-        static TransferStats error(String code, String message) {
-            return new TransferStats(code, message, null, 0, 0, List.of());
+        static TransferStats error(String code, String message, int requestedCount) {
+            return new TransferStats(code, message, null, 0, requestedCount, null, 0, List.of());
+        }
+
+        static TransferStats error(String code, String message, int requestedCount, int droppedOverflowCount) {
+            return new TransferStats(code, message, null, 0, requestedCount, null, droppedOverflowCount, List.of());
         }
     }
 

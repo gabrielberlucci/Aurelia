@@ -2325,7 +2325,8 @@ public final class CompanionSessionManager {
                         spellRegistry,
                         lastDeath,
                         adapterRegistry,
-                        unifiedStorageService
+                        unifiedStorageService,
+                        bridgeState.activeActionSummary()
                 )
                 : null;
 
@@ -2367,7 +2368,8 @@ public final class CompanionSessionManager {
             SpellRegistry spellRegistry,
             @Nullable WorldStateSerializer.LastDeathData lastDeath,
             AdapterRegistry adapterRegistry,
-            UnifiedStorageService unifiedStorageService
+            UnifiedStorageService unifiedStorageService,
+            @Nullable Map<String, Object> currentAction
     ) {
         ServerLevel level = companion.serverLevel();
         String dimension = level.dimension().location().toString();
@@ -2501,7 +2503,8 @@ public final class CompanionSessionManager {
                 survivalStatus,
                 lastDeath,
                 curiosData,
-                backpackData
+                backpackData,
+                currentAction
         );
     }
 

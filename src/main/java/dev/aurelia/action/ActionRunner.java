@@ -29,6 +29,7 @@ public final class ActionRunner {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("aurelia-actions");
     private static final int SOCIAL_PAUSE_TICKS = 60; // 3 seconds
+    static final int STUCK_EVENT_COOLDOWN_TICKS = 40;
 
     private final MinecraftServer server;
     private final BridgeState bridgeState;
@@ -37,11 +38,16 @@ public final class ActionRunner {
     private final FlightHierarchy flightHierarchy;
     private final CompanionCoopHandler coopHandler;
     private final AtomicInteger nextActionId = new AtomicInteger(0);
+    private final ActionObservabilitySupport.StuckEventThrottle stuckEventThrottle =
+            new ActionObservabilitySupport.StuckEventThrottle(STUCK_EVENT_COOLDOWN_TICKS);
 
     @Nullable
     private CompanionAction activeAction;
     @Nullable
     private CompanionAction suspendedAction;
+    @Nullable
+    private String suspendedReason;
+    private int activeActionElapsedTicks = 0;
     private String lastSyncedStatus = "";
     private int socialPauseTicksRemaining = 0;
     @Nullable
@@ -93,12 +99,18 @@ public final class ActionRunner {
         }
 
         this.activeAction = action;
+        this.suspendedReason = null;
+        this.activeActionElapsedTicks = 0;
+        this.stuckEventThrottle.reset();
         this.socialPauseTicksRemaining = 0;
         this.socialSpeaker = null;
         this.lastSyncedStatus = action.statusLabel();
 
         coopHandler.setStatus(companion.getUUID(), action.statusLabel(), 0);
-        bridgeState.setActiveActionSummary(buildActionSummary(action));
+        bridgeState.setActiveActionSummary(buildActionSummary(
+                action.id(), action.type(), action.statusLabel(), activeActionElapsedTicks,
+                false, false, null, safeSummary(action), Map.of()
+        ));
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("action_id", action.id());
@@ -154,7 +166,7 @@ public final class ActionRunner {
             stop(companion, "preempted_by_combat");
             return false;
         }
-        return suspendActiveInternal(companion, action);
+        return suspendActiveInternal(companion, action, "combat");
     }
 
     /**
@@ -168,28 +180,35 @@ public final class ActionRunner {
         if (action == null || action.isCritical()) {
             return false;
         }
+        String normalized = (reason == null || reason.isBlank()) ? "hazard" : reason;
         if (!action.isResumableAfterSurvival()) {
-            stop(companion, "preempted_by_survival:" + (reason == null ? "hazard" : reason));
+            stop(companion, "preempted_by_survival:" + normalized);
             return false;
         }
-        return suspendActiveInternal(companion, action);
+        return suspendActiveInternal(companion, action, "survival:" + normalized);
     }
 
-    private boolean suspendActiveInternal(SyntheticPlayer companion, CompanionAction action) {
+    private boolean suspendActiveInternal(SyntheticPlayer companion, CompanionAction action, String reason) {
         this.suspendedAction = action;
+        this.suspendedReason = reason;
         this.activeAction = null;
         this.socialPauseTicksRemaining = 0;
         this.socialSpeaker = null;
         this.lastSyncedStatus = CompanionCoopHandler.STATUS_IDLE;
 
+        CompanionAction.ActionContext ctx = new CompanionAction.ActionContext(
+                companion, server, safetyGuard, locomotion, flightHierarchy
+        );
         try {
-            action.onCombatPause(new CompanionAction.ActionContext(
-                    companion, server, safetyGuard, locomotion, flightHierarchy
-            ));
+            action.onCombatPause(ctx);
         } catch (Throwable t) {
             LOGGER.warn("Error during pause for action {}", action.id(), t);
         }
-        bridgeState.setActiveActionSummary(null);
+        // Preserve current_action with suspended=true and suspended_reason so Muse knows it is paused, not cancelled.
+        bridgeState.setActiveActionSummary(buildActionSummary(
+                action.id(), action.type(), action.statusLabel(), activeActionElapsedTicks,
+                false, true, reason, safeSummary(action), safeProgress(action, ctx)
+        ));
         return true;
     }
 
@@ -221,13 +240,20 @@ public final class ActionRunner {
             return false;
         }
         this.suspendedAction = null;
+        this.suspendedReason = null;
         this.activeAction = action;
         this.socialPauseTicksRemaining = 0;
         this.socialSpeaker = null;
         this.lastSyncedStatus = action.statusLabel();
 
+        CompanionAction.ActionContext ctx = new CompanionAction.ActionContext(
+                companion, server, safetyGuard, locomotion, flightHierarchy
+        );
         coopHandler.setStatus(companion.getUUID(), action.statusLabel(), 0);
-        bridgeState.setActiveActionSummary(buildActionSummary(action));
+        bridgeState.setActiveActionSummary(buildActionSummary(
+                action.id(), action.type(), action.statusLabel(), activeActionElapsedTicks,
+                false, false, null, safeSummary(action), safeProgress(action, ctx)
+        ));
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("action_id", action.id());
@@ -277,6 +303,8 @@ public final class ActionRunner {
             return;
         }
 
+        activeActionElapsedTicks++;
+
         if (socialPauseTicksRemaining > 0 && !action.isCritical()) {
             socialPauseTicksRemaining--;
             companion.zza = 0.0f;
@@ -292,6 +320,13 @@ public final class ActionRunner {
                 socialSpeaker = null;
                 coopHandler.setStatus(companion.getUUID(), action.statusLabel(), 0);
             }
+            CompanionAction.ActionContext pauseCtx = new CompanionAction.ActionContext(
+                    companion, server, safetyGuard, locomotion, flightHierarchy
+            );
+            bridgeState.setActiveActionSummary(buildActionSummary(
+                    action.id(), action.type(), action.statusLabel(), activeActionElapsedTicks,
+                    isSocialPaused(), false, null, safeSummary(action), safeProgress(action, pauseCtx)
+            ));
             return;
         }
 
@@ -300,7 +335,8 @@ public final class ActionRunner {
                 server,
                 safetyGuard,
                 locomotion,
-                flightHierarchy
+                flightHierarchy,
+                (code, reason, details) -> publishActionStuck(action, companion, code, reason, details)
         );
 
         CompanionAction.ActionTickResult result;
@@ -322,11 +358,43 @@ public final class ActionRunner {
                     lastSyncedStatus = label;
                     coopHandler.setStatus(companion.getUUID(), label, 0);
                 }
-                bridgeState.setActiveActionSummary(buildActionSummary(action));
+                bridgeState.setActiveActionSummary(buildActionSummary(
+                        action.id(), action.type(), label, activeActionElapsedTicks,
+                        false, false, null, safeSummary(action), safeProgress(action, ctx)
+                ));
             }
             case COMPLETED -> finishAction(action, companion, true, result);
             case FAILED -> finishAction(action, companion, false, result);
         }
+    }
+
+    private void publishActionStuck(
+            CompanionAction action,
+            SyntheticPlayer companion,
+            String code,
+            String reason,
+            Map<String, Object> details
+    ) {
+        String effectiveCode = (code == null || code.isBlank()) ? "stuck" : code;
+        boolean willRetry = !Boolean.FALSE.equals(details.get("will_retry"));
+        if (!stuckEventThrottle.shouldEmit(action.id(), effectiveCode, activeActionElapsedTicks, willRetry)) {
+            return;
+        }
+        Map<String, Object> position = Map.of(
+                "x", round2(companion.getX()),
+                "y", round2(companion.getY()),
+                "z", round2(companion.getZ())
+        );
+        Map<String, Object> payload = buildActionStuckPayload(
+                action.id(),
+                action.type(),
+                effectiveCode,
+                reason != null ? reason : "Action became stuck",
+                companion.serverLevel().dimension().location().toString(),
+                position,
+                details
+        );
+        bridgeState.eventQueue().publish("action_stuck", payload);
     }
 
     private void finishAction(
@@ -336,6 +404,9 @@ public final class ActionRunner {
             CompanionAction.ActionTickResult result
     ) {
         this.activeAction = null;
+        this.suspendedReason = null;
+        this.activeActionElapsedTicks = 0;
+        this.stuckEventThrottle.reset();
         this.socialPauseTicksRemaining = 0;
         this.socialSpeaker = null;
         this.lastSyncedStatus = CompanionCoopHandler.STATUS_IDLE;
@@ -367,6 +438,9 @@ public final class ActionRunner {
     private long cancelActiveInternal(@Nullable SyntheticPlayer companion, String reason) {
         CompanionAction action = this.activeAction;
         this.activeAction = null;
+        this.suspendedReason = null;
+        this.activeActionElapsedTicks = 0;
+        this.stuckEventThrottle.reset();
         this.socialPauseTicksRemaining = 0;
         this.socialSpeaker = null;
         this.lastSyncedStatus = CompanionCoopHandler.STATUS_IDLE;
@@ -399,6 +473,12 @@ public final class ActionRunner {
     private long cancelSuspendedInternal(@Nullable SyntheticPlayer companion, String reason) {
         CompanionAction action = this.suspendedAction;
         this.suspendedAction = null;
+        this.suspendedReason = null;
+        this.activeActionElapsedTicks = 0;
+        this.stuckEventThrottle.reset();
+        if (this.activeAction == null) {
+            bridgeState.setActiveActionSummary(null);
+        }
         if (action == null) {
             return bridgeState.eventQueue().latestEventId();
         }
@@ -418,12 +498,52 @@ public final class ActionRunner {
         return bridgeState.eventQueue().publish("action_cancelled", payload).id();
     }
 
-    private static Map<String, Object> buildActionSummary(CompanionAction action) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("id", action.id());
-        map.put("type", action.type());
-        map.put("status", action.statusLabel());
-        return map;
+    static Map<String, Object> buildActionSummary(
+            String id,
+            String type,
+            String statusLabel,
+            int elapsedTicks,
+            boolean socialPaused,
+            boolean suspended,
+            @Nullable String suspendedReason,
+            @Nullable Map<String, Object> details,
+            @Nullable Map<String, Object> progress
+    ) {
+        return ActionObservabilitySupport.buildActionSummary(
+                id, type, statusLabel, elapsedTicks, socialPaused, suspended, suspendedReason, details, progress
+        );
+    }
+
+    static Map<String, Object> buildActionStuckPayload(
+            String actionId,
+            String type,
+            String code,
+            String reason,
+            @Nullable String dimension,
+            Map<String, Object> position,
+            @Nullable Map<String, Object> details
+    ) {
+        return ActionObservabilitySupport.buildActionStuckPayload(
+                actionId, type, code, reason, dimension, position, details
+        );
+    }
+
+    private static Map<String, Object> safeSummary(CompanionAction action) {
+        try {
+            Map<String, Object> s = action.summary();
+            return s != null ? s : Map.of();
+        } catch (Throwable t) {
+            return Map.of();
+        }
+    }
+
+    private static Map<String, Object> safeProgress(CompanionAction action, CompanionAction.ActionContext ctx) {
+        try {
+            Map<String, Object> p = action.progress(ctx);
+            return p != null ? p : Map.of();
+        } catch (Throwable t) {
+            return Map.of();
+        }
     }
 
     private static double round2(double value) {

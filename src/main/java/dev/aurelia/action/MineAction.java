@@ -397,6 +397,33 @@ public final class MineAction implements CompanionAction {
         return map;
     }
 
+    @Override
+    public Map<String, Object> progress(ActionContext ctx) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        String phase = collectingDrops ? "collecting_drops"
+                : breaking ? "breaking"
+                : navigating ? "navigating"
+                : collectCooldown > 0 ? "cooldown"
+                : "idle";
+        map.put("phase", phase);
+        map.put("mined_count", minedBlocks.size());
+        map.put("target_count", targets.size());
+        map.put("current_index", currentIndex);
+        if (breaking) {
+            map.put("break_progress", Math.round(Math.min(1.0f, breakProgress) * 100.0) / 100.0);
+        }
+        if (navigating) {
+            double distRemaining = ctx.locomotion().distanceToGoal(ctx.companion());
+            if (distRemaining >= 0.0) {
+                map.put("distance_remaining", Math.round(distRemaining * 100.0) / 100.0);
+            }
+            map.put("step_index", ctx.locomotion().stepIndex());
+            map.put("path_length", ctx.locomotion().pathLength());
+            map.put("replans", ctx.locomotion().replans());
+        }
+        return map;
+    }
+
     /**
      * Bounded post-mining / post-kill / post-harvest {@link ItemEntity} collector shared by
      * {@link MineAction}, {@link InteractAction}, and {@link AttackAction}. Scans within

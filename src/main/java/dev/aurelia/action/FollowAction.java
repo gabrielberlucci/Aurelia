@@ -27,8 +27,9 @@ public final class FollowAction implements CompanionAction {
 
     private static final int PORTAL_SEARCH_RADIUS = 24;
     private static final double BOAT_BOARD_REACH_SQ = 4.2 * 4.2;
-    private static final int REPLAN_COOLDOWN_TICKS = 40;
-    private static final double REPLAN_RESET_MOVE_SQ = 1.5 * 1.5;
+    static final int MAX_CONSECUTIVE_FAILURES = 3;
+    static final int REPLAN_COOLDOWN_TICKS = 40;
+    static final double REPLAN_RESET_MOVE_SQ = 1.5 * 1.5;
 
     private final String id;
     @Nullable
@@ -42,9 +43,10 @@ public final class FollowAction implements CompanionAction {
 
     private boolean moving = false;
     private String currentStatus = "following";
-    private int replanCooldownTicks = 0;
-    @Nullable
-    private Vec3 lastFailedTargetPos;
+    private final StuckStreakTracker stuckTracker = new StuckStreakTracker(
+            MAX_CONSECUTIVE_FAILURES, REPLAN_COOLDOWN_TICKS, REPLAN_RESET_MOVE_SQ
+    );
+    private double lastTargetDistance = -1.0;
     @Nullable
     private BlockPos portalTarget;
 
@@ -90,8 +92,7 @@ public final class FollowAction implements CompanionAction {
     public void onCombatPause(ActionContext ctx) {
         ctx.locomotion().stop(ctx.companion());
         moving = false;
-        replanCooldownTicks = 0;
-        lastFailedTargetPos = null;
+        stuckTracker.reset();
         portalTarget = null;
         currentStatus = "following";
     }
@@ -118,6 +119,7 @@ public final class FollowAction implements CompanionAction {
                     ctx.locomotion().stop(companion);
                     moving = false;
                 }
+                stuckTracker.reset();
                 currentStatus = "riding";
                 LocomotionController.facePoint(companion, target.getEyePosition());
                 return ActionTickResult.running();
@@ -127,12 +129,13 @@ public final class FollowAction implements CompanionAction {
                     ctx.locomotion().stop(companion);
                     moving = false;
                     if (companion.startRiding(boat, false)) {
+                        stuckTracker.reset();
                         currentStatus = "riding";
                         return ActionTickResult.running();
                     }
                 } else {
-                    driveToward(ctx, boat.position(), 2.2);
-                    return ActionTickResult.running();
+                    ActionTickResult fail = driveToward(ctx, boat.position(), 2.2);
+                    return fail != null ? fail : ActionTickResult.running();
                 }
             }
         } else if (companion.isPassenger()) {
@@ -141,31 +144,32 @@ public final class FollowAction implements CompanionAction {
         }
 
         double dist = companion.position().distanceTo(target.position());
-        if (replanCooldownTicks > 0) {
-            boolean targetMoved = lastFailedTargetPos != null
-                    && target.position().distanceToSqr(lastFailedTargetPos) >= REPLAN_RESET_MOVE_SQ;
-            if (targetMoved) {
-                replanCooldownTicks = 0;
-                lastFailedTargetPos = null;
-            } else {
-                replanCooldownTicks--;
-                currentStatus = "following";
-                LocomotionController.facePoint(companion, target.getEyePosition());
-                return ActionTickResult.running();
-            }
+        lastTargetDistance = dist;
+        if (stuckTracker.tickCooldown(target.getX(), target.getY(), target.getZ())) {
+            currentStatus = "following";
+            LocomotionController.facePoint(companion, target.getEyePosition());
+            return ActionTickResult.running();
         }
         if (dist > maxDistance) {
-            driveToward(ctx, target.position(), minDistance);
+            ActionTickResult fail = driveToward(ctx, target.position(), minDistance);
+            if (fail != null) {
+                return fail;
+            }
         } else if (moving) {
             if (dist <= minDistance) {
                 ctx.locomotion().stop(companion);
                 moving = false;
+                stuckTracker.reset();
                 currentStatus = "following";
                 LocomotionController.facePoint(companion, target.getEyePosition());
             } else {
-                driveToward(ctx, target.position(), minDistance);
+                ActionTickResult fail = driveToward(ctx, target.position(), minDistance);
+                if (fail != null) {
+                    return fail;
+                }
             }
         } else {
+            stuckTracker.reset();
             currentStatus = "following";
             LocomotionController.facePoint(companion, target.getEyePosition());
         }
@@ -185,12 +189,17 @@ public final class FollowAction implements CompanionAction {
             );
         }
         Vec3 portalCenter = Vec3.atBottomCenterOf(portalTarget);
-        driveToward(ctx, portalCenter, 0.75);
+        lastTargetDistance = companion.position().distanceTo(portalCenter);
+        ActionTickResult fail = driveToward(ctx, portalCenter, 0.75);
+        if (fail != null) {
+            return fail;
+        }
         currentStatus = "following";
         return ActionTickResult.running();
     }
 
-    private void driveToward(ActionContext ctx, Vec3 dest, double tol) {
+    @Nullable
+    private ActionTickResult driveToward(ActionContext ctx, Vec3 dest, double tol) {
         if (!moving) {
             ctx.locomotion().setTarget(dest, tol, destructive, allowFlight, true, null);
             moving = true;
@@ -198,20 +207,49 @@ public final class FollowAction implements CompanionAction {
             ctx.locomotion().updateGoal(dest);
         }
         LocomotionController.TickOutcome outcome = ctx.locomotion().tick(ctx.companion());
+        double distToDest = round2(ctx.companion().position().distanceTo(dest));
         if (outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED) {
             moving = false;
-            replanCooldownTicks = 0;
-            lastFailedTargetPos = null;
+            stuckTracker.reset();
             currentStatus = "following";
-        } else if (outcome.status() == LocomotionController.TickOutcome.Status.FAILED) {
-            // Back off briefly so stuck situations do not flicker flight status or spam A*
-            moving = false;
-            replanCooldownTicks = REPLAN_COOLDOWN_TICKS;
-            lastFailedTargetPos = dest;
-            currentStatus = "following";
-        } else {
-            currentStatus = ctx.locomotion().isFlying() ? "flying" : "following";
+            return null;
         }
+        if (outcome.status() == LocomotionController.TickOutcome.Status.FAILED) {
+            moving = false;
+            String code = outcome.errorCode() != null ? outcome.errorCode() : "follow_stuck";
+            String reason = outcome.message() != null ? outcome.message() : "Failed to move toward follow target";
+            StuckDecision decision = stuckTracker.recordFailure(dest.x, dest.y, dest.z, code, reason);
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("consecutive_failures", decision.consecutiveFailures());
+            details.put("max_consecutive_failures", MAX_CONSECUTIVE_FAILURES);
+            details.put("target_distance", distToDest);
+            details.put("target_position", Map.of("x", round2(dest.x), "y", round2(dest.y), "z", round2(dest.z)));
+            details.put("will_retry", decision.willRetry());
+            ctx.emitStuck(code, reason, details);
+            if (!decision.willRetry()) {
+                Map<String, Object> failDetails = new LinkedHashMap<>(summary());
+                failDetails.putAll(details);
+                return ActionTickResult.failed(code, reason, failDetails);
+            }
+            currentStatus = "following";
+            return null;
+        }
+
+        LocomotionController.ReplanEvent replan = ctx.locomotion().consumeReplanEvent();
+        if (replan != null) {
+            stuckTracker.markReplan(replan.code(), replan.message());
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("consecutive_failures", stuckTracker.consecutiveFailures());
+            details.put("max_consecutive_failures", MAX_CONSECUTIVE_FAILURES);
+            details.put("replans", replan.replans());
+            details.put("max_replans", replan.maxReplans());
+            details.put("target_distance", distToDest);
+            details.put("target_position", Map.of("x", round2(dest.x), "y", round2(dest.y), "z", round2(dest.z)));
+            details.put("will_retry", true);
+            ctx.emitStuck(replan.code(), replan.message(), details);
+        }
+        currentStatus = ctx.locomotion().isFlying() ? "flying" : "following";
+        return null;
     }
 
     @Nullable
@@ -302,5 +340,145 @@ public final class FollowAction implements CompanionAction {
         map.put("destructive", destructive);
         map.put("allow_flight", allowFlight);
         return map;
+    }
+
+    @Override
+    public Map<String, Object> progress(ActionContext ctx) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("stuck", stuckTracker.isStuck());
+        map.put("consecutive_failures", stuckTracker.consecutiveFailures());
+        map.put("max_consecutive_failures", MAX_CONSECUTIVE_FAILURES);
+        map.put("replan_cooldown_ticks", stuckTracker.cooldownTicks());
+        if (lastTargetDistance >= 0.0) {
+            map.put("target_distance", round2(lastTargetDistance));
+        }
+        double distRemaining = ctx.locomotion().distanceToGoal(ctx.companion());
+        if (distRemaining >= 0.0) {
+            map.put("distance_remaining", round2(distRemaining));
+        }
+        map.put("step_index", ctx.locomotion().stepIndex());
+        map.put("path_length", ctx.locomotion().pathLength());
+        map.put("replans", ctx.locomotion().replans());
+        if (stuckTracker.lastErrorCode() != null) {
+            map.put("last_error_code", stuckTracker.lastErrorCode());
+        }
+        if (stuckTracker.lastErrorReason() != null) {
+            map.put("last_error_reason", stuckTracker.lastErrorReason());
+        }
+        return map;
+    }
+
+    private static double round2(double value) {
+        return Math.round(value * 100.0) / 100.0;
+    }
+
+    record StuckDecision(boolean willRetry, int consecutiveFailures) {
+    }
+
+    /**
+     * Pure-Java tracker for {@code FollowAction} locomotion failure streaks and cooldowns.
+     * Escalates to terminal failure after {@code maxFailures} consecutive unrecovered failures
+     * without meaningful target movement ({@code >= resetMoveSq}).
+     */
+    static final class StuckStreakTracker {
+
+        private final int maxFailures;
+        private final int cooldownDurationTicks;
+        private final double resetMoveSq;
+
+        private int consecutiveFailures = 0;
+        private int cooldownTicks = 0;
+        private boolean hasLastFailedPos = false;
+        private double lastFailedX;
+        private double lastFailedY;
+        private double lastFailedZ;
+        private boolean stuck = false;
+        @Nullable
+        private String lastErrorCode;
+        @Nullable
+        private String lastErrorReason;
+
+        StuckStreakTracker(int maxFailures, int cooldownDurationTicks, double resetMoveSq) {
+            this.maxFailures = Math.max(1, maxFailures);
+            this.cooldownDurationTicks = Math.max(0, cooldownDurationTicks);
+            this.resetMoveSq = Math.max(0.0, resetMoveSq);
+        }
+
+        void reset() {
+            consecutiveFailures = 0;
+            cooldownTicks = 0;
+            hasLastFailedPos = false;
+            stuck = false;
+            lastErrorCode = null;
+            lastErrorReason = null;
+        }
+
+        boolean tickCooldown(double targetX, double targetY, double targetZ) {
+            if (cooldownTicks <= 0) {
+                return false;
+            }
+            if (movedFromLastFailure(targetX, targetY, targetZ)) {
+                reset();
+                return false;
+            }
+            cooldownTicks--;
+            return true;
+        }
+
+        StuckDecision recordFailure(double destX, double destY, double destZ, String code, String reason) {
+            if (movedFromLastFailure(destX, destY, destZ)) {
+                consecutiveFailures = 0;
+            }
+            consecutiveFailures++;
+            hasLastFailedPos = true;
+            lastFailedX = destX;
+            lastFailedY = destY;
+            lastFailedZ = destZ;
+            stuck = true;
+            lastErrorCode = code;
+            lastErrorReason = reason;
+
+            boolean willRetry = consecutiveFailures < maxFailures;
+            cooldownTicks = willRetry ? cooldownDurationTicks : 0;
+            return new StuckDecision(willRetry, consecutiveFailures);
+        }
+
+        void markReplan(String code, String reason) {
+            stuck = true;
+            lastErrorCode = code;
+            lastErrorReason = reason;
+        }
+
+        private boolean movedFromLastFailure(double x, double y, double z) {
+            if (!hasLastFailedPos) {
+                return false;
+            }
+            double dx = x - lastFailedX;
+            double dy = y - lastFailedY;
+            double dz = z - lastFailedZ;
+            return (dx * dx + dy * dy + dz * dz) >= resetMoveSq;
+        }
+
+        int consecutiveFailures() {
+            return consecutiveFailures;
+        }
+
+        int cooldownTicks() {
+            return cooldownTicks;
+        }
+
+        boolean isStuck() {
+            return stuck;
+        }
+
+        @Nullable
+        String lastErrorCode() {
+            return lastErrorCode;
+        }
+
+        @Nullable
+        String lastErrorReason() {
+            return lastErrorReason;
+        }
     }
 }

@@ -413,4 +413,22 @@ public final class InteractAction implements CompanionAction {
         }
         return map;
     }
+
+    @Override
+    public Map<String, Object> progress(ActionContext ctx) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        String phase = collectingDrops ? "collecting_drops" : navigating ? "navigating" : "interacting";
+        map.put("phase", phase);
+        map.put("target_kind", entityId != null ? "entity" : "block");
+        if (navigating) {
+            double distRemaining = ctx.locomotion().distanceToGoal(ctx.companion());
+            if (distRemaining >= 0.0) {
+                map.put("distance_remaining", Math.round(distRemaining * 100.0) / 100.0);
+            }
+            map.put("step_index", ctx.locomotion().stepIndex());
+            map.put("path_length", ctx.locomotion().pathLength());
+            map.put("replans", ctx.locomotion().replans());
+        }
+        return map;
+    }
 }
