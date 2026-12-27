@@ -350,6 +350,13 @@ class BrainBridgeServerTest {
                 map.put("ultimine", request.ultimine());
                 map.put("ultimine_shape", request.ultimineShape());
                 map.put("collect_drops", request.collectDrops());
+                if (request.hitOffset() != null) {
+                    map.put("hit_offset", Map.of(
+                            "x", request.hitOffset().x(),
+                            "y", request.hitOffset().y(),
+                            "z", request.hitOffset().z()
+                    ));
+                }
                 return map;
             }
 
@@ -535,6 +542,27 @@ class BrainBridgeServerTest {
                         "tiers", request.tiers(),
                         "matches", List.of()
                 );
+            }
+
+            @Override
+            public Map<String, Object> inspectBlock(BridgeState.BlockInspectRequest request) {
+                Map<String, Object> map = new java.util.LinkedHashMap<>();
+                map.put("ok", true);
+                map.put("block_id", "minecraft:furnace");
+                map.put("pos", Map.of("x", request.pos().x(), "y", request.pos().y(), "z", request.pos().z()));
+                map.put("include_nbt", request.includeNbt());
+                map.put("include_container_data", request.includeContainerData());
+                return map;
+            }
+
+            @Override
+            public Map<String, Object> clickContainerButton(BridgeState.ContainerClickButtonRequest request) {
+                Map<String, Object> map = new java.util.LinkedHashMap<>();
+                map.put("ok", true);
+                map.put("handled", true);
+                map.put("button_id", request.buttonId());
+                map.put("pos", Map.of("x", request.pos().x(), "y", request.pos().y(), "z", request.pos().z()));
+                return map;
             }
 
             @Override
@@ -820,7 +848,7 @@ class BrainBridgeServerTest {
         assertEquals("1.0.0", json.get("mod_version").getAsString());
         assertTrue(json.get("server_running").getAsBoolean());
         assertFalse(json.get("companion_online").getAsBoolean());
-        assertEquals("1.3.0", json.get("schema_version").getAsString());
+        assertEquals("1.4.0", json.get("schema_version").getAsString());
         assertEquals(server.openApiSchemaHash(), json.get("schema_hash").getAsString());
         assertEquals("/openapi.yaml", json.get("openapi_path").getAsString());
         assertEquals(64, json.get("schema_hash").getAsString().length());
@@ -858,7 +886,7 @@ class BrainBridgeServerTest {
         assertEquals("\"" + server.openApiSchemaHash() + "\"", response.headers().firstValue("ETag").orElse(null));
         assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(null));
         assertTrue(response.body().contains("openapi: 3.1.0"));
-        assertTrue(response.body().contains("version: 1.3.0"));
+        assertTrue(response.body().contains("version: 1.4.0"));
         assertTrue(response.body().contains("CurrentActionState:"));
         assertTrue(response.body().contains("ActionStuckEventPayload:"));
         assertTrue(response.body().contains("ContainerTransferResponse:"));
@@ -1849,7 +1877,7 @@ class BrainBridgeServerTest {
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(200, openApi.statusCode());
-        assertTrue(openApi.body().contains("version: 1.3.0"));
+        assertTrue(openApi.body().contains("version: 1.4.0"));
         assertTrue(openApi.body().contains("ironjetpacks"));
         assertTrue(openApi.body().contains("mekanism"));
         assertTrue(openApi.body().contains("relics"));
@@ -2129,7 +2157,7 @@ class BrainBridgeServerTest {
         );
         assertEquals(200, openApi.statusCode());
         String yaml = openApi.body();
-        assertTrue(yaml.contains("version: 1.3.0"));
+        assertTrue(yaml.contains("version: 1.4.0"));
         assertTrue(yaml.contains("player_view_shared"));
 
         List<String> expectedRoutes = List.of(
@@ -2344,7 +2372,7 @@ class BrainBridgeServerTest {
         JsonObject json = JsonParser.parseString(response.body()).getAsJsonObject();
         assertTrue(json.get("ok").getAsBoolean());
         assertEquals(server.openApiSchemaVersion(), json.get("schema_version").getAsString());
-        assertEquals("1.3.0", json.get("schema_version").getAsString());
+        assertEquals("1.4.0", json.get("schema_version").getAsString());
         assertEquals(server.openApiSchemaHash(), json.get("schema_hash").getAsString());
         assertEquals("/openapi.yaml", json.get("openapi_path").getAsString());
     }
@@ -2529,5 +2557,97 @@ class BrainBridgeServerTest {
             }
         }
         assertTrue(missing.isEmpty(), "Routes missing from aurelia-openapi.yaml: " + missing);
+    }
+
+    @Test
+    void m23InspectBlockClickButtonAndInteractHitOffsetRoutesWork() throws Exception {
+        // POST /world/inspect_block defaults: include_nbt=false, include_container_data=true
+        HttpResponse<String> inspectDefault = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/inspect_block"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"pos\":{\"x\":1,\"y\":64,\"z\":2}}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, inspectDefault.statusCode());
+        JsonObject inspectJson = JsonParser.parseString(inspectDefault.body()).getAsJsonObject();
+        assertTrue(inspectJson.get("ok").getAsBoolean());
+        assertFalse(inspectJson.get("include_nbt").getAsBoolean());
+        assertTrue(inspectJson.get("include_container_data").getAsBoolean());
+
+        // POST /world/inspect_block with include_nbt=true
+        HttpResponse<String> inspectNbt = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/inspect_block"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"x\":1,\"y\":64,\"z\":2,\"include_nbt\":true}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, inspectNbt.statusCode());
+        assertTrue(JsonParser.parseString(inspectNbt.body()).getAsJsonObject().get("include_nbt").getAsBoolean());
+
+        // POST /world/inspect_block missing coordinates -> 400
+        HttpResponse<String> inspectBad = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/inspect_block"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, inspectBad.statusCode());
+
+        // POST /container/click_button valid & out-of-range
+        HttpResponse<String> clickOk = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/container/click_button"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"pos\":{\"x\":3,\"y\":64,\"z\":4},\"button_id\":2}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, clickOk.statusCode());
+        assertEquals(2, JsonParser.parseString(clickOk.body()).getAsJsonObject().get("button_id").getAsInt());
+
+        HttpResponse<String> clickNeg = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/container/click_button"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"pos\":{\"x\":3,\"y\":64,\"z\":4},\"button_id\":-1}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, clickNeg.statusCode());
+
+        HttpResponse<String> clickTooHigh = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/container/click_button"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"pos\":{\"x\":3,\"y\":64,\"z\":4},\"button_id\":1025}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, clickTooHigh.statusCode());
+
+        // POST /action/interact with valid & invalid hit_offset
+        HttpResponse<String> interactOffsetOk = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/interact"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString(
+                                "{\"target\":{\"x\":4,\"y\":64,\"z\":4},\"face\":\"north\",\"hit_offset\":{\"x\":0.5,\"y\":0.5,\"z\":0.1}}"
+                        ))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, interactOffsetOk.statusCode());
+        JsonObject offsetObj = JsonParser.parseString(interactOffsetOk.body()).getAsJsonObject().getAsJsonObject("hit_offset");
+        assertEquals(0.1, offsetObj.get("z").getAsDouble(), 1e-9);
+
+        HttpResponse<String> interactOffsetBad = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/interact"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString(
+                                "{\"target\":{\"x\":4,\"y\":64,\"z\":4},\"face\":\"north\",\"hit_offset\":{\"x\":1.5,\"y\":0.5,\"z\":0.5}}"
+                        ))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, interactOffsetBad.statusCode());
     }
 }

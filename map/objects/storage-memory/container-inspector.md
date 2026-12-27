@@ -5,7 +5,7 @@ description: Generic AbstractContainerMenu + IItemHandler slot introspection (ma
 cluster: storage-memory
 universe: live
 status: verified
-verified: 2026-12-27 (m21-container-inspect-navigation-resilient-drops)
+verified: 2026-12-27 (m23-block-inspection-subhit-menu-builder)
 entity: src/main/java/dev/aurelia/storage/ContainerInspector.java
 ---
 
@@ -24,6 +24,8 @@ Opening a block's authentic `AbstractContainerMenu` (falling back to NeoForge `I
 - `ContainerAccessResolver` evaluates all faces of single and double chests (skipping internal shared faces), checks unobstructed `PathGrid` eye-to-face line-of-sight, prefers exposed horizontal/front faces, and feeds both `tryOpenMenuViaBlockInteraction` and `ContainerTransferAction` instead of hardcoded `Direction.UP` / solid centers.
 - Enforces `SURVIVAL_REACH = 4.5`, `MAX_MOVE_IF_NEEDED_DISTANCE = 64.0`, and `MAX_TRANSFER_COUNT = 2304`; pairs with `ContainerTransferAction` for `POST /container/transfer` (`deposit`, `withdraw`, `install_upgrade`).
 - `SlotClassifier` is pure Java (tested offline by `SlotClassifierTest`) and classifies slot roles (`input`, `fuel`, `output`, `upgrade`, `storage`, etc.) from slot class names, stack limits, and probe results.
+- `ContainerInspector.clickMenuButton` serves `POST /container/click_button` (alive companion, reach `<= 4.5`, `SafetyGuard` `BlockOperation.INTERACT`, `button_id` in `0..1024`), snapshots `AbstractContainerMenu` `DataSlot` integers (`readContainerDataSnapshot`) and slot fingerprints before/after `clickMenuButton`, and always closes the menu in `finally`.
+- `BlockInspector` + pure-Java `BlockInspectionSupport` serve `POST /world/inspect_block` (loaded blocks within `<= 64` blocks, `BlockState` properties, per-face Energy/Fluid/Item capabilities across `center` + 6 faces, in-reach `DataSlot` snapshot, and opt-in bounded read-only NBT capped at depth 4 / list 16 / keys 32 / string 160 / 8192 bytes).
 
 Citations: `src/main/java/dev/aurelia/storage/ContainerInspector.java`, `src/main/java/dev/aurelia/storage/ContainerAccessResolver.java`, `src/main/java/dev/aurelia/storage/SlotClassifier.java`, `src/main/java/dev/aurelia/action/ContainerInspectAction.java`
 
@@ -44,11 +46,15 @@ Citations: `src/main/java/dev/aurelia/storage/ContainerInspector.java`, `src/mai
 | Surface | Role |
 |---|---|
 | `POST /container/inspect` | probes slots and returns classified roles + optional `mayPlace` result |
+| `POST /container/click_button` | clicks standard `AbstractContainerMenu` buttons (`0..1024`) with `DataSlot` snapshots |
 | `POST /container/transfer` | deposits, withdraws, or installs upgrades via `ContainerTransferAction` |
+| `POST /world/inspect_block` | adapter-free `BlockState`, per-face Energy/Fluid/Item caps, `DataSlot`s, and opt-in bounded NBT |
 
 ## See
 
 - Inspector: [ContainerInspector.java](../../../src/main/java/dev/aurelia/storage/ContainerInspector.java)
+- Block Inspector: [BlockInspector.java](../../../src/main/java/dev/aurelia/storage/BlockInspector.java)
+- Pure-Java Support: [BlockInspectionSupport.java](../../../src/main/java/dev/aurelia/storage/BlockInspectionSupport.java)
 - Classifier: [SlotClassifier.java](../../../src/main/java/dev/aurelia/storage/SlotClassifier.java)
 - Access Resolver: [ContainerAccessResolver.java](../../../src/main/java/dev/aurelia/storage/ContainerAccessResolver.java)
 - Inspect Action: [ContainerInspectAction.java](../../../src/main/java/dev/aurelia/action/ContainerInspectAction.java)

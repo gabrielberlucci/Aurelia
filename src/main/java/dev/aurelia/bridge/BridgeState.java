@@ -378,7 +378,8 @@ public final class BridgeState {
             String confirmationId,
             boolean ultimine,
             String ultimineShape,
-            boolean collectDrops
+            boolean collectDrops,
+            Vec3Input hitOffset
     ) {
         public InteractActionRequest(
                 BlockPosInput block,
@@ -388,7 +389,21 @@ public final class BridgeState {
                 boolean sneak,
                 String confirmationId
         ) {
-            this(block, face, entityId, hand, sneak, confirmationId, false, null, false);
+            this(block, face, entityId, hand, sneak, confirmationId, false, null, false, null);
+        }
+
+        public InteractActionRequest(
+                BlockPosInput block,
+                String face,
+                Integer entityId,
+                String hand,
+                boolean sneak,
+                String confirmationId,
+                boolean ultimine,
+                String ultimineShape,
+                boolean collectDrops
+        ) {
+            this(block, face, entityId, hand, sneak, confirmationId, ultimine, ultimineShape, collectDrops, null);
         }
     }
 
@@ -645,6 +660,22 @@ public final class BridgeState {
     ) {
     }
 
+    public record BlockInspectRequest(
+            BlockPosInput pos,
+            String dimension,
+            boolean includeNbt,
+            boolean includeContainerData
+    ) {
+    }
+
+    public record ContainerClickButtonRequest(
+            BlockPosInput pos,
+            String dimension,
+            int buttonId,
+            String confirmationId
+    ) {
+    }
+
     public record ContainerInspectRequest(
             BlockPosInput pos,
             String dimension,
@@ -804,6 +835,8 @@ public final class BridgeState {
 
         Map<String, Object> scanWorld(WorldScanRequest request);
 
+        Map<String, Object> inspectBlock(BlockInspectRequest request);
+
         Map<String, Object> requestConfirmation(ConfirmationRequestInput request);
 
         Map<String, Object> startMoveAction(MoveActionRequest request);
@@ -855,6 +888,8 @@ public final class BridgeState {
         Map<String, Object> searchStorage(StorageSearchRequest request);
 
         Map<String, Object> inspectContainer(ContainerInspectRequest request);
+
+        Map<String, Object> clickContainerButton(ContainerClickButtonRequest request);
 
         Map<String, Object> transferContainer(ContainerTransferRequest request);
 

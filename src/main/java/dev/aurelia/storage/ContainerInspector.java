@@ -19,6 +19,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.MenuProvider;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.DataSlot;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -41,6 +42,7 @@ import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.items.IItemHandler;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -60,8 +62,253 @@ public final class ContainerInspector {
     public static final double SURVIVAL_REACH = 4.5;
     public static final double MAX_MOVE_IF_NEEDED_DISTANCE = 64.0;
     public static final int MAX_TRANSFER_COUNT = 2304;
+    private static volatile @Nullable Field dataSlotsField;
+    private static volatile boolean dataSlotsFieldResolved = false;
 
     private ContainerInspector() {
+    }
+
+    /**
+     * Executes {@code POST /container/click_button} on an in-reach {@link MenuProvider} under
+     * {@link SafetyGuard} ({@link SafetyGuard.BlockOperation#INTERACT}), invoking
+     * {@link AbstractContainerMenu#clickMenuButton} and always closing the menu in {@code finally}.
+     */
+    public static Map<String, Object> clickMenuButton(
+            SyntheticPlayer companion,
+            BridgeState.ContainerClickButtonRequest request,
+            SafetyGuard safetyGuard
+    ) {
+        if (companion == null || !companion.isAlive()) {
+            return BlockInspectionSupport.errorResponse("companion_dead", "Companion is dead or offline");
+        }
+        try {
+            BlockInspectionSupport.validateButtonId(request.buttonId());
+        } catch (IllegalArgumentException e) {
+            return BlockInspectionSupport.errorResponse("invalid_button_id", e.getMessage());
+        }
+
+        String companionDim = companion.serverLevel().dimension().location().toString();
+        String targetDim = normalizeDimension(request.dimension(), companionDim);
+        if (!targetDim.equals(companionDim)) {
+            return BlockInspectionSupport.errorResponse(
+                    "wrong_dimension",
+                    "Companion is in " + companionDim + " but target block is in " + targetDim
+            );
+        }
+
+        ServerLevel level = companion.serverLevel();
+        BlockPos pos = new BlockPos(request.pos().x(), request.pos().y(), request.pos().z());
+        if (!level.isLoaded(pos)) {
+            return BlockInspectionSupport.errorResponse(
+                    "chunk_not_loaded",
+                    "Block at (" + pos.toShortString() + ") in " + targetDim + " is not loaded"
+            );
+        }
+
+        double distance = companion.getEyePosition().distanceTo(Vec3.atCenterOf(pos));
+        if (distance > SURVIVAL_REACH) {
+            Map<String, Object> err = BlockInspectionSupport.errorResponse(
+                    "out_of_reach",
+                    "Block is " + round2(distance) + " blocks away (survival reach is " + SURVIVAL_REACH + ")"
+            );
+            err.put("distance", round2(distance));
+            return err;
+        }
+
+        BlockState state = level.getBlockState(pos);
+        String blockId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+        BlockEntity be = level.getBlockEntity(pos);
+
+        SafetyGuard.SafetyDecision claim = safetyGuard.evaluateBlock(
+                SafetyGuard.BlockOperation.INTERACT,
+                targetDim,
+                pos.getX(),
+                pos.getY(),
+                pos.getZ(),
+                blockId,
+                be != null,
+                request.confirmationId()
+        );
+        if (!claim.allowed()) {
+            Map<String, Object> err = BlockInspectionSupport.errorResponse(claim.code(), claim.reason());
+            err.put("hard_denied", claim.hardDenied());
+            return err;
+        }
+
+        MenuProvider provider;
+        try {
+            provider = state.getMenuProvider(level, pos);
+            if (provider == null && be instanceof MenuProvider mp) {
+                provider = mp;
+            }
+        } catch (Throwable t) {
+            return BlockInspectionSupport.errorResponse(
+                    "menu_button_error",
+                    "Failed to resolve MenuProvider: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName())
+            );
+        }
+        if (provider == null) {
+            return BlockInspectionSupport.errorResponse(
+                    "no_menu_provider",
+                    "Block " + blockId + " at (" + pos.toShortString() + ") does not expose a MenuProvider"
+            );
+        }
+
+        AbstractContainerMenu menu = null;
+        try {
+            menu = provider.createMenu(1, companion.getInventory(), companion);
+            if (menu == null) {
+                return BlockInspectionSupport.errorResponse(
+                        "no_menu_provider",
+                        "MenuProvider for " + blockId + " returned a null menu"
+                );
+            }
+            companion.containerMenu = menu;
+            Inventory playerInv = companion.getInventory();
+            List<Integer> dataBefore = readContainerDataSnapshot(menu);
+            List<String> slotsBefore = snapshotContainerSlotFingerprints(menu, playerInv);
+
+            boolean handled;
+            try {
+                handled = menu.clickMenuButton(companion, request.buttonId());
+            } catch (Throwable t) {
+                return BlockInspectionSupport.errorResponse(
+                        "menu_button_error",
+                        "clickMenuButton threw " + t.getClass().getSimpleName()
+                                + (t.getMessage() != null ? ": " + t.getMessage() : "")
+                );
+            }
+
+            try {
+                menu.broadcastChanges();
+            } catch (Throwable ignored) {
+                // Keep result resilient against modded broadcast glitches
+            }
+
+            List<Integer> dataAfter = readContainerDataSnapshot(menu);
+            List<String> slotsAfter = snapshotContainerSlotFingerprints(menu, playerInv);
+            int slotsChanged = countChangedSlots(slotsBefore, slotsAfter);
+
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("ok", true);
+            body.put("handled", handled);
+            body.put("block_id", blockId);
+            body.put("pos", BlockInspectionSupport.posMap(pos.getX(), pos.getY(), pos.getZ()));
+            body.put("dimension", targetDim);
+            body.put("button_id", request.buttonId());
+            body.put("container_data_before", dataBefore);
+            body.put("container_data_after", dataAfter);
+            body.put("slots_changed", slotsChanged);
+            return body;
+        } catch (Throwable t) {
+            return BlockInspectionSupport.errorResponse(
+                    "menu_button_error",
+                    "Menu interaction failed: " + t.getClass().getSimpleName()
+                            + (t.getMessage() != null ? ": " + t.getMessage() : "")
+            );
+        } finally {
+            if (menu != null) {
+                try {
+                    menu.removed(companion);
+                } catch (Throwable ignored) {
+                    // Isolate modded menu close faults
+                }
+            }
+            companion.containerMenu = companion.inventoryMenu;
+        }
+    }
+
+    /**
+     * Reads all {@link DataSlot} integer values from an open {@link AbstractContainerMenu}.
+     * Returns an empty list if reflection fails or the menu exposes no data slots.
+     */
+    @SuppressWarnings("unchecked")
+    public static List<Integer> readContainerDataSnapshot(AbstractContainerMenu menu) {
+        try {
+            Field field = resolveDataSlotsField();
+            if (field == null) {
+                return List.of();
+            }
+            Object raw = field.get(menu);
+            if (!(raw instanceof List<?> list) || list.isEmpty()) {
+                return List.of();
+            }
+            List<Integer> values = new ArrayList<>(list.size());
+            for (Object entry : list) {
+                if (entry instanceof DataSlot slot) {
+                    values.add(slot.get());
+                }
+            }
+            return values;
+        } catch (Throwable ignored) {
+            return List.of();
+        }
+    }
+
+    @Nullable
+    private static Field resolveDataSlotsField() {
+        if (dataSlotsFieldResolved) {
+            return dataSlotsField;
+        }
+        synchronized (ContainerInspector.class) {
+            if (dataSlotsFieldResolved) {
+                return dataSlotsField;
+            }
+            Field found = null;
+            try {
+                found = AbstractContainerMenu.class.getDeclaredField("dataSlots");
+                found.setAccessible(true);
+            } catch (Throwable ignored) {
+                for (Field f : AbstractContainerMenu.class.getDeclaredFields()) {
+                    if (List.class.isAssignableFrom(f.getType())) {
+                        String name = f.getName().toLowerCase(Locale.ROOT);
+                        if (name.contains("dataslot")) {
+                            try {
+                                f.setAccessible(true);
+                                found = f;
+                                break;
+                            } catch (Throwable ignoredInner) {
+                                // Continue scanning
+                            }
+                        }
+                    }
+                }
+            }
+            dataSlotsField = found;
+            dataSlotsFieldResolved = true;
+            return found;
+        }
+    }
+
+    private static List<String> snapshotContainerSlotFingerprints(AbstractContainerMenu menu, Inventory playerInv) {
+        List<String> out = new ArrayList<>(menu.slots.size());
+        for (int i = 0; i < menu.slots.size(); i++) {
+            Slot slot = menu.slots.get(i);
+            if (slot.container == playerInv) {
+                continue;
+            }
+            ItemStack stack = slot.getItem();
+            if (stack.isEmpty()) {
+                out.add("empty");
+            } else {
+                String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+                out.add(id + "x" + stack.getCount() + "#" + stack.getComponents().hashCode());
+            }
+        }
+        return out;
+    }
+
+    private static int countChangedSlots(List<String> before, List<String> after) {
+        int max = Math.max(before.size(), after.size());
+        int changed = 0;
+        for (int i = 0; i < max; i++) {
+            String a = i < before.size() ? before.get(i) : "missing";
+            String b = i < after.size() ? after.get(i) : "missing";
+            if (!a.equals(b)) {
+                changed++;
+            }
+        }
+        return changed;
     }
 
     /**

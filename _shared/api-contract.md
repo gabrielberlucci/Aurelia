@@ -25,10 +25,12 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
 * **Perception & Vision:**
   * `GET /world/state`
   * `POST /world/scan`
+  * `POST /world/inspect_block` (adapter-free `BlockState`, per-face Energy/Fluid/Item capabilities, `ContainerData`, opt-in bounded read-only NBT)
   * `POST /vision/capture_player_view`
 * **Storage & Containers:**
   * `GET /storage/search` (unified search: inventory + backpack + network + base chest map)
   * `POST /container/inspect` (returns slots + `mayPlace`/UpgradeSlots)
+  * `POST /container/click_button` (guarded `AbstractContainerMenu.clickMenuButton` with `button_id` in `0..1024`)
   * `POST /container/transfer`
 * **Vanilla Actions, Magic & Locomotion:**
   * `POST /action/move`
@@ -49,7 +51,7 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `POST /action/respawn` (strictly dead/awaiting respawn only; paired with `[survival].autoRespawn`)
   * `POST /action/rescue` (guarded return-to-spawn/bed or unstuck; combat-lock, cooldown, stuck/owner confirmation)
   * `POST /action/input` (bounded 20 TPS motor pulses: jump/sneak/sprint/forward/strafe, 1..100 ticks)
-  * `POST /action/interact`
+  * `POST /action/interact` (supports optional `hit_offset: { x, y, z }` in `[0.0, 1.0]` for sub-block targeting)
   * `POST /action/trade`
   * `POST /action/cast_spell`
   * `POST /action/stop`

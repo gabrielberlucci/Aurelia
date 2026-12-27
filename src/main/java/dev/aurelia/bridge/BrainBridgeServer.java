@@ -10,6 +10,7 @@ import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import dev.aurelia.action.InputPulseSpec;
+import dev.aurelia.action.InteractHitMath;
 import dev.aurelia.action.UseItemTracker;
 import dev.aurelia.knowledge.BlockPaletteIndex;
 import dev.aurelia.knowledge.BookIndex;
@@ -19,6 +20,7 @@ import dev.aurelia.knowledge.TextureColorExtractor;
 import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.WorldStateSerializer;
 import dev.aurelia.safety.RescuePolicy;
+import dev.aurelia.storage.BlockInspectionSupport;
 import dev.aurelia.vision.VisionCaptureSpec;
 
 import java.io.IOException;
@@ -264,6 +266,13 @@ public final class BrainBridgeServer implements AutoCloseable {
                     }
                     handleWorldScan(exchange);
                 }
+                case "/world/inspect_block" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleWorldInspectBlock(exchange);
+                }
                 case "/vision/capture_player_view" -> {
                     if (!"POST".equals(method)) {
                         sendError(exchange, 405, "Method not allowed", "method_not_allowed");
@@ -454,6 +463,13 @@ public final class BrainBridgeServer implements AutoCloseable {
                         return;
                     }
                     handleContainerInspect(exchange);
+                }
+                case "/container/click_button" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleContainerClickButton(exchange);
                 }
                 case "/container/transfer" -> {
                     if (!"POST".equals(method)) {
@@ -960,6 +976,23 @@ public final class BrainBridgeServer implements AutoCloseable {
         sendJson(exchange, 200, result);
     }
 
+    private void handleWorldInspectBlock(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        BridgeState.BlockPosInput pos = parseBlockPosFlexible(json);
+        String dimension = getOptionalString(json, "dimension")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        boolean includeNbt = getOptionalBoolean(json, "include_nbt").orElse(false);
+        boolean includeContainerData = getOptionalBoolean(json, "include_container_data").orElse(true);
+
+        BridgeState.BlockInspectRequest req = new BridgeState.BlockInspectRequest(
+                pos, dimension, includeNbt, includeContainerData
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.inspectBlock(req));
+        sendJson(exchange, 200, result);
+    }
+
     private void handleSafetyConfirmation(HttpExchange exchange) throws IOException {
         JsonObject json = readJsonObject(exchange);
         String action = getOptionalString(json, "action").map(String::trim).orElse("");
@@ -1268,9 +1301,18 @@ public final class BrainBridgeServer implements AutoCloseable {
                 .orElse(ultimine ? "shapeless" : null);
         boolean collectDrops = getOptionalBoolean(json, "collect_drops").orElse(ultimine);
         String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
+        BridgeState.Vec3Input hitOffset = null;
+        if (json.has("hit_offset") && !json.get("hit_offset").isJsonNull()) {
+            hitOffset = parseVec3Object(json, "hit_offset");
+            try {
+                InteractHitMath.validateHitOffset(hitOffset.x(), hitOffset.y(), hitOffset.z());
+            } catch (IllegalArgumentException e) {
+                throw new BadRequestException(e.getMessage());
+            }
+        }
 
         BridgeState.InteractActionRequest req = new BridgeState.InteractActionRequest(
-                block, face, entityId, hand, sneak, confirmationId, ultimine, ultimineShape, collectDrops
+                block, face, entityId, hand, sneak, confirmationId, ultimine, ultimineShape, collectDrops, hitOffset
         );
         Map<String, Object> result = executeOnServer(() -> worldOperations.startInteractAction(req));
         sendJson(exchange, 200, result);
@@ -2029,6 +2071,28 @@ public final class BrainBridgeServer implements AutoCloseable {
                 pos, dimension, probeItem, probeSlot, moveIfNeeded, readOnly, side, confirmationId
         );
         Map<String, Object> result = executeOnServer(() -> worldOperations.inspectContainer(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleContainerClickButton(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        BridgeState.BlockPosInput pos = parseBlockPosFlexible(json);
+        String dimension = getOptionalString(json, "dimension")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        int buttonId = requireInt(json, "button_id");
+        try {
+            BlockInspectionSupport.validateButtonId(buttonId);
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(e.getMessage());
+        }
+        String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
+
+        BridgeState.ContainerClickButtonRequest req = new BridgeState.ContainerClickButtonRequest(
+                pos, dimension, buttonId, confirmationId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.clickContainerButton(req));
         sendJson(exchange, 200, result);
     }
 

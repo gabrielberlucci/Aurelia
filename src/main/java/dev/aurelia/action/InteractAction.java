@@ -3,6 +3,7 @@ package dev.aurelia.action;
 import dev.aurelia.adapter.AdapterRegistry;
 import dev.aurelia.adapter.MuseModAdapter;
 import dev.aurelia.adapter.ftb.FtbUltimineSupport;
+import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.locomotion.LocomotionController;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.safety.SafetyGuard;
@@ -53,6 +54,8 @@ public final class InteractAction implements CompanionAction {
     private final boolean collectDrops;
     @Nullable
     private final AdapterRegistry adapterRegistry;
+    @Nullable
+    private final BridgeState.Vec3Input hitOffset;
 
     private boolean navigating = false;
     private boolean collectingDrops = false;
@@ -86,6 +89,23 @@ public final class InteractAction implements CompanionAction {
             boolean collectDrops,
             @Nullable AdapterRegistry adapterRegistry
     ) {
+        this(id, blockTarget, face, entityId, hand, sneak, confirmationId, ultimine, ultimineShape, collectDrops, adapterRegistry, null);
+    }
+
+    public InteractAction(
+            String id,
+            @Nullable BlockPos blockTarget,
+            Direction face,
+            @Nullable Integer entityId,
+            InteractionHand hand,
+            boolean sneak,
+            @Nullable String confirmationId,
+            boolean ultimine,
+            @Nullable String ultimineShape,
+            boolean collectDrops,
+            @Nullable AdapterRegistry adapterRegistry,
+            @Nullable BridgeState.Vec3Input hitOffset
+    ) {
         this.id = id;
         this.blockTarget = blockTarget;
         this.face = face != null ? face : Direction.UP;
@@ -97,6 +117,7 @@ public final class InteractAction implements CompanionAction {
         this.ultimineShape = ultimineShape != null && !ultimineShape.isBlank() ? ultimineShape : null;
         this.collectDrops = collectDrops;
         this.adapterRegistry = adapterRegistry;
+        this.hitOffset = hitOffset;
     }
 
     @Override
@@ -232,11 +253,16 @@ public final class InteractAction implements CompanionAction {
             navigating = false;
         }
 
-        Vec3 hitVec = targetCenter.add(
-                face.getStepX() * 0.5,
-                face.getStepY() * 0.5,
-                face.getStepZ() * 0.5
+        InteractHitMath.HitPoint hitPoint = InteractHitMath.computeHitLocation(
+                blockTarget.getX(),
+                blockTarget.getY(),
+                blockTarget.getZ(),
+                face.getName(),
+                hitOffset != null ? hitOffset.x() : null,
+                hitOffset != null ? hitOffset.y() : null,
+                hitOffset != null ? hitOffset.z() : null
         );
+        Vec3 hitVec = new Vec3(hitPoint.x(), hitPoint.y(), hitPoint.z());
         LocomotionController.facePoint(companion, hitVec);
 
         if (ultimine) {
@@ -273,6 +299,9 @@ public final class InteractAction implements CompanionAction {
             details.put("y", blockTarget.getY());
             details.put("z", blockTarget.getZ());
             details.put("face", face.getName());
+            if (hitOffset != null) {
+                details.put("hit_offset", Map.of("x", hitOffset.x(), "y", hitOffset.y(), "z", hitOffset.z()));
+            }
             details.put("ultimine_used", true);
             details.put("ultimine_shape", exec.shape());
             details.put("affected_count", affectedMaps.size());
@@ -317,6 +346,9 @@ public final class InteractAction implements CompanionAction {
         details.put("y", blockTarget.getY());
         details.put("z", blockTarget.getZ());
         details.put("face", face.getName());
+        if (hitOffset != null) {
+            details.put("hit_offset", Map.of("x", hitOffset.x(), "y", hitOffset.y(), "z", hitOffset.z()));
+        }
         details.put("result", result.name().toLowerCase(java.util.Locale.ROOT));
         details.put("consumes_action", result.consumesAction());
         return ActionTickResult.completed(details);
@@ -406,6 +438,9 @@ public final class InteractAction implements CompanionAction {
         if (blockTarget != null) {
             map.put("block", Map.of("x", blockTarget.getX(), "y", blockTarget.getY(), "z", blockTarget.getZ()));
             map.put("face", face.getName());
+            if (hitOffset != null) {
+                map.put("hit_offset", Map.of("x", hitOffset.x(), "y", hitOffset.y(), "z", hitOffset.z()));
+            }
         }
         if (entityId != null) {
             map.put("entity_id", entityId);

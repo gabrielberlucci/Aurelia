@@ -5,7 +5,7 @@ description: Pure-Java blueprint/schematic parsers (.nbt/.litematic/.schem), BOM
 cluster: engine
 universe: live
 status: verified
-verified: 2026-12-26 (m11-blueprint-schematics-builder)
+verified: 2026-12-27 (m23-block-inspection-subhit-menu-builder)
 entity: src/main/java/dev/aurelia/builder/BlueprintManager.java
 ---
 
@@ -25,7 +25,7 @@ Splitting 9 pure-Java classes (`Blueprint`, `BlockStateTransform`, `BlueprintPri
   - `PureNbtReader` + `SchematicParser`: bounded GZIP-aware NBT reader (32 MiB decompressed cap, depth 64) parsing vanilla `.nbt`, Litematica `.litematic` (negative region sizes + cross-64-bit-word packed `BlockStates`), and Sponge `.schem` v2/v3 varint `BlockData`.
   - `BlueprintStore`: manages `config/aurelia/schematics/` with strict path-traversal rejection, atomic writes, and mtime/size metadata cache.
   - `BomCalculator`, `BuildCheckpointStore`, `BuildPlanOrderer`: multi-part item counts (double slabs, doors, beds), world-origin diffing, storage tier cross-reference, rare-item flags, bottom-up serpentine/solid-before-attached ordering, and atomic `<world>/data/aurelia_build_checkpoints.json` persistence (`MAX_CHECKPOINTS = 32`, Base64 bitmask, corrupt-file backup).
-- **Server builder & coordinator:** `BuildBlueprintAction` (`CompanionAction` in `ActionRunner`) enforces reach (`<= 4.5`), `SafetyGuard` claim/rare-item/player-block rules, `FlightHierarchy` + auto-cleaned temporary scaffolding, real item consumption with backpack/`base_chest_map` restocking, exact `BlockState` placement, incremental `GhostPreviewPayload.UPDATE_PLACED` updates, and `build_*` events. `BlueprintManager` wires store, BOM, checkpoints, preview broadcasts, and `ConfirmationManager` gating.
+- **Server builder & coordinator:** `BuildBlueprintAction` (`CompanionAction` in `ActionRunner`) enforces reach (`<= 4.5`), `SafetyGuard` claim/rare-item/player-block rules, `FlightHierarchy` + auto-cleaned temporary scaffolding, real item consumption (capturing a 1-count `ItemStack` copy preserving `DataComponents`) with backpack/`base_chest_map` restocking, exact `BlockState` placement (plus `BlockItem.updateCustomBlockEntityTag`, isolated `setPlacedBy`, and neighbor `blockUpdated` notifications for non-multipart `BlockEntity` blocks), incremental `GhostPreviewPayload.UPDATE_PLACED` updates, and `build_*` events. `BlueprintManager` wires store, BOM, checkpoints, preview broadcasts, and `ConfirmationManager` gating.
 
 Citations: `src/main/java/dev/aurelia/builder/BlueprintManager.java:1-120`, `src/main/java/dev/aurelia/builder/BuildBlueprintAction.java:1-160`, `src/main/java/dev/aurelia/builder/SchematicParser.java:1-120`, `src/main/java/dev/aurelia/builder/BuildCheckpointStore.java:1-90`
 

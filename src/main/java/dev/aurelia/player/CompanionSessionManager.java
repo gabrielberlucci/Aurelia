@@ -61,6 +61,8 @@ import dev.aurelia.skills.SkillRecord;
 import dev.aurelia.skills.SkillRunAction;
 import dev.aurelia.skills.SkillStore;
 import dev.aurelia.storage.BaseChestIndexer;
+import dev.aurelia.storage.BlockInspectionSupport;
+import dev.aurelia.storage.BlockInspector;
 import dev.aurelia.storage.ContainerInspector;
 import dev.aurelia.storage.UnifiedStorageService;
 import dev.aurelia.survival.SurvivalReflexController;
@@ -1561,7 +1563,8 @@ public final class CompanionSessionManager {
                 request.ultimine(),
                 request.ultimineShape(),
                 request.collectDrops(),
-                adapterRegistry
+                adapterRegistry,
+                request.hitOffset()
         );
         return formatActionStart(actionRunner.start(action, companion));
     }
@@ -2075,6 +2078,22 @@ public final class CompanionSessionManager {
                 )
         );
         return UnifiedStorageService.toResponseMap(response);
+    }
+
+    /**
+     * Executes {@code POST /world/inspect_block}.
+     */
+    public Map<String, Object> inspectBlock(BridgeState.BlockInspectRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        return BlockInspector.inspect(companion, request);
+    }
+
+    /**
+     * Executes {@code POST /container/click_button}.
+     */
+    public Map<String, Object> clickContainerButton(BridgeState.ContainerClickButtonRequest request) {
+        SyntheticPlayer companion = requireAliveCompanion();
+        return ContainerInspector.clickMenuButton(companion, request, safetyGuard);
     }
 
     /**

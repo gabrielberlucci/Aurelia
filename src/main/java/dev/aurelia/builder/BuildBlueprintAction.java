@@ -24,6 +24,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -41,6 +42,8 @@ import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -68,6 +71,7 @@ import java.util.Set;
 public final class BuildBlueprintAction implements CompanionAction {
 
     private static final double SURVIVAL_REACH = 4.5;
+    private static final Logger LOGGER = LoggerFactory.getLogger("aurelia");
     private static final int MAX_RESTOCK_ATTEMPTS_PER_ITEM = 2;
     private static final int MAX_BREAK_TICKS_DEFAULT = 200;
     private static final int PREVIEW_FLUSH_INTERVAL = 8;
@@ -470,8 +474,10 @@ public final class BuildBlueprintAction implements CompanionAction {
 
         clearBreakCrack(companion);
 
-        // Consume real survival item(s)
+        // Capture a 1-count copy (preserving DataComponents) before consuming real survival item(s)
+        ItemStack placedStack = ItemStack.EMPTY;
         if (neededItems > 0 && requiredItem != Items.AIR) {
+            placedStack = findMatchingStackCopy(companion.getInventory(), requiredItem);
             if (!consumeItems(companion.getInventory(), requiredItem, neededItems)) {
                 return pauseWithReason(ctx.server(), companion, "missing_materials",
                         "Failed to consume " + neededItems + "x " + BuiltInRegistries.ITEM.getKey(requiredItem),
@@ -484,7 +490,7 @@ public final class BuildBlueprintAction implements CompanionAction {
         companion.setYBodyRot(companion.getYHeadRot());
         companion.swing(InteractionHand.MAIN_HAND, true);
 
-        placeExactState(level, targetPos, targetState, next.state());
+        placeExactState(level, companion, targetPos, targetState, next.state(), placedStack);
 
         SoundType sound = targetState.getSoundType(level, targetPos, companion);
         level.playSound(null, targetPos, sound.getPlaceSound(), SoundSource.BLOCKS,
@@ -809,7 +815,14 @@ public final class BuildBlueprintAction implements CompanionAction {
         return Math.max(1, sum);
     }
 
-    private static void placeExactState(ServerLevel level, BlockPos pos, BlockState targetState, String canonicalState) {
+    private static void placeExactState(
+            ServerLevel level,
+            SyntheticPlayer companion,
+            BlockPos pos,
+            BlockState targetState,
+            String canonicalState,
+            ItemStack placedStack
+    ) {
         boolean isMultiPart = targetState.getBlock() instanceof DoorBlock
                 || targetState.getBlock() instanceof BedBlock
                 || targetState.getBlock() instanceof DoublePlantBlock;
@@ -861,6 +874,23 @@ public final class BuildBlueprintAction implements CompanionAction {
             stateToPlace = Block.updateFromNeighbourShapes(targetState, level, pos);
         }
         level.setBlock(pos, stateToPlace, Block.UPDATE_ALL);
+
+        if (!placedStack.isEmpty() && placedStack.getItem() instanceof BlockItem) {
+            try {
+                BlockItem.updateCustomBlockEntityTag(level, companion, pos, placedStack);
+            } catch (Throwable t) {
+                LOGGER.warn("Failed to apply custom BlockEntity tag at {}: {}", pos, t.getMessage());
+            }
+        }
+        try {
+            stateToPlace.getBlock().setPlacedBy(level, pos, stateToPlace, companion, placedStack);
+        } catch (Throwable t) {
+            LOGGER.warn("setPlacedBy threw for {} at {}: {}",
+                    BuiltInRegistries.BLOCK.getKey(stateToPlace.getBlock()), pos, t.getMessage());
+        }
+        if (stateToPlace.hasBlockEntity()) {
+            level.blockUpdated(pos, stateToPlace.getBlock());
+        }
     }
 
     private static int computeRequiredItemCount(String canonicalState, BlockState existing, BlockState target) {
@@ -941,6 +971,16 @@ public final class BuildBlueprintAction implements CompanionAction {
     private static <T extends Comparable<T>> BlockState applyProperty(BlockState state, Property<T> prop, String rawValue) {
         Optional<T> parsed = prop.getValue(rawValue);
         return parsed.map(v -> state.setValue(prop, v)).orElse(state);
+    }
+
+    private static ItemStack findMatchingStackCopy(Inventory inv, Item item) {
+        for (int i = 0; i < inv.items.size(); i++) {
+            ItemStack stack = inv.items.get(i);
+            if (!stack.isEmpty() && stack.is(item)) {
+                return stack.copyWithCount(1);
+            }
+        }
+        return ItemStack.EMPTY;
     }
 
     private static int countItemInInventory(Inventory inv, Item item) {

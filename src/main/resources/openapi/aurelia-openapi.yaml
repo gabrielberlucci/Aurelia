@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 1.3.0
+  version: 1.4.0
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Serve (or Funnel),
@@ -30,7 +30,11 @@ info:
     accessible exposed-face container targeting, and resilient per-drop skip lists,
     and Phase 5 (m22) fine-grained control verbs (/action/look, /action/use_item, /action/hotbar,
     /action/sleep, /action/input), configurable autoRespawn + strict /action/respawn, and
-    guarded /action/rescue.
+    guarded /action/rescue, and Phase 5 (m23) generic block/machine inspection
+    (/world/inspect_block with BlockState, per-face Energy/Fluid/Item capabilities,
+    ContainerData, and opt-in bounded NBT), sub-block hit_offset targeting on
+    /action/interact, /container/click_button, and mod-safe setPlacedBy/DataComponent
+    blueprint placement.
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -385,6 +389,36 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorldScanResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /world/inspect_block:
+    post:
+      operationId: inspectBlock
+      summary: Inspect any loaded block or modded machine without a mod adapter
+      description: >
+        Returns full BlockState properties, BlockEntity identity, per-face NeoForge capabilities
+        (energy, fluids, items across center and all 6 directions), optional AbstractContainerMenu
+        DataSlot integers when within survival reach (<= 4.5 blocks), and opt-in bounded read-only
+        NBT when `include_nbt: true` (default false). Bounded radius <= 64 blocks; never force-loads chunks.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BlockInspectRequest"
+      responses:
+        "200":
+          description: Block inspection result (or structured error payload).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlockInspectResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1186,6 +1220,36 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ContainerInspectResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /container/click_button:
+    post:
+      operationId: clickContainerButton
+      summary: Click a standard AbstractContainerMenu button on an in-reach MenuProvider
+      description: >
+        Enforces alive companion, survival reach (<= 4.5 blocks), SafetyGuard (BlockOperation.INTERACT),
+        and button_id in 0..1024. Opens the block MenuProvider, snapshots DataSlot values and container
+        slots before/after clickMenuButton, calls broadcastChanges, and unconditionally closes the menu
+        in finally.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContainerClickButtonRequest"
+      responses:
+        "200":
+          description: Menu button click result (or structured error payload).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContainerClickButtonResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -3288,8 +3352,192 @@ components:
         collect_drops:
           type: boolean
           description: "Collect drops across all affected positions after Ultimine right-click (defaults to true when ultimine=true, false otherwise)."
+        hit_offset:
+          $ref: "#/components/schemas/HitOffset"
         confirmation_id:
           type: string
+    HitOffset:
+      type: object
+      description: "Optional sub-block hit coordinates in [0.0, 1.0] for precise BlockHitResult targeting (e.g., wrenching cable arms)."
+      required: [x, y, z]
+      properties:
+        x:
+          type: number
+          minimum: 0.0
+          maximum: 1.0
+        y:
+          type: number
+          minimum: 0.0
+          maximum: 1.0
+        z:
+          type: number
+          minimum: 0.0
+          maximum: 1.0
+    BlockInspectRequest:
+      type: object
+      description: "Inspect a loaded block or modded machine within 64 blocks."
+      properties:
+        pos:
+          $ref: "#/components/schemas/BlockPos"
+        target:
+          $ref: "#/components/schemas/BlockPos"
+        x:
+          type: integer
+        y:
+          type: integer
+        z:
+          type: integer
+        dimension:
+          type: string
+        include_nbt:
+          type: boolean
+          default: false
+          description: "Opt-in bounded read-only BlockEntity NBT (depth 4, list 16, keys 32, string 160, 8192 bytes)."
+        include_container_data:
+          type: boolean
+          default: true
+          description: "Read AbstractContainerMenu DataSlot integers when within survival reach (<= 4.5 blocks)."
+    BlockInspectResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        dimension:
+          type: string
+        pos:
+          $ref: "#/components/schemas/BlockPos"
+        distance:
+          type: number
+        block_id:
+          type: string
+        block_state:
+          type: object
+          additionalProperties:
+            type: string
+        has_block_entity:
+          type: boolean
+        block_entity_type:
+          type: [string, "null"]
+        block_entity_class:
+          type: string
+        capabilities_by_face:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              energy:
+                type: object
+                properties:
+                  stored:
+                    type: integer
+                  max_stored:
+                    type: integer
+                  can_receive:
+                    type: boolean
+                  can_extract:
+                    type: boolean
+              fluids:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    tank:
+                      type: integer
+                    fluid_id:
+                      type: string
+                    amount_mb:
+                      type: integer
+                    capacity_mb:
+                      type: integer
+              items:
+                type: object
+                properties:
+                  slots:
+                    type: integer
+                  occupied_slots:
+                    type: integer
+                  sample_items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        slot:
+                          type: integer
+                        item_id:
+                          type: string
+                        count:
+                          type: integer
+        container_data:
+          type: array
+          items:
+            type: integer
+        container_data_skipped_reason:
+          type: string
+        menu_class:
+          type: string
+        nbt:
+          description: "Bounded read-only BlockEntity NBT (present only when include_nbt=true)."
+        nbt_truncated:
+          type: boolean
+    ContainerClickButtonRequest:
+      type: object
+      required: [button_id]
+      properties:
+        pos:
+          $ref: "#/components/schemas/BlockPos"
+        target:
+          $ref: "#/components/schemas/BlockPos"
+        x:
+          type: integer
+        y:
+          type: integer
+        z:
+          type: integer
+        dimension:
+          type: string
+        button_id:
+          type: integer
+          minimum: 0
+          maximum: 1024
+        confirmation_id:
+          type: string
+    ContainerClickButtonResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        handled:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        hard_denied:
+          type: boolean
+        distance:
+          type: number
+        block_id:
+          type: string
+        pos:
+          $ref: "#/components/schemas/BlockPos"
+        dimension:
+          type: string
+        button_id:
+          type: integer
+        container_data_before:
+          type: array
+          items:
+            type: integer
+        container_data_after:
+          type: array
+          items:
+            type: integer
+        slots_changed:
+          type: integer
     EquipActionRequest:
       type: object
       properties:

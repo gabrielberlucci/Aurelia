@@ -368,6 +368,11 @@ public final class AureliaMod {
         }
 
         @Override
+        public Map<String, Object> inspectBlock(BridgeState.BlockInspectRequest request) {
+            return sessionManager.inspectBlock(request);
+        }
+
+        @Override
         public Map<String, Object> requestConfirmation(BridgeState.ConfirmationRequestInput request) {
             return sessionManager.requestConfirmation(request);
         }
@@ -495,6 +500,11 @@ public final class AureliaMod {
         @Override
         public Map<String, Object> inspectContainer(BridgeState.ContainerInspectRequest request) {
             return sessionManager.inspectContainer(request);
+        }
+
+        @Override
+        public Map<String, Object> clickContainerButton(BridgeState.ContainerClickButtonRequest request) {
+            return sessionManager.clickContainerButton(request);
         }
 
         @Override
