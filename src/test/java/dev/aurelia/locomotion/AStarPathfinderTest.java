@@ -174,4 +174,250 @@ class AStarPathfinderTest {
         assertFalse(capped.steps().isEmpty());
         assertTrue(capped.steps().get(capped.steps().size() - 1).pos().x() > 0);
     }
+
+    @Test
+    void walksAcrossPartialStepWithHeadroomAndBlocksLowCeiling() {
+        InMemoryGrid openSlab = new InMemoryGrid(63);
+        openSlab.fillBox(-1, 64, -2, 5, 68, -2, CellType.SOLID);
+        openSlab.fillBox(-1, 64, 2, 5, 68, 2, CellType.SOLID);
+        openSlab.setCell(2, 64, 0, CellType.PARTIAL_STEP);
+        openSlab.setCell(3, 64, 0, CellType.SOLID); // step up onto y=65 from slab
+
+        PathResult path = AStarPathfinder.findPath(
+                openSlab,
+                new NodePos(0, 64, 0),
+                new NodePos(3, 65, 0),
+                new PathOptions(512, 0.5, false, false, 3),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertTrue(path.found());
+        assertTrue(path.steps().stream().anyMatch(s -> s.pos().equals(new NodePos(2, 64, 0)) && s.action() == StepAction.WALK));
+        assertTrue(path.steps().stream().anyMatch(s -> s.pos().equals(new NodePos(3, 65, 0)) && s.action() == StepAction.JUMP_UP));
+
+        // Low ceiling at y=66 above bottom slab at y=64 must block entry (0.5 + 1.8 = 2.3 head height)
+        InMemoryGrid lowCeiling = new InMemoryGrid(63);
+        lowCeiling.fillBox(-1, 64, -2, 4, 68, -2, CellType.SOLID);
+        lowCeiling.fillBox(-1, 64, 2, 4, 68, 2, CellType.SOLID);
+        lowCeiling.fillBox(-1, 64, -2, -1, 68, 2, CellType.SOLID);
+        lowCeiling.fillBox(4, 64, -2, 4, 68, 2, CellType.SOLID);
+        lowCeiling.setCell(4, 64, 0, CellType.OPEN);
+        lowCeiling.setCell(4, 65, 0, CellType.OPEN);
+        lowCeiling.fillBox(5, 64, -1, 5, 68, 1, CellType.SOLID);
+        lowCeiling.fillBox(2, 64, -1, 2, 68, 1, CellType.SOLID);
+        lowCeiling.setCell(2, 64, 0, CellType.PARTIAL_STEP);
+        lowCeiling.setCell(2, 65, 0, CellType.OPEN);
+        lowCeiling.setCell(2, 66, 0, CellType.SOLID);
+
+        PathResult blocked = AStarPathfinder.findPath(
+                lowCeiling,
+                new NodePos(0, 64, 0),
+                new NodePos(4, 64, 0),
+                new PathOptions(512, 0.5, false, false, 3),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertFalse(blocked.found());
+    }
+
+    @Test
+    void opensHandOpenableDoorAndFenceGateButBlocksDeniedOrIronDoor() {
+        InMemoryGrid doorGrid = new InMemoryGrid(63);
+        // Sealed room with doorway at x=2, z=0 holding a 2-high closed wooden door
+        doorGrid.fillBox(-1, 64, -3, 5, 68, -3, CellType.SOLID);
+        doorGrid.fillBox(-1, 64, 3, 5, 68, 3, CellType.SOLID);
+        doorGrid.fillBox(-1, 64, -3, -1, 68, 3, CellType.SOLID);
+        doorGrid.fillBox(5, 64, -3, 5, 68, 3, CellType.SOLID);
+        doorGrid.fillBox(2, 64, -3, 2, 68, 3, CellType.SOLID);
+        doorGrid.setCell(2, 64, 0, CellType.DOOR_CLOSED);
+        doorGrid.setCell(2, 65, 0, CellType.DOOR_CLOSED);
+
+        PathResult woodDoor = AStarPathfinder.findPath(
+                doorGrid,
+                new NodePos(0, 64, 0),
+                new NodePos(4, 64, 0),
+                new PathOptions(512, 0.5, false, false, 3),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertTrue(woodDoor.found());
+        assertTrue(woodDoor.steps().stream().anyMatch(s ->
+                s.action() == StepAction.OPEN_DOOR && new NodePos(2, 64, 0).equals(s.doorToOpen())));
+
+        // Foreign-claim INTERACT denial blocks traversing the door
+        doorGrid.denyDoorInteract(2, 64, 0);
+        PathResult deniedDoor = AStarPathfinder.findPath(
+                doorGrid,
+                new NodePos(0, 64, 0),
+                new NodePos(4, 64, 0),
+                new PathOptions(512, 0.5, false, false, 3),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertFalse(deniedDoor.found());
+
+        // 1-high closed fence gate with open block above inside sealed wall
+        InMemoryGrid gateGrid = new InMemoryGrid(63);
+        gateGrid.fillBox(-1, 64, -3, 5, 68, -3, CellType.SOLID);
+        gateGrid.fillBox(-1, 64, 3, 5, 68, 3, CellType.SOLID);
+        gateGrid.fillBox(-1, 64, -3, -1, 68, 3, CellType.SOLID);
+        gateGrid.fillBox(5, 64, -3, 5, 68, 3, CellType.SOLID);
+        gateGrid.fillBox(2, 64, -3, 2, 68, 3, CellType.SOLID);
+        gateGrid.setCell(2, 64, 0, CellType.DOOR_CLOSED);
+        gateGrid.setCell(2, 65, 0, CellType.OPEN);
+        PathResult gate = AStarPathfinder.findPath(
+                gateGrid,
+                new NodePos(0, 64, 0),
+                new NodePos(4, 64, 0),
+                new PathOptions(512, 0.5, false, false, 3),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertTrue(gate.found());
+        assertTrue(gate.steps().stream().anyMatch(s ->
+                s.action() == StepAction.OPEN_DOOR && new NodePos(2, 64, 0).equals(s.doorToOpen())));
+
+        // Iron door classified as SOLID stays impassable non-destructively
+        InMemoryGrid ironDoorGrid = new InMemoryGrid(63);
+        ironDoorGrid.fillBox(-1, 64, -3, 5, 68, -3, CellType.SOLID);
+        ironDoorGrid.fillBox(-1, 64, 3, 5, 68, 3, CellType.SOLID);
+        ironDoorGrid.fillBox(-1, 64, -3, -1, 68, 3, CellType.SOLID);
+        ironDoorGrid.fillBox(5, 64, -3, 5, 68, 3, CellType.SOLID);
+        ironDoorGrid.fillBox(2, 64, -3, 2, 68, 3, CellType.SOLID);
+        ironDoorGrid.setCell(2, 64, 0, BlockGeometryClassifier.classify(
+                false, false, false, false, false, true, false, false, false, false, 1.0));
+        ironDoorGrid.setCell(2, 65, 0, BlockGeometryClassifier.classify(
+                false, false, false, false, false, true, false, false, false, false, 1.0));
+        PathResult ironDoor = AStarPathfinder.findPath(
+                ironDoorGrid,
+                new NodePos(0, 64, 0),
+                new NodePos(4, 64, 0),
+                new PathOptions(512, 0.5, false, false, 3),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertFalse(ironDoor.found());
+    }
+
+    @Test
+    void tallSolidBlocksJumpUpAndDropLanding() {
+        InMemoryGrid fenceWall = new InMemoryGrid(63);
+        fenceWall.fillBox(-1, 64, -3, 5, 68, -3, CellType.SOLID);
+        fenceWall.fillBox(-1, 64, 3, 5, 68, 3, CellType.SOLID);
+        fenceWall.fillBox(-1, 64, -3, -1, 68, 3, CellType.SOLID);
+        fenceWall.fillBox(5, 64, -3, 5, 68, 3, CellType.SOLID);
+        // Fence line across the room cannot be jumped over
+        fenceWall.fillBox(2, 64, -2, 2, 64, 2, CellType.TALL_SOLID);
+
+        PathResult blockedByFence = AStarPathfinder.findPath(
+                fenceWall,
+                new NodePos(0, 64, 0),
+                new NodePos(4, 64, 0),
+                new PathOptions(512, 0.5, false, false, 3),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertFalse(blockedByFence.found());
+
+        // Drop onto a fence must also be forbidden
+        InMemoryGrid dropOnFence = new InMemoryGrid(63);
+        dropOnFence.fillBox(0, 64, 0, 1, 65, 0, CellType.SOLID);
+        dropOnFence.fillBox(2, 64, -2, 2, 64, 2, CellType.TALL_SOLID);
+        dropOnFence.fillBox(1, 66, -1, 1, 68, -1, CellType.SOLID);
+        dropOnFence.fillBox(1, 66, 1, 1, 68, 1, CellType.SOLID);
+
+        PathResult dropResult = AStarPathfinder.findPath(
+                dropOnFence,
+                new NodePos(1, 66, 0),
+                new NodePos(2, 65, 0),
+                new PathOptions(256, 0.1, false, false, 3),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertFalse(dropResult.found());
+    }
+
+    @Test
+    void nodePenaltiesRoutesAroundPenalizedAndBlockedNodes() {
+        InMemoryGrid grid = new InMemoryGrid(63);
+        NodePos blocked = new NodePos(2, 64, 0);
+
+        PathResult penalized = AStarPathfinder.findPath(
+                grid,
+                new NodePos(0, 64, 0),
+                new NodePos(5, 64, 0),
+                new PathOptions(512, 0.5, false, false, 3, java.util.Map.of(blocked, 25.0)),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertTrue(penalized.found());
+        assertTrue(penalized.steps().stream().noneMatch(s -> s.pos().equals(blocked)));
+
+        PathResult infinite = AStarPathfinder.findPath(
+                grid,
+                new NodePos(0, 64, 0),
+                new NodePos(5, 64, 0),
+                new PathOptions(512, 0.5, false, false, 3, java.util.Map.of(blocked, Double.POSITIVE_INFINITY)),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertTrue(infinite.found());
+        assertTrue(infinite.steps().stream().noneMatch(s -> s.pos().equals(blocked)));
+    }
+
+    @Test
+    void waterExitRequiresShorelineCeilingHeadroom() {
+        InMemoryGrid grid = new InMemoryGrid(63);
+        // Contained 1-wide water exit channel at x=1 -> bank at x=2 (standing at y=65)
+        grid.fillBox(0, 64, -2, 3, 68, -2, CellType.SOLID);
+        grid.fillBox(0, 64, 2, 3, 68, 2, CellType.SOLID);
+        grid.fillBox(0, 64, -1, 0, 68, 1, CellType.SOLID);
+        grid.fillBox(2, 64, -1, 2, 64, 1, CellType.SOLID);
+        grid.setCell(1, 64, 0, CellType.WATER);
+        grid.setCell(1, 64, -1, CellType.SOLID);
+        grid.setCell(1, 64, 1, CellType.SOLID);
+        grid.setCell(1, 66, 0, CellType.SOLID); // blocks headroom at (x, y+2, z)
+
+        PathResult blocked = AStarPathfinder.findPath(
+                grid,
+                new NodePos(1, 64, 0),
+                new NodePos(2, 65, 0),
+                new PathOptions(256, 0.2, false, false, 3),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertFalse(blocked.found());
+
+        grid.setCell(1, 66, 0, CellType.OPEN);
+        PathResult allowed = AStarPathfinder.findPath(
+                grid,
+                new NodePos(1, 64, 0),
+                new NodePos(2, 65, 0),
+                new PathOptions(256, 0.2, false, false, 3),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertTrue(allowed.found());
+        assertTrue(allowed.steps().stream().anyMatch(s -> s.action() == StepAction.SWIM && s.pos().equals(new NodePos(2, 65, 0))));
+    }
+
+    @Test
+    void dropShaftRejectsHazardLandingAndMidDropSnag() {
+        InMemoryGrid hazardLanding = new InMemoryGrid(62);
+        hazardLanding.fillBox(0, 63, -2, 0, 65, 2, CellType.SOLID);
+        hazardLanding.fillBox(1, 63, -1, 1, 67, -1, CellType.SOLID);
+        hazardLanding.fillBox(1, 63, 1, 1, 67, 1, CellType.SOLID);
+        hazardLanding.setCell(1, 63, 0, CellType.HAZARD);
+
+        PathResult noHazardDrop = AStarPathfinder.findPath(
+                hazardLanding,
+                new NodePos(0, 66, 0),
+                new NodePos(1, 64, 0),
+                new PathOptions(256, 0.2, false, false, 3),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertFalse(noHazardDrop.found());
+
+        InMemoryGrid slabDrop = new InMemoryGrid(62);
+        slabDrop.fillBox(0, 63, 0, 0, 65, 0, CellType.SOLID);
+        slabDrop.setCell(1, 64, 0, CellType.PARTIAL_STEP);
+
+        PathResult landOnSlab = AStarPathfinder.findPath(
+                slabDrop,
+                new NodePos(0, 66, 0),
+                new NodePos(1, 64, 0),
+                new PathOptions(256, 0.2, false, false, 3),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertTrue(landOnSlab.found());
+        assertTrue(landOnSlab.steps().stream().anyMatch(s -> s.action() == StepAction.DROP && s.pos().equals(new NodePos(1, 64, 0))));
+    }
 }

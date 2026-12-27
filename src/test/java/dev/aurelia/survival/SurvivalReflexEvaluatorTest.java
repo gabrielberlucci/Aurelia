@@ -69,7 +69,7 @@ class SurvivalReflexEvaluatorTest {
 
         var drowning = new SurvivalReflexEvaluator.SurvivalSnapshot(
                 true,
-                false, false, false,
+                false, false, false, true,
                 90, 300,
                 18.0f, 20.0f,
                 10, 14, 0.30f,
@@ -85,7 +85,7 @@ class SurvivalReflexEvaluatorTest {
 
         var safeAir = new SurvivalReflexEvaluator.SurvivalSnapshot(
                 true,
-                false, false, false,
+                false, false, false, true,
                 91, 300,
                 20.0f, 20.0f,
                 20, 14, 0.30f,
@@ -98,6 +98,41 @@ class SurvivalReflexEvaluatorTest {
         );
         assertEquals(SurvivalReflexEvaluator.ReflexType.NONE,
                 SurvivalReflexEvaluator.evaluate(safeAir).type());
+    }
+
+    @Test
+    void lowAirOnDryLandDoesNotTriggerDrowningEscape() {
+        var dryLowAir = new SurvivalReflexEvaluator.SurvivalSnapshot(
+                true,
+                false, false, false, false,
+                20, 300,
+                20.0f, 20.0f,
+                20, 14, 0.30f,
+                false, false,
+                false, false, false,
+                false, false,
+                true,
+                false, false,
+                false, false
+        );
+        assertEquals(SurvivalReflexEvaluator.ReflexType.NONE,
+                SurvivalReflexEvaluator.evaluate(dryLowAir).type());
+
+        var dryZeroAir = new SurvivalReflexEvaluator.SurvivalSnapshot(
+                true,
+                false, false, false, false,
+                0, 300,
+                20.0f, 20.0f,
+                20, 14, 0.30f,
+                false, false,
+                false, false, false,
+                false, false,
+                true,
+                false, false,
+                false, false
+        );
+        assertEquals(SurvivalReflexEvaluator.ReflexType.NONE,
+                SurvivalReflexEvaluator.evaluate(dryZeroAir).type());
     }
 
     @Test

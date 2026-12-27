@@ -76,7 +76,9 @@ public final class SurvivalReflexEvaluator {
         boolean wantFireRes = (s.inLava() || s.onFire()) && !s.hasFireResistanceEffect() && s.hasFireResistancePotion();
         boolean wantHealPotion = criticalHpForPotion && s.hasHealingPotion();
         boolean wantRegenPotion = criticalHpForPotion && !wantHealPotion && !s.hasRegenerationEffect() && s.hasRegenerationPotion();
-        boolean lowAir = s.maxAirSupply() > 0 && s.airSupply() <= (int) Math.ceil(s.maxAirSupply() * DROWNING_AIR_RATIO);
+        boolean lowAir = s.submergedInWater()
+                && s.maxAirSupply() > 0
+                && s.airSupply() <= (int) Math.ceil(s.maxAirSupply() * DROWNING_AIR_RATIO);
         boolean shouldRetreat = s.imminentCreeper() || (lowHp && s.hasHostileThreat());
 
         // 1. Lava escape (highest priority)
@@ -234,6 +236,7 @@ public final class SurvivalReflexEvaluator {
             boolean inLava,
             boolean onFire,
             boolean suffocating,
+            boolean submergedInWater,
             int airSupply,
             int maxAirSupply,
             float health,
@@ -254,6 +257,61 @@ public final class SurvivalReflexEvaluator {
             boolean combatActive,
             boolean currentlyEating
     ) {
+        /**
+         * Backwards-compatible overload inferring submersion from reduced air supply.
+         */
+        public SurvivalSnapshot(
+                boolean enabled,
+                boolean inLava,
+                boolean onFire,
+                boolean suffocating,
+                int airSupply,
+                int maxAirSupply,
+                float health,
+                float maxHealth,
+                int foodLevel,
+                int eatHungerThreshold,
+                float retreatHealthRatio,
+                boolean hasFireResistanceEffect,
+                boolean hasRegenerationEffect,
+                boolean hasFireResistancePotion,
+                boolean hasHealingPotion,
+                boolean hasRegenerationPotion,
+                boolean hasTotemInInventory,
+                boolean hasTotemInOffhand,
+                boolean hasEdibleFood,
+                boolean hasHostileThreat,
+                boolean imminentCreeper,
+                boolean combatActive,
+                boolean currentlyEating
+        ) {
+            this(
+                    enabled,
+                    inLava,
+                    onFire,
+                    suffocating,
+                    maxAirSupply > 0 && airSupply < maxAirSupply,
+                    airSupply,
+                    maxAirSupply,
+                    health,
+                    maxHealth,
+                    foodLevel,
+                    eatHungerThreshold,
+                    retreatHealthRatio,
+                    hasFireResistanceEffect,
+                    hasRegenerationEffect,
+                    hasFireResistancePotion,
+                    hasHealingPotion,
+                    hasRegenerationPotion,
+                    hasTotemInInventory,
+                    hasTotemInOffhand,
+                    hasEdibleFood,
+                    hasHostileThreat,
+                    imminentCreeper,
+                    combatActive,
+                    currentlyEating
+            );
+        }
     }
 
     public record ReflexDecision(

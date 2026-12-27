@@ -35,6 +35,9 @@ public final class AStarPathfinder {
     private static final double PILLAR_PLACE_COST = 4.0;
     private static final double WATER_MOVE_COST = 1.6;
     private static final double CLIMB_COST = 1.3;
+    private static final double OPEN_DOOR_EXTRA_COST = 0.5;
+    private static final double PARTIAL_STEP_UP_COST = 1.15;
+    private static final double FULL_JUMP_UP_COST = 1.35;
 
     private AStarPathfinder() {
     }
@@ -95,7 +98,13 @@ public final class AStarPathfinder {
                 if (closed.contains(t.target)) {
                     continue;
                 }
-                double tentativeG = current.gCost + t.cost;
+                double nodePenalty = opts.nodePenalties().getOrDefault(t.target, 0.0);
+                boolean isEndpoint = t.target.equals(start) || t.target.equals(goal);
+                if (!isEndpoint && Double.isInfinite(nodePenalty) && nodePenalty > 0.0) {
+                    continue;
+                }
+                double extraPenalty = isEndpoint ? 0.0 : Math.max(0.0, nodePenalty);
+                double tentativeG = current.gCost + t.cost + extraPenalty;
                 SearchNode existing = bestNodes.get(t.target);
                 if (existing != null && tentativeG >= existing.gCost) {
                     continue;
@@ -104,7 +113,7 @@ public final class AStarPathfinder {
                 SearchNode next = new SearchNode(
                         t.target,
                         current,
-                        new PathStep(t.target, t.action, t.blocksToBreak, t.blockToPlace),
+                        new PathStep(t.target, t.action, t.blocksToBreak, t.blockToPlace, t.doorToOpen),
                         tentativeG,
                         tentativeG + h
                 );
@@ -154,27 +163,27 @@ public final class AStarPathfinder {
                 CellType destFeet = grid.cellAt(nx, y, nz);
                 StepAction action = destFeet == CellType.WATER ? StepAction.SWIM : StepAction.WALK;
                 double cost = destFeet == CellType.WATER ? SQRT_2 * WATER_MOVE_COST : SQRT_2;
-                out.add(new Transition(new NodePos(nx, y, nz), action, cost, List.of(), null));
+                out.add(new Transition(new NodePos(nx, y, nz), action, cost, List.of(), null, null));
             }
         }
 
         // 3. Vertical swimming (up / down inside water)
         if (inWater) {
             if (isPassableBody(grid, x, y + 1, z, false)) {
-                out.add(new Transition(new NodePos(x, y + 1, z), StepAction.SWIM, WATER_MOVE_COST, List.of(), null));
+                out.add(new Transition(new NodePos(x, y + 1, z), StepAction.SWIM, WATER_MOVE_COST, List.of(), null, null));
             }
             if (grid.cellAt(x, y - 1, z) == CellType.WATER && isPassableSingle(grid, x, y, z, false)) {
-                out.add(new Transition(new NodePos(x, y - 1, z), StepAction.SWIM, WATER_MOVE_COST, List.of(), null));
+                out.add(new Transition(new NodePos(x, y - 1, z), StepAction.SWIM, WATER_MOVE_COST, List.of(), null, null));
             }
         }
 
         // 4. Vertical climbing on ladders/vines/scaffolding
         if (onClimbable) {
             if (isPassableBody(grid, x, y + 1, z, false)) {
-                out.add(new Transition(new NodePos(x, y + 1, z), StepAction.CLIMB, CLIMB_COST, List.of(), null));
+                out.add(new Transition(new NodePos(x, y + 1, z), StepAction.CLIMB, CLIMB_COST, List.of(), null, null));
             }
             if (isPassableBody(grid, x, y - 1, z, false)) {
-                out.add(new Transition(new NodePos(x, y - 1, z), StepAction.CLIMB, CLIMB_COST, List.of(), null));
+                out.add(new Transition(new NodePos(x, y - 1, z), StepAction.CLIMB, CLIMB_COST, List.of(), null, null));
             }
         }
 
@@ -192,7 +201,8 @@ public final class AStarPathfinder {
                         StepAction.PILLAR_UP,
                         PILLAR_PLACE_COST,
                         List.of(),
-                        new NodePos(x, y, z)
+                        new NodePos(x, y, z),
+                        null
                 ));
             }
 
@@ -207,6 +217,7 @@ public final class AStarPathfinder {
                         StepAction.BREAK_AND_WALK,
                         1.2 + grid.breakCost(x, y - 1, z),
                         List.of(new NodePos(x, y - 1, z)),
+                        null,
                         null
                 ));
             }
@@ -237,31 +248,46 @@ public final class AStarPathfinder {
         if (isPassableBody(grid, nx, y, nz, allowPortalHere)) {
             CellType destFeet = grid.cellAt(nx, y, nz);
             if (destFeet == CellType.PORTAL && allowPortalHere) {
-                out.add(new Transition(new NodePos(nx, y, nz), StepAction.ENTER_PORTAL, 1.0, List.of(), null));
+                out.add(new Transition(new NodePos(nx, y, nz), StepAction.ENTER_PORTAL, 1.0, List.of(), null, null));
                 return;
             }
             if (hasSupportOrWater(grid, nx, y, nz)) {
                 StepAction action = destFeet == CellType.WATER ? StepAction.SWIM : StepAction.WALK;
                 double cost = destFeet == CellType.WATER ? WATER_MOVE_COST : 1.0;
-                out.add(new Transition(new NodePos(nx, y, nz), action, cost, List.of(), null));
+                out.add(new Transition(new NodePos(nx, y, nz), action, cost, List.of(), null, null));
             } else {
-                // B. Safe drop down (up to maxSafeDrop, or deeper into water)
+                // B. Safe drop down (up to maxSafeDrop, or deeper into water) with full shaft clearance
                 int maxSearchDrop = Math.max(opts.maxSafeDrop(), 8);
                 for (int drop = 1; drop <= maxSearchDrop; drop++) {
                     int dy = y - drop;
                     CellType cell = grid.cellAt(nx, dy, nz);
-                    if (cell == CellType.HAZARD || cell == CellType.SOLID) {
+                    if (cell == CellType.HAZARD
+                            || cell == CellType.SOLID
+                            || cell == CellType.TALL_SOLID
+                            || cell == CellType.DOOR_CLOSED) {
+                        break;
+                    }
+                    if (!isPassableSingle(grid, nx, dy, nz, false)
+                            || !isPassableSingle(grid, nx, dy + 1, nz, false)) {
                         break;
                     }
                     if (cell == CellType.WATER) {
                         // Water cushions any fall
-                        if (isPassableSingle(grid, nx, dy + 1, nz, false)) {
-                            out.add(new Transition(new NodePos(nx, dy, nz), StepAction.DROP, 1.0 + drop * 0.4, List.of(), null));
+                        out.add(new Transition(new NodePos(nx, dy, nz), StepAction.DROP, 1.0 + drop * 0.4, List.of(), null, null));
+                        break;
+                    }
+                    if (cell == CellType.PARTIAL_STEP) {
+                        if (drop <= opts.maxSafeDrop() && isPassableSingle(grid, nx, dy + 2, nz, false)) {
+                            out.add(new Transition(new NodePos(nx, dy, nz), StepAction.DROP, 1.0 + drop * 0.35, List.of(), null, null));
                         }
                         break;
                     }
-                    if (drop <= opts.maxSafeDrop() && isSolidSupport(grid.cellAt(nx, dy - 1, nz))) {
-                        out.add(new Transition(new NodePos(nx, dy, nz), StepAction.DROP, 1.0 + drop * 0.35, List.of(), null));
+                    CellType below = grid.cellAt(nx, dy - 1, nz);
+                    if (below == CellType.TALL_SOLID || below == CellType.HAZARD) {
+                        break;
+                    }
+                    if (drop <= opts.maxSafeDrop() && isSolidSupport(below)) {
+                        out.add(new Transition(new NodePos(nx, dy, nz), StepAction.DROP, 1.0 + drop * 0.35, List.of(), null, null));
                         break;
                     }
                 }
@@ -276,10 +302,23 @@ public final class AStarPathfinder {
                             StepAction.BRIDGE_AND_WALK,
                             BRIDGE_PLACE_COST,
                             List.of(),
-                            new NodePos(nx, y - 1, nz)
+                            new NodePos(nx, y - 1, nz),
+                            null
                     ));
                 }
             }
+        } else if (hasClosedDoorTransition(grid, nx, y, nz)) {
+            NodePos doorTarget = grid.cellAt(nx, y, nz) == CellType.DOOR_CLOSED
+                    ? new NodePos(nx, y, nz)
+                    : new NodePos(nx, y + 1, nz);
+            out.add(new Transition(
+                    new NodePos(nx, y, nz),
+                    StepAction.OPEN_DOOR,
+                    1.0 + OPEN_DOOR_EXTRA_COST,
+                    List.of(),
+                    null,
+                    doorTarget
+            ));
         } else if (opts.destructive() && hasSupportOrWater(grid, nx, y, nz)) {
             // D. Destructive break-and-walk through obstructing solid block(s) at feet and/or head
             List<NodePos> toBreak = collectBreakableBlocks(grid, safety, nx, y, nz, nx, y + 1, nz);
@@ -293,21 +332,27 @@ public final class AStarPathfinder {
                         StepAction.BREAK_AND_WALK,
                         1.0 + breakPenalty,
                         toBreak,
+                        null,
                         null
                 ));
             }
         }
 
         // E. Step-up (dy = +1)
-        if ((isSolidSupport(grid.cellAt(x, y - 1, z)) || inWater || onClimbable)
-                && isPassableSingle(grid, x, y + 2, z, false)
+        boolean onPartialStep = grid.cellAt(x, y, z) == CellType.PARTIAL_STEP;
+        boolean hasOriginHeadroom = (!inWater || isPassableSingle(grid, x, y + 1, z, false))
+                && isPassableSingle(grid, x, y + 2, z, false);
+        if ((isSolidSupport(grid.cellAt(x, y - 1, z)) || onPartialStep || inWater || onClimbable)
+                && hasOriginHeadroom
                 && isPassableBody(grid, nx, y + 1, nz, false)
                 && hasSupportOrWater(grid, nx, y + 1, nz)) {
             StepAction action = inWater ? StepAction.SWIM : StepAction.JUMP_UP;
-            double cost = inWater ? WATER_MOVE_COST + 0.5 : 1.35;
-            out.add(new Transition(new NodePos(nx, y + 1, nz), action, cost, List.of(), null));
+            double cost = inWater
+                    ? WATER_MOVE_COST + 0.5
+                    : (onPartialStep ? PARTIAL_STEP_UP_COST : FULL_JUMP_UP_COST);
+            out.add(new Transition(new NodePos(nx, y + 1, nz), action, cost, List.of(), null, null));
         } else if (opts.destructive()
-                && (isSolidSupport(grid.cellAt(x, y - 1, z)) || inWater)
+                && (isSolidSupport(grid.cellAt(x, y - 1, z)) || onPartialStep || inWater)
                 && hasSupportOrWater(grid, nx, y + 1, nz)) {
             // Destructive step-up (e.g., staircase mining)
             List<NodePos> toBreak = collectBreakableBlocks(grid, safety, x, y + 2, z, nx, y + 1, nz, nx, y + 2, nz);
@@ -321,6 +366,7 @@ public final class AStarPathfinder {
                         StepAction.BREAK_AND_WALK,
                         1.4 + breakPenalty,
                         toBreak,
+                        null,
                         null
                 ));
             }
@@ -347,22 +393,56 @@ public final class AStarPathfinder {
         return toBreak;
     }
 
+    private static boolean hasClosedDoorTransition(PathGrid grid, int nx, int y, int nz) {
+        boolean doorAtFeet = grid.cellAt(nx, y, nz) == CellType.DOOR_CLOSED;
+        boolean doorAtHead = grid.cellAt(nx, y + 1, nz) == CellType.DOOR_CLOSED;
+        if (!doorAtFeet && !doorAtHead) {
+            return false;
+        }
+        if (!doorAtFeet && !isPassableSingle(grid, nx, y, nz, false)) {
+            return false;
+        }
+        if (!doorAtHead && !isPassableSingle(grid, nx, y + 1, nz, false)) {
+            return false;
+        }
+        if (!hasSupportOrWater(grid, nx, y, nz)) {
+            return false;
+        }
+        if (doorAtFeet && !grid.canInteractDoor(nx, y, nz)) {
+            return false;
+        }
+        if (doorAtHead && !grid.canInteractDoor(nx, y + 1, nz)) {
+            return false;
+        }
+        return true;
+    }
+
     private static boolean isPassableBody(PathGrid grid, int x, int y, int z, boolean allowPortal) {
-        return isPassableSingle(grid, x, y, z, allowPortal) && isPassableSingle(grid, x, y + 1, z, allowPortal);
+        CellType feet = grid.cellAt(x, y, z);
+        if (!isPassableSingle(grid, x, y, z, allowPortal)) {
+            return false;
+        }
+        if (!isPassableSingle(grid, x, y + 1, z, allowPortal)) {
+            return false;
+        }
+        if (feet == CellType.PARTIAL_STEP && !isPassableSingle(grid, x, y + 2, z, allowPortal)) {
+            return false;
+        }
+        return true;
     }
 
     private static boolean isPassableSingle(PathGrid grid, int x, int y, int z, boolean allowPortal) {
         CellType type = grid.cellAt(x, y, z);
         return switch (type) {
-            case OPEN, WATER, CLIMBABLE -> true;
+            case OPEN, WATER, CLIMBABLE, PARTIAL_STEP -> true;
             case PORTAL -> allowPortal;
-            case SOLID, HAZARD -> false;
+            case SOLID, TALL_SOLID, DOOR_CLOSED, HAZARD -> false;
         };
     }
 
     private static boolean hasSupportOrWater(PathGrid grid, int x, int y, int z) {
         CellType feet = grid.cellAt(x, y, z);
-        if (feet == CellType.WATER || feet == CellType.CLIMBABLE) {
+        if (feet == CellType.WATER || feet == CellType.CLIMBABLE || feet == CellType.PARTIAL_STEP) {
             return true;
         }
         return isSolidSupport(grid.cellAt(x, y - 1, z));
@@ -403,6 +483,7 @@ public final class AStarPathfinder {
         DROP,
         SWIM,
         CLIMB,
+        OPEN_DOOR,
         BREAK_AND_WALK,
         BRIDGE_AND_WALK,
         PILLAR_UP,
@@ -413,8 +494,12 @@ public final class AStarPathfinder {
             NodePos pos,
             StepAction action,
             List<NodePos> blocksToBreak,
-            NodePos blockToPlace
+            NodePos blockToPlace,
+            NodePos doorToOpen
     ) {
+        public PathStep(NodePos pos, StepAction action, List<NodePos> blocksToBreak, NodePos blockToPlace) {
+            this(pos, action, blocksToBreak, blockToPlace, null);
+        }
     }
 
     public record PathOptions(
@@ -422,10 +507,25 @@ public final class AStarPathfinder {
             double tolerance,
             boolean destructive,
             boolean allowBridge,
-            int maxSafeDrop
+            int maxSafeDrop,
+            Map<NodePos, Double> nodePenalties
     ) {
+        public PathOptions {
+            nodePenalties = nodePenalties != null ? Map.copyOf(nodePenalties) : Map.of();
+        }
+
+        public PathOptions(
+                int maxNodes,
+                double tolerance,
+                boolean destructive,
+                boolean allowBridge,
+                int maxSafeDrop
+        ) {
+            this(maxNodes, tolerance, destructive, allowBridge, maxSafeDrop, Map.of());
+        }
+
         public static PathOptions defaults() {
-            return new PathOptions(2048, 1.5, false, false, 3);
+            return new PathOptions(2048, 1.5, false, false, 3, Map.of());
         }
     }
 
@@ -443,7 +543,8 @@ public final class AStarPathfinder {
             StepAction action,
             double cost,
             List<NodePos> blocksToBreak,
-            NodePos blockToPlace
+            NodePos blockToPlace,
+            NodePos doorToOpen
     ) {
     }
 

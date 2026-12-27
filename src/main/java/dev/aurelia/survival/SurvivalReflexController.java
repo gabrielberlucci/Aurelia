@@ -246,11 +246,14 @@ public final class SurvivalReflexController {
                 allowEmergencyRareFood
         );
 
+        boolean submergedInWater = companion.isUnderWater() || companion.isEyeInFluid(FluidTags.WATER);
+
         SurvivalReflexEvaluator.SurvivalSnapshot snapshot = new SurvivalReflexEvaluator.SurvivalSnapshot(
                 true,
                 inLava,
                 onFire,
                 suffocating,
+                submergedInWater,
                 companion.getAirSupply(),
                 companion.getMaxAirSupply(),
                 health,

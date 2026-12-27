@@ -39,13 +39,24 @@ public interface PathGrid {
         return type == CellType.OPEN || type == CellType.WATER;
     }
 
+    /**
+     * Returns {@code true} if a closed hand-openable door or fence gate at {@code (x, y, z)}
+     * may be interacted with (e.g. permitted by {@code SafetyGuard} {@code INTERACT}).
+     */
+    default boolean canInteractDoor(int x, int y, int z) {
+        return true;
+    }
+
     enum CellType {
         OPEN,
         SOLID,
         WATER,
         CLIMBABLE,
         HAZARD,
-        PORTAL
+        PORTAL,
+        PARTIAL_STEP,
+        DOOR_CLOSED,
+        TALL_SOLID
     }
 
     /**
@@ -83,6 +94,7 @@ public interface PathGrid {
 
         private final Map<NodePos, CellType> cells = new HashMap<>();
         private final Set<NodePos> unbreakable = new HashSet<>();
+        private final Set<NodePos> deniedDoors = new HashSet<>();
         private final int defaultFloorY;
 
         public InMemoryGrid(int defaultFloorY) {
@@ -108,6 +120,16 @@ public interface PathGrid {
         public InMemoryGrid markUnbreakable(int x, int y, int z) {
             unbreakable.add(new NodePos(x, y, z));
             return this;
+        }
+
+        public InMemoryGrid denyDoorInteract(int x, int y, int z) {
+            deniedDoors.add(new NodePos(x, y, z));
+            return this;
+        }
+
+        @Override
+        public boolean canInteractDoor(int x, int y, int z) {
+            return !deniedDoors.contains(new NodePos(x, y, z));
         }
 
         @Override

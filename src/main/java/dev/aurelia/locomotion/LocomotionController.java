@@ -12,6 +12,7 @@ import dev.aurelia.provider.FlightHierarchy;
 import dev.aurelia.provider.FlightProvider;
 import dev.aurelia.safety.SafetyGuard;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
@@ -24,13 +25,23 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.vehicle.AbstractMinecart;
 import net.minecraft.world.entity.vehicle.Boat;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.IntSupplier;
@@ -45,6 +56,12 @@ public final class LocomotionController {
     private static final double STUCK_MIN_PROGRESS = 0.25;
     private static final int MAX_REPLANS = 5;
     private static final int MAX_STEP_TICKS = 80;
+    private static final double FAILED_STEP_FIRST_PENALTY = 25.0;
+    private static final double DOOR_INTERACT_REACH = 3.5;
+    private static final int MAX_DOOR_OPEN_ATTEMPTS = 2;
+    private static final int DOOR_OPEN_COOLDOWN_TICKS = 6;
+    private static final double WATER_EXIT_COLLISION_VY = 0.36;
+    private static final double WATER_EXIT_VY = 0.22;
     static final double REPLAN_RESET_DISTANCE_SQ = 2.5 * 2.5;
     static final int FLIGHT_STUCK_CHECK_TICKS = 40;
     static final double FLIGHT_PROGRESS_MIN_MOVE = 1.5;
@@ -81,9 +98,13 @@ public final class LocomotionController {
     private BlockPos breakingPos;
     private float breakProgress = 0.0f;
 
-    @Nullable
-    private Vec3 lastProgressCheckPos;
-    private int ticksSinceProgressCheck = 0;
+    private final GroundProgressTracker groundProgress = new GroundProgressTracker();
+    private final PartialPathGuard partialPathGuard = new PartialPathGuard();
+    private final Map<NodePos, Double> failedStepPenalties = new HashMap<>();
+    private final Map<NodePos, Integer> failedStepCounts = new HashMap<>();
+    private final Map<NodePos, Integer> doorOpenAttempts = new HashMap<>();
+    private int doorOpenCooldownTicks = 0;
+    private boolean rescueNudgeActive = false;
 
     @Nullable
     private ReplanEvent pendingReplanEvent;
@@ -126,8 +147,13 @@ public final class LocomotionController {
         this.ticksOnCurrentStep = 0;
         this.breakingPos = null;
         this.breakProgress = 0.0f;
-        this.lastProgressCheckPos = null;
-        this.ticksSinceProgressCheck = 0;
+        this.groundProgress.reset();
+        this.partialPathGuard.reset();
+        this.failedStepPenalties.clear();
+        this.failedStepCounts.clear();
+        this.doorOpenAttempts.clear();
+        this.doorOpenCooldownTicks = 0;
+        this.rescueNudgeActive = false;
         this.pendingReplanEvent = null;
         this.lastReplanCode = null;
         this.lastReplanMessage = null;
@@ -158,6 +184,13 @@ public final class LocomotionController {
             this.stepIndex = 0;
             if (distSq > REPLAN_RESET_DISTANCE_SQ) {
                 this.replans = 0;
+                this.groundProgress.reset();
+                this.partialPathGuard.reset();
+                this.failedStepPenalties.clear();
+                this.failedStepCounts.clear();
+                this.doorOpenAttempts.clear();
+                this.doorOpenCooldownTicks = 0;
+                this.rescueNudgeActive = false;
             }
         }
     }
@@ -339,6 +372,22 @@ public final class LocomotionController {
                 String reason = plan.failureReason() != null ? plan.failureReason() : "no_path_found";
                 return TickOutcome.failed("path_unreachable", "Could not find safe path to target (" + reason + ")");
             }
+            if (plan.found()) {
+                partialPathGuard.reset();
+            } else if (plan.partial() && !plan.steps().isEmpty()) {
+                PathStep last = plan.steps().get(plan.steps().size() - 1);
+                double dx = (last.pos().x() + 0.5) - goal.x;
+                double dy = last.pos().y() - goal.y;
+                double dz = (last.pos().z() + 0.5) - goal.z;
+                double endGoalDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                PartialPathGuard.PartialDecision partialCheck = partialPathGuard.recordPartialSegment(
+                        last.pos().x() + 0.5, last.pos().y(), last.pos().z() + 0.5, endGoalDist
+                );
+                if (!partialCheck.allowed()) {
+                    stop(player);
+                    return TickOutcome.failed(partialCheck.reasonCode(), partialCheck.message());
+                }
+            }
             currentPath = plan.steps();
             currentPathPartial = plan.partial();
             stepIndex = 0;
@@ -353,6 +402,14 @@ public final class LocomotionController {
         // 4. Execute current path step
         PathStep step = currentPath.get(stepIndex);
         ticksOnCurrentStep++;
+
+        // Handle closed door / fence gate interaction before entering step
+        if (step.action() == StepAction.OPEN_DOOR || step.doorToOpen() != null) {
+            TickOutcome doorOutcome = tickOpenDoor(player, step);
+            if (doorOutcome != null) {
+                return doorOutcome;
+            }
+        }
 
         // Handle destructive block breaks required before entering step
         if (!step.blocksToBreak().isEmpty()) {
@@ -375,7 +432,7 @@ public final class LocomotionController {
                 var scaff = new FlightHierarchy.ScaffoldingFlightProvider(safetyGuard);
                 boolean placed = scaff.tryPlaceDisposableBlock(player, placePos, confirmationId);
                 if (!placed) {
-                    return handleReplanOrFail(player, "bridge_place_failed", "Failed to place bridge/pillar block safely");
+                    return handleReplanOrFail(player, "bridge_place_failed", "Failed to place bridge/pillar block safely", step.pos());
                 }
             }
         }
@@ -383,10 +440,16 @@ public final class LocomotionController {
         Vec3 waypoint = new Vec3(step.pos().x() + 0.5, step.pos().y(), step.pos().z() + 0.5);
         double horizDist = Math.hypot(waypoint.x - player.getX(), waypoint.z - player.getZ());
         double dy = waypoint.y - player.getY();
+        boolean tightArrival = step.action() == StepAction.DROP
+                || step.action() == StepAction.JUMP_UP
+                || isPartialStepAt(player.serverLevel(), step.pos());
+        double arriveHoriz = tightArrival ? 0.45 : 0.55;
+        double arriveDy = tightArrival ? 0.55 : 0.85;
 
-        if (horizDist <= 0.55 && Math.abs(dy) <= 0.85) {
+        if (horizDist <= arriveHoriz && Math.abs(dy) <= arriveDy) {
             stepIndex++;
             ticksOnCurrentStep = 0;
+            rescueNudgeActive = false;
             if (stepIndex >= currentPath.size() && !currentPathPartial) {
                 if (player.position().distanceTo(goal) <= tolerance) {
                     stop(player);
@@ -404,32 +467,61 @@ public final class LocomotionController {
 
         steerDirectly(player, waypoint, wantJump, isClimb);
 
-        // 5. Stuck detection and automatic replanning
-        ticksSinceProgressCheck++;
-        if (ticksSinceProgressCheck >= STUCK_CHECK_INTERVAL_TICKS || ticksOnCurrentStep > MAX_STEP_TICKS) {
-            ticksSinceProgressCheck = 0;
-            Vec3 currentPos = player.position();
-            boolean stuck = (lastProgressCheckPos != null && currentPos.distanceTo(lastProgressCheckPos) < STUCK_MIN_PROGRESS)
-                    || ticksOnCurrentStep > MAX_STEP_TICKS;
-            lastProgressCheckPos = currentPos;
-            if (stuck) {
-                return handleReplanOrFail(player, "stuck", "Companion became stuck while moving toward target");
-            }
+        // 5. Goal-progress stuck detection and varied automatic replanning
+        boolean busyWithBlock = breakingPos != null || doorOpenCooldownTicks > 0;
+        boolean groundStuck = groundProgress.recordTick(
+                player.getX(), player.getZ(), distToGoal, busyWithBlock
+        );
+        if (groundStuck || ticksOnCurrentStep > MAX_STEP_TICKS) {
+            groundProgress.reset(player.getX(), player.getZ(), distToGoal);
+            return handleReplanOrFail(
+                    player,
+                    "stuck",
+                    "Companion became stuck while moving toward target",
+                    step.pos()
+            );
         }
 
         return TickOutcome.moving();
     }
 
-    private TickOutcome handleReplanOrFail(SyntheticPlayer player, String code, String message) {
+    private TickOutcome handleReplanOrFail(
+            SyntheticPlayer player,
+            String code,
+            String message,
+            @Nullable NodePos failedNode
+    ) {
         replans++;
         lastReplanCode = code;
         lastReplanMessage = message;
         clearBreakProgress(player);
         if (replans <= MAX_REPLANS) {
             pendingReplanEvent = new ReplanEvent(code, message, replans, MAX_REPLANS);
+
+            // First stuck attempt on a ledge/partial block or water edge: bounded rescue nudge before penalizing
+            if ("stuck".equals(code)
+                    && replans == 1
+                    && !rescueNudgeActive
+                    && currentPath != null
+                    && stepIndex < currentPath.size()
+                    && tryLedgeOrWaterRescueNudge(player, currentPath.get(stepIndex))) {
+                rescueNudgeActive = true;
+                ticksOnCurrentStep = 0;
+                groundProgress.reset(player.getX(), player.getZ(), player.position().distanceTo(goal));
+                return TickOutcome.moving();
+            }
+
+            rescueNudgeActive = false;
+            if (failedNode != null) {
+                int fails = failedStepCounts.merge(failedNode, 1, Integer::sum);
+                double penalty = fails >= 2 ? Double.POSITIVE_INFINITY : FAILED_STEP_FIRST_PENALTY;
+                failedStepPenalties.put(failedNode, penalty);
+            }
+
             currentPath = null;
             stepIndex = 0;
             ticksOnCurrentStep = 0;
+            groundProgress.reset();
             // Small jump nudge on first stuck attempt to clear lips/carpets
             if (player.onGround()) {
                 player.setJumping(true);
@@ -448,6 +540,121 @@ public final class LocomotionController {
         }
         stop(player);
         return TickOutcome.failed(code, message);
+    }
+
+    private boolean tryLedgeOrWaterRescueNudge(SyntheticPlayer player, PathStep activeStep) {
+        ServerLevel level = player.serverLevel();
+        boolean nearWater = player.isInWater();
+        boolean onPartial = isPartialStepAt(level, new NodePos(
+                player.blockPosition().getX(), player.blockPosition().getY(), player.blockPosition().getZ()
+        ));
+        boolean ledgeStep = activeStep.action() == StepAction.JUMP_UP
+                || activeStep.action() == StepAction.DROP
+                || isPartialStepAt(level, activeStep.pos());
+        if (!nearWater && !onPartial && !ledgeStep) {
+            return false;
+        }
+        double targetX = activeStep.pos().x() + 0.5;
+        double targetZ = activeStep.pos().z() + 0.5;
+        double dx = targetX - player.getX();
+        double dz = targetZ - player.getZ();
+        double horiz = Math.max(1.0e-3, Math.hypot(dx, dz));
+        double vx = Mth.clamp((dx / horiz) * 0.22, -0.22, 0.22);
+        double vz = Mth.clamp((dz / horiz) * 0.22, -0.22, 0.22);
+        double vy = nearWater ? WATER_EXIT_COLLISION_VY : 0.42;
+        player.setDeltaMovement(vx, vy, vz);
+        player.setJumping(true);
+        player.hasImpulse = true;
+        return true;
+    }
+
+    @Nullable
+    private TickOutcome tickOpenDoor(SyntheticPlayer player, PathStep step) {
+        NodePos targetNode = step.doorToOpen() != null ? step.doorToOpen() : step.pos();
+        ServerLevel level = player.serverLevel();
+        BlockPos doorPos = new BlockPos(targetNode.x(), targetNode.y(), targetNode.z());
+        BlockState state = level.getBlockState(doorPos);
+        if (state.getBlock() instanceof DoorBlock && state.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER) {
+            doorPos = doorPos.below();
+            state = level.getBlockState(doorPos);
+        }
+
+        boolean isClosedDoor = state.getBlock() instanceof DoorBlock door
+                && door.type().canOpenByHand()
+                && !state.getValue(DoorBlock.OPEN);
+        boolean isClosedGate = state.getBlock() instanceof FenceGateBlock
+                && !state.getValue(FenceGateBlock.OPEN);
+        if (!isClosedDoor && !isClosedGate) {
+            doorOpenAttempts.remove(targetNode);
+            doorOpenCooldownTicks = 0;
+            return null;
+        }
+
+        if (player.getEyePosition().distanceTo(Vec3.atCenterOf(doorPos)) > DOOR_INTERACT_REACH) {
+            // Walk closer until within interaction reach
+            return null;
+        }
+
+        player.zza = 0.0f;
+        player.xxa = 0.0f;
+        player.setJumping(false);
+        facePoint(player, Vec3.atCenterOf(doorPos));
+
+        if (doorOpenCooldownTicks > 0) {
+            doorOpenCooldownTicks--;
+            return TickOutcome.moving();
+        }
+
+        String dim = level.dimension().location().toString();
+        String blockId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+        SafetyGuard.SafetyDecision decision = safetyGuard.evaluateBlock(
+                SafetyGuard.BlockOperation.INTERACT,
+                dim,
+                doorPos.getX(),
+                doorPos.getY(),
+                doorPos.getZ(),
+                blockId,
+                level.getBlockEntity(doorPos) != null,
+                confirmationId
+        );
+        if (!decision.allowed()) {
+            doorOpenAttempts.remove(targetNode);
+            failedStepPenalties.put(step.pos(), Double.POSITIVE_INFINITY);
+            return handleReplanOrFail(player, "door_open_failed", decision.reason(), step.pos());
+        }
+
+        BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(doorPos), Direction.UP, doorPos, false);
+        state.useWithoutItem(level, player, hit);
+        player.swing(InteractionHand.MAIN_HAND);
+
+        BlockState after = level.getBlockState(doorPos);
+        boolean stillClosed = (after.getBlock() instanceof DoorBlock && !after.getValue(DoorBlock.OPEN))
+                || (after.getBlock() instanceof FenceGateBlock && !after.getValue(FenceGateBlock.OPEN));
+        if (stillClosed) {
+            int attempts = doorOpenAttempts.merge(targetNode, 1, Integer::sum);
+            if (attempts >= MAX_DOOR_OPEN_ATTEMPTS) {
+                doorOpenAttempts.remove(targetNode);
+                return handleReplanOrFail(
+                        player,
+                        "door_open_failed",
+                        "Could not open door/gate at " + doorPos.toShortString(),
+                        step.pos()
+                );
+            }
+            doorOpenCooldownTicks = DOOR_OPEN_COOLDOWN_TICKS;
+            return TickOutcome.moving();
+        }
+
+        doorOpenAttempts.remove(targetNode);
+        return null;
+    }
+
+    private boolean isPartialStepAt(ServerLevel level, NodePos pos) {
+        BlockPos bp = new BlockPos(pos.x(), pos.y(), pos.z());
+        if (!level.isLoaded(bp)) {
+            return false;
+        }
+        return MinecraftPathGrid.classifyState(level, bp, level.getBlockState(bp)) == CellType.PARTIAL_STEP;
     }
 
     @Nullable
@@ -499,7 +706,7 @@ public final class LocomotionController {
                 boolean destroyed = player.gameMode.destroyBlock(pos);
                 clearBreakProgress(player);
                 if (!destroyed) {
-                    return handleReplanOrFail(player, "block_break_failed", "Could not break obstructing block at " + pos.toShortString());
+                    return handleReplanOrFail(player, "block_break_failed", "Could not break obstructing block at " + pos.toShortString(), step.pos());
                 }
             }
             return TickOutcome.moving();
@@ -602,12 +809,18 @@ public final class LocomotionController {
 
         if (player.isInWater()) {
             double dy = waypoint.y - player.getY();
+            boolean exitingBank = dy > 0.15;
             player.setJumping(dy > -0.2);
             Vec3 currentVel = player.getDeltaMovement();
-            double vx = Mth.clamp((waypoint.x - player.getX()) * 0.18, -0.18, 0.18);
-            double vz = Mth.clamp((waypoint.z - player.getZ()) * 0.18, -0.18, 0.18);
-            double vy = dy > 0.25 ? 0.12 : (dy < -0.5 ? -0.10 : 0.04);
-            player.setDeltaMovement(currentVel.x * 0.5 + vx, vy, currentVel.z * 0.5 + vz);
+            double vx = Mth.clamp((waypoint.x - player.getX()) * 0.20, -0.20, 0.20);
+            double vz = Mth.clamp((waypoint.z - player.getZ()) * 0.20, -0.20, 0.20);
+            double vy;
+            if (exitingBank) {
+                vy = player.horizontalCollision ? WATER_EXIT_COLLISION_VY : WATER_EXIT_VY;
+            } else {
+                vy = dy < -0.5 ? -0.10 : 0.04;
+            }
+            player.setDeltaMovement(currentVel.x * 0.45 + vx, vy, currentVel.z * 0.45 + vz);
         } else if (isClimb && player.onClimbable()) {
             double dy = waypoint.y - player.getY();
             player.setJumping(dy > 0.0);
@@ -627,9 +840,10 @@ public final class LocomotionController {
                 Math.max(1.0, tolerance),
                 destructive,
                 destructive && hasDisposable,
-                3
+                3,
+                failedStepPenalties
         );
-        MinecraftPathGrid grid = new MinecraftPathGrid(level);
+        MinecraftPathGrid grid = new MinecraftPathGrid(level, safetyGuard, dim, confirmationId);
         SafetyPredicate safetyPredicate = (x, y, z, isBreak) -> {
             BlockPos pos = new BlockPos(x, y, z);
             BlockState state = level.getBlockState(pos);
@@ -737,10 +951,17 @@ public final class LocomotionController {
     private static final class MinecraftPathGrid implements PathGrid {
 
         private final ServerLevel level;
+        private final SafetyGuard safetyGuard;
+        private final String dimension;
+        @Nullable
+        private final String confirmationId;
         private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 
-        MinecraftPathGrid(ServerLevel level) {
+        MinecraftPathGrid(ServerLevel level, SafetyGuard safetyGuard, String dimension, @Nullable String confirmationId) {
             this.level = level;
+            this.safetyGuard = safetyGuard;
+            this.dimension = dimension;
+            this.confirmationId = confirmationId;
         }
 
         @Override
@@ -752,26 +973,67 @@ public final class LocomotionController {
             if (!level.isLoaded(cursor)) {
                 return CellType.SOLID;
             }
+            return classifyState(level, cursor, level.getBlockState(cursor));
+        }
+
+        static CellType classifyState(ServerLevel level, BlockPos pos, BlockState state) {
+            boolean isPortal = state.is(Blocks.NETHER_PORTAL) || state.is(Blocks.END_PORTAL);
+            boolean hazard = isHazard(state);
+            boolean climbable = state.is(BlockTags.CLIMBABLE);
+            boolean isFluid = !state.getFluidState().isEmpty();
+            boolean isLava = isFluid
+                    && (state.getFluidState().is(Fluids.LAVA) || state.getFluidState().is(Fluids.FLOWING_LAVA));
+            Block block = state.getBlock();
+            boolean isDoor = block instanceof DoorBlock;
+            boolean doorOpen = isDoor && state.getValue(DoorBlock.OPEN);
+            boolean doorHandOpenable = isDoor && ((DoorBlock) block).type().canOpenByHand();
+            boolean isFenceGate = block instanceof FenceGateBlock;
+            boolean gateOpen = isFenceGate && state.getValue(FenceGateBlock.OPEN);
+
+            double collisionMaxY;
+            if (block instanceof StairBlock && state.getValue(StairBlock.HALF) == Half.BOTTOM) {
+                collisionMaxY = 0.5;
+            } else {
+                VoxelShape shape = state.getCollisionShape(level, pos);
+                collisionMaxY = shape.isEmpty() ? 0.0 : shape.max(Direction.Axis.Y);
+            }
+
+            return BlockGeometryClassifier.classify(
+                    isPortal,
+                    hazard,
+                    climbable,
+                    isFluid,
+                    isLava,
+                    isDoor,
+                    doorOpen,
+                    doorHandOpenable,
+                    isFenceGate,
+                    gateOpen,
+                    collisionMaxY
+            );
+        }
+
+        @Override
+        public boolean canInteractDoor(int x, int y, int z) {
+            if (y < level.getMinBuildHeight() || y >= level.getMaxBuildHeight()) {
+                return false;
+            }
+            cursor.set(x, y, z);
+            if (!level.isLoaded(cursor)) {
+                return false;
+            }
             BlockState state = level.getBlockState(cursor);
-            if (state.is(Blocks.NETHER_PORTAL) || state.is(Blocks.END_PORTAL)) {
-                return CellType.PORTAL;
-            }
-            if (isHazard(state)) {
-                return CellType.HAZARD;
-            }
-            if (state.is(BlockTags.CLIMBABLE)) {
-                return CellType.CLIMBABLE;
-            }
-            if (!state.getFluidState().isEmpty()) {
-                if (state.getFluidState().is(Fluids.LAVA) || state.getFluidState().is(Fluids.FLOWING_LAVA)) {
-                    return CellType.HAZARD;
-                }
-                return CellType.WATER;
-            }
-            if (state.getCollisionShape(level, cursor).isEmpty()) {
-                return CellType.OPEN;
-            }
-            return CellType.SOLID;
+            String blockId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+            return safetyGuard.evaluateBlock(
+                    SafetyGuard.BlockOperation.INTERACT,
+                    dimension,
+                    x,
+                    y,
+                    z,
+                    blockId,
+                    level.getBlockEntity(cursor) != null,
+                    confirmationId
+            ).allowed();
         }
 
         @Override
