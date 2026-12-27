@@ -3,7 +3,7 @@ type: milestone
 title: "m14: Player Framebuffer Vision & Open-Source v1.0 Polish"
 phase: "5"
 description: Add POST /vision/capture_player_view with optional client framebuffer capture, HUD indicator/hotkey, open-source contributor docs, and OpenAPI 1.0.0
-status: planned
+status: done
 ---
 
 # m14-player-vision-and-oss-polish - client framebuffer vision and open-source v1.0 polish

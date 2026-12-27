@@ -16,6 +16,11 @@ public final class AureliaClientConfig {
     public static final ModConfigSpec.BooleanValue SHOW_GHOST_PREVIEW;
     public static final ModConfigSpec.DoubleValue GHOST_PREVIEW_OPACITY;
     public static final ModConfigSpec.IntValue GHOST_PREVIEW_MAX_RENDER_BLOCKS;
+    public static final ModConfigSpec.BooleanValue ALLOW_VISION_CAPTURE;
+    public static final ModConfigSpec.BooleanValue SHOW_VISION_INDICATOR;
+    public static final ModConfigSpec.ConfigValue<String> VISION_HOTKEY_FORMAT;
+    public static final ModConfigSpec.IntValue VISION_HOTKEY_MAX_WIDTH;
+    public static final ModConfigSpec.IntValue VISION_HOTKEY_MAX_HEIGHT;
 
     public static final ModConfigSpec SPEC;
 
@@ -45,6 +50,26 @@ public final class AureliaClientConfig {
         GHOST_PREVIEW_MAX_RENDER_BLOCKS = BUILDER
                 .comment("Maximum number of ghost preview blocks rendered per frame for smooth FPS.")
                 .defineInRange("ghostPreviewMaxRenderBlocks", 1500, 100, 8000);
+
+        ALLOW_VISION_CAPTURE = BUILDER
+                .comment("Privacy toggle: allow the server to request on-demand single frames from your Minecraft framebuffer via POST /vision/capture_player_view.")
+                .define("allowVisionCapture", true);
+
+        SHOW_VISION_INDICATOR = BUILDER
+                .comment("Show a subtle transient HUD indicator whenever a frame is captured or shared with Muse.")
+                .define("showVisionIndicator", true);
+
+        VISION_HOTKEY_FORMAT = BUILDER
+                .comment("Default image format for the optional manual share hotkey ('jpeg' or 'png').")
+                .define("visionHotkeyFormat", "jpeg");
+
+        VISION_HOTKEY_MAX_WIDTH = BUILDER
+                .comment("Maximum capture width in pixels for the optional manual share hotkey (128 to 1280).")
+                .defineInRange("visionHotkeyMaxWidth", 640, 128, 1280);
+
+        VISION_HOTKEY_MAX_HEIGHT = BUILDER
+                .comment("Maximum capture height in pixels for the optional manual share hotkey (128 to 720).")
+                .defineInRange("visionHotkeyMaxHeight", 360, 128, 720);
 
         BUILDER.pop();
 

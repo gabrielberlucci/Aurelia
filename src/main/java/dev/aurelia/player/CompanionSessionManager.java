@@ -29,6 +29,10 @@ import dev.aurelia.locomotion.WorldScanner;
 import dev.aurelia.memory.WorldMemoryStore;
 import dev.aurelia.network.AureliaPayloads;
 import dev.aurelia.network.IdentitySyncPayload;
+import dev.aurelia.network.VisionCaptureRequestPayload;
+import dev.aurelia.network.VisionCaptureResponsePayload;
+import dev.aurelia.vision.VisionCaptureCoordinator;
+import dev.aurelia.vision.VisionCaptureSpec;
 import dev.aurelia.provider.FlightHierarchy;
 import dev.aurelia.provider.NativeTeleportProvider;
 import dev.aurelia.provider.SkillTreeRegistry;
@@ -101,6 +105,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
@@ -160,6 +165,15 @@ public final class CompanionSessionManager {
     private final DoubleSupplier combatSpellMinManaRatioSupplier;
     private final DoubleSupplier jetpackLandingReserveRatioSupplier;
     private final BooleanSupplier requireConfirmationForEndgameUpgradesSupplier;
+    private final VisionCaptureCoordinator visionCaptureCoordinator = new VisionCaptureCoordinator();
+    private final BooleanSupplier visionEnabledSupplier;
+    private final IntSupplier visionDefaultMaxWidthSupplier;
+    private final IntSupplier visionDefaultMaxHeightSupplier;
+    private final IntSupplier visionMaxEncodedBytesSupplier;
+    private final IntSupplier visionCaptureTimeoutMsSupplier;
+    private final IntSupplier visionMinCooldownMsSupplier;
+    @Nullable
+    private volatile Boolean visionRuntimeOverride;
 
     @Nullable
     private SyntheticPlayer activePlayer;
@@ -375,6 +389,75 @@ public final class CompanionSessionManager {
             DoubleSupplier jetpackLandingReserveRatioSupplier,
             BooleanSupplier requireConfirmationForEndgameUpgradesSupplier
     ) {
+        this(
+                server, identityStore, bridgeState, adapterRegistry, skillsDirectory,
+                schematicsDirectory, knowledgeServiceSupplier,
+                maxChunkRadiusSupplier, nearbyScanRadiusSupplier, bedSearchRadiusSupplier,
+                destructiveDefaultSupplier, confirmationTimeoutSupplier, rareItemsSupplier,
+                maxPathNodesSupplier, maxScanRadiusSupplier, survivalEnabledSupplier,
+                autoCombatSupplier, eatHungerThresholdSupplier, retreatHealthRatioSupplier,
+                combatRadiusSupplier, preferNewFoodsSupplier, idleSnapshotSecondsSupplier,
+                snapshotCooldownSecondsSupplier, maxOpportunitiesSupplier,
+                skillsEnabledSupplier, skillsInstructionsPerTickSupplier,
+                skillsMaxTotalInstructionsSupplier, skillsDefaultMaxTicksSupplier,
+                skillsMaxTraceStepsSupplier, skillsMaxChatMessagesSupplier,
+                builderEnabledSupplier, builderMaxBlocksSupplier,
+                builderPlaceCooldownTicksSupplier, builderCheckpointEveryBlocksSupplier,
+                builderRequirePreviewConfirmationSupplier, builderRestockMaxDistanceSupplier,
+                storageNetworkScanRadiusSupplier, combatSpellMinManaRatioSupplier,
+                jetpackLandingReserveRatioSupplier, requireConfirmationForEndgameUpgradesSupplier,
+                () -> true, () -> 640, () -> 360, () -> 524288, () -> 5000, () -> 1000
+        );
+    }
+
+    public CompanionSessionManager(
+            MinecraftServer server,
+            IdentityStore identityStore,
+            BridgeState bridgeState,
+            AdapterRegistry adapterRegistry,
+            Path skillsDirectory,
+            Path schematicsDirectory,
+            Supplier<ModpackKnowledgeService> knowledgeServiceSupplier,
+            IntSupplier maxChunkRadiusSupplier,
+            IntSupplier nearbyScanRadiusSupplier,
+            IntSupplier bedSearchRadiusSupplier,
+            BooleanSupplier destructiveDefaultSupplier,
+            IntSupplier confirmationTimeoutSupplier,
+            Supplier<Set<String>> rareItemsSupplier,
+            IntSupplier maxPathNodesSupplier,
+            IntSupplier maxScanRadiusSupplier,
+            BooleanSupplier survivalEnabledSupplier,
+            BooleanSupplier autoCombatSupplier,
+            IntSupplier eatHungerThresholdSupplier,
+            DoubleSupplier retreatHealthRatioSupplier,
+            DoubleSupplier combatRadiusSupplier,
+            BooleanSupplier preferNewFoodsSupplier,
+            IntSupplier idleSnapshotSecondsSupplier,
+            IntSupplier snapshotCooldownSecondsSupplier,
+            IntSupplier maxOpportunitiesSupplier,
+            BooleanSupplier skillsEnabledSupplier,
+            IntSupplier skillsInstructionsPerTickSupplier,
+            LongSupplier skillsMaxTotalInstructionsSupplier,
+            IntSupplier skillsDefaultMaxTicksSupplier,
+            IntSupplier skillsMaxTraceStepsSupplier,
+            IntSupplier skillsMaxChatMessagesSupplier,
+            BooleanSupplier builderEnabledSupplier,
+            IntSupplier builderMaxBlocksSupplier,
+            IntSupplier builderPlaceCooldownTicksSupplier,
+            IntSupplier builderCheckpointEveryBlocksSupplier,
+            BooleanSupplier builderRequirePreviewConfirmationSupplier,
+            DoubleSupplier builderRestockMaxDistanceSupplier,
+            IntSupplier storageNetworkScanRadiusSupplier,
+            DoubleSupplier combatSpellMinManaRatioSupplier,
+            DoubleSupplier jetpackLandingReserveRatioSupplier,
+            BooleanSupplier requireConfirmationForEndgameUpgradesSupplier,
+            BooleanSupplier visionEnabledSupplier,
+            IntSupplier visionDefaultMaxWidthSupplier,
+            IntSupplier visionDefaultMaxHeightSupplier,
+            IntSupplier visionMaxEncodedBytesSupplier,
+            IntSupplier visionCaptureTimeoutMsSupplier,
+            IntSupplier visionMinCooldownMsSupplier
+    ) {
         this.server = Objects.requireNonNull(server, "server");
         this.identityStore = Objects.requireNonNull(identityStore, "identityStore");
         this.bridgeState = Objects.requireNonNull(bridgeState, "bridgeState");
@@ -388,6 +471,12 @@ public final class CompanionSessionManager {
         this.jetpackLandingReserveRatioSupplier = Objects.requireNonNull(jetpackLandingReserveRatioSupplier, "jetpackLandingReserveRatioSupplier");
         this.requireConfirmationForEndgameUpgradesSupplier = Objects.requireNonNull(
                 requireConfirmationForEndgameUpgradesSupplier, "requireConfirmationForEndgameUpgradesSupplier");
+        this.visionEnabledSupplier = Objects.requireNonNull(visionEnabledSupplier, "visionEnabledSupplier");
+        this.visionDefaultMaxWidthSupplier = Objects.requireNonNull(visionDefaultMaxWidthSupplier, "visionDefaultMaxWidthSupplier");
+        this.visionDefaultMaxHeightSupplier = Objects.requireNonNull(visionDefaultMaxHeightSupplier, "visionDefaultMaxHeightSupplier");
+        this.visionMaxEncodedBytesSupplier = Objects.requireNonNull(visionMaxEncodedBytesSupplier, "visionMaxEncodedBytesSupplier");
+        this.visionCaptureTimeoutMsSupplier = Objects.requireNonNull(visionCaptureTimeoutMsSupplier, "visionCaptureTimeoutMsSupplier");
+        this.visionMinCooldownMsSupplier = Objects.requireNonNull(visionMinCooldownMsSupplier, "visionMinCooldownMsSupplier");
         this.coopHandler = new CompanionCoopHandler(server, Objects.requireNonNull(bedSearchRadiusSupplier, "bedSearchRadiusSupplier"));
         this.confirmationManager = new ConfirmationManager(
                 bridgeState.eventQueue(),
@@ -619,6 +708,9 @@ public final class CompanionSessionManager {
         IdentityStore.IdentityProfile profile = identityStore.current();
 
         if (player == null) {
+            if ("server_stopping".equals(reason)) {
+                visionCaptureCoordinator.cancelAll("server_stopping", "Server is stopping");
+            }
             bridgeState.setCompanionOnline(false);
             return new BridgeState.SessionLeaveResult(
                     false,
@@ -640,6 +732,9 @@ public final class CompanionSessionManager {
         autonomyIdleTracker.resetAll();
         bridgeState.setLatestOpportunitySnapshot(null);
 
+        if ("server_stopping".equals(reason)) {
+            visionCaptureCoordinator.cancelAll("server_stopping", "Server is stopping");
+        }
         survivalReflexController.reset(player);
         combatController.reset(player);
         blueprintManager.flushOnShutdown(player);
@@ -694,6 +789,9 @@ public final class CompanionSessionManager {
      */
     public void onServerTick() {
         confirmationManager.tickExpiry();
+        if (server.getTickCount() % 20 == 0) {
+            visionCaptureCoordinator.pruneExpired();
+        }
         SyntheticPlayer player = activePlayer;
         if (player == null) {
             return;
@@ -764,6 +862,214 @@ public final class CompanionSessionManager {
         if (companion != null) {
             adapterRegistry.dispatchRealPlayerJoin(realPlayer, companion, server);
         }
+    }
+
+    public void onRealPlayerLoggedOut(ServerPlayer realPlayer) {
+        if (realPlayer == null || realPlayer instanceof SyntheticPlayer) {
+            return;
+        }
+        visionCaptureCoordinator.cancelForPlayer(realPlayer.getUUID());
+    }
+
+    public boolean isVisionEnabled() {
+        Boolean override = visionRuntimeOverride;
+        return override != null ? override : visionEnabledSupplier.getAsBoolean();
+    }
+
+    public void setVisionEnabled(boolean enabled) {
+        visionRuntimeOverride = enabled;
+        if (!enabled) {
+            visionCaptureCoordinator.cancelAll("vision_disabled_on_server", "Vision capture was disabled on server");
+        }
+    }
+
+    public Map<String, Object> visionStatusSummary() {
+        int visionCapableClients = 0;
+        if (server.getPlayerList() != null) {
+            for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                if (AureliaPayloads.hasVisionChannel(player)) {
+                    visionCapableClients++;
+                }
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("enabled", isVisionEnabled());
+        out.put("vision_capable_clients", visionCapableClients);
+        out.put("pending_captures", visionCaptureCoordinator.pendingCount());
+        out.put("cached_hotkey_shares", visionCaptureCoordinator.cachedHotkeyCount());
+        return out;
+    }
+
+    public CompletableFuture<Map<String, Object>> requestPlayerViewCapture(BridgeState.VisionCaptureRequest request) {
+        if (!isVisionEnabled()) {
+            return CompletableFuture.completedFuture(
+                    VisionCaptureCoordinator.VisionCaptureOutcome.error(
+                            false,
+                            "vision_disabled_on_server",
+                            "Player vision capture is disabled on this server ([vision].enabled = false or /muse vision disable)"
+                    ).toResponseMap()
+            );
+        }
+
+        VisionCaptureSpec spec;
+        try {
+            spec = VisionCaptureSpec.normalize(
+                    request.player(),
+                    request.maxWidth(),
+                    request.maxHeight(),
+                    request.format(),
+                    request.quality(),
+                    request.timeoutMs(),
+                    request.reason(),
+                    request.captureId(),
+                    request.useLatestShared(),
+                    visionDefaultMaxWidthSupplier.getAsInt(),
+                    visionDefaultMaxHeightSupplier.getAsInt(),
+                    visionCaptureTimeoutMsSupplier.getAsInt()
+            );
+        } catch (IllegalArgumentException e) {
+            return CompletableFuture.completedFuture(
+                    VisionCaptureCoordinator.VisionCaptureOutcome.error(
+                            true,
+                            "invalid_request",
+                            e.getMessage()
+                    ).toResponseMap()
+            );
+        }
+
+        if (spec.captureId() != null || spec.useLatestShared()) {
+            return CompletableFuture.completedFuture(
+                    visionCaptureCoordinator.lookupHotkeyCapture(spec.captureId(), spec.useLatestShared()).toResponseMap()
+            );
+        }
+
+        ServerPlayer target = selectVisionTargetPlayer(spec.player());
+        if (target == null) {
+            if (spec.player() != null) {
+                boolean existsWithoutChannel = findOnlineRealPlayer(spec.player()) != null;
+                if (existsWithoutChannel) {
+                    return CompletableFuture.completedFuture(
+                            VisionCaptureCoordinator.VisionCaptureOutcome.error(
+                                    false,
+                                    "no_vision_capable_client",
+                                    "Player '" + spec.player() + "' does not have the optional Aurelia client vision channel"
+                            ).toResponseMap()
+                    );
+                }
+                return CompletableFuture.completedFuture(
+                        VisionCaptureCoordinator.VisionCaptureOutcome.error(
+                                true,
+                                "player_not_found",
+                                "Online player '" + spec.player() + "' was not found"
+                        ).toResponseMap()
+                );
+            }
+            return CompletableFuture.completedFuture(
+                    VisionCaptureCoordinator.VisionCaptureOutcome.error(
+                            false,
+                            "no_vision_capable_client",
+                            "No online player with an Aurelia vision-capable client is connected"
+                    ).toResponseMap()
+            );
+        }
+
+        int maxBytes = Math.clamp(visionMaxEncodedBytesSupplier.getAsInt(), 65536, 1048576);
+        long minCooldownMs = Math.clamp(visionMinCooldownMsSupplier.getAsInt(), 250, 30000);
+        VisionCaptureCoordinator.BeginResult begin = visionCaptureCoordinator.beginCapture(
+                target.getUUID(),
+                target.getGameProfile().getName(),
+                spec,
+                maxBytes,
+                minCooldownMs
+        );
+        if (!begin.started()) {
+            return CompletableFuture.completedFuture(begin.immediateError().toResponseMap());
+        }
+
+        VisionCaptureRequestPayload payload = new VisionCaptureRequestPayload(
+                begin.requestId(),
+                spec.maxWidth(),
+                spec.maxHeight(),
+                spec.format(),
+                spec.quality(),
+                maxBytes,
+                spec.reason() == null ? "" : spec.reason()
+        );
+        AureliaPayloads.sendToRealPlayer(target, payload);
+        return begin.future().thenApply(VisionCaptureCoordinator.VisionCaptureOutcome::toResponseMap);
+    }
+
+    public void onVisionResponsePayload(ServerPlayer player, VisionCaptureResponsePayload payload) {
+        if (player == null || player instanceof SyntheticPlayer || payload == null) {
+            return;
+        }
+        int maxBytes = Math.clamp(visionMaxEncodedBytesSupplier.getAsInt(), 65536, 1048576);
+        Optional<VisionCaptureCoordinator.CompletedHotkeyCapture> shared = visionCaptureCoordinator.acceptResponseChunk(
+                player.getUUID(),
+                player.getGameProfile().getName(),
+                payload.requestId(),
+                payload.source(),
+                payload.chunkIndex(),
+                payload.totalChunks(),
+                payload.width(),
+                payload.height(),
+                payload.originalWidth(),
+                payload.originalHeight(),
+                payload.format(),
+                payload.errorCode(),
+                payload.errorMessage(),
+                payload.dataChunk(),
+                maxBytes
+        );
+        shared.ifPresent(capture -> bridgeState.eventQueue().publish("player_view_shared", capture.toEventPayload()));
+    }
+
+    @Nullable
+    private ServerPlayer findOnlineRealPlayer(String selector) {
+        if (server.getPlayerList() == null || selector == null || selector.isBlank()) {
+            return null;
+        }
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (player instanceof SyntheticPlayer) {
+                continue;
+            }
+            if (player.getGameProfile().getName().equalsIgnoreCase(selector)
+                    || player.getUUID().toString().equalsIgnoreCase(selector)) {
+                return player;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private ServerPlayer selectVisionTargetPlayer(@Nullable String selector) {
+        if (server.getPlayerList() == null) {
+            return null;
+        }
+        if (selector != null && !selector.isBlank()) {
+            ServerPlayer named = findOnlineRealPlayer(selector);
+            return (named != null && AureliaPayloads.hasVisionChannel(named)) ? named : null;
+        }
+
+        SyntheticPlayer companion = activePlayer();
+        ServerPlayer best = null;
+        double bestDistSq = Double.MAX_VALUE;
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (!AureliaPayloads.hasVisionChannel(player)) {
+                continue;
+            }
+            if (companion == null) {
+                return player;
+            }
+            double distSq = companion.level() == player.level()
+                    ? companion.distanceToSqr(player)
+                    : Double.MAX_VALUE - 1.0;
+            if (best == null || distSq < bestDistSq) {
+                best = player;
+                bestDistSq = distSq;
+            }
+        }
+        return best;
     }
 
     /**

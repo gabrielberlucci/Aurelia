@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 0.9.5
+  version: 1.0.0
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Funnel,
@@ -22,7 +22,8 @@ info:
     (irons_spellbooks, ars_nouveau) with storage_terminals memory and mana_by_provider,
     and Phase 5 (m13) SkillTreeProvider/SkillTreeRegistry with unspent perk opportunities
     plus Wave 2 tech, flight, and endgame adapters (ironjetpacks, mekanism, relics,
-    draconicevolution).
+    draconicevolution), and Phase 5 (m14) optional client framebuffer vision via
+    POST /vision/capture_player_view and v1.0.0 OSS release polish.
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -194,7 +195,7 @@ paths:
         safety_confirmation_requested, safety_confirmation_resolved, action_started, action_completed,
         action_failed, action_cancelled, survival_alert, survival_ate, survival_retreat, combat_engaged,
         combat_resolved, spell_cast, teleport_executed, container_transferred, quest_reward_claimed,
-        and opportunity_snapshot.
+        player_view_shared, and opportunity_snapshot.
       parameters:
         - name: since_id
           in: query
@@ -312,6 +313,35 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorldStateResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /vision/capture_player_view:
+    post:
+      operationId: capturePlayerView
+      summary: Capture an on-demand single frame from an Aurelia client's framebuffer
+      description: >
+        Requests a single downscaled JPEG or PNG screenshot from a connected player running the optional
+        Aurelia client module, or retrieves a recently hotkey-shared capture by `capture_id` /
+        `use_latest_shared`. Never blocks the Minecraft server thread. On dedicated servers without a
+        vision-capable client or when disabled by server/client config, degrades cleanly with HTTP 200
+        and `{ok: false, available, captured: false, code, message}`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VisionCaptureRequest"
+      responses:
+        "200":
+          description: Encoded player view capture or structured degradation payload.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VisionCaptureResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "503":
@@ -3953,3 +3983,96 @@ components:
         environment_diagnostics:
           type: object
           additionalProperties: true
+    VisionCaptureRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        player:
+          type: string
+          description: Optional online player username or UUID. Defaults to the nearest vision-capable real player.
+        max_width:
+          type: integer
+          minimum: 128
+          maximum: 1280
+          default: 640
+        max_height:
+          type: integer
+          minimum: 128
+          maximum: 720
+          default: 360
+        format:
+          type: string
+          enum: [jpeg, png]
+          default: jpeg
+        quality:
+          type: number
+          minimum: 0.3
+          maximum: 0.95
+          default: 0.75
+        timeout_ms:
+          type: integer
+          minimum: 1000
+          maximum: 15000
+          default: 5000
+        reason:
+          type: string
+          maxLength: 80
+          description: Optional short reason displayed on the player's subtle HUD capture indicator.
+        capture_id:
+          type: string
+          description: Optional capture ID emitted by a `player_view_shared` manual hotkey event.
+        use_latest_shared:
+          type: boolean
+          default: false
+          description: When true, returns the latest cached manual hotkey capture if still within TTL.
+    VisionCaptureResponse:
+      type: object
+      required:
+        - ok
+        - available
+        - captured
+      properties:
+        ok:
+          type: boolean
+        available:
+          type: boolean
+        captured:
+          type: boolean
+        code:
+          type: string
+          description: Structured degradation code when `ok` is false (e.g. `no_vision_capable_client`, `vision_disabled_on_server`, `vision_disabled_by_client`, `rate_limited`, `capture_timeout`, `capture_not_found`, `payload_too_large`, `player_disconnected`).
+        message:
+          type: string
+        request_id:
+          type: string
+        capture_id:
+          type: string
+        source:
+          type: string
+          enum: [api, hotkey]
+        player:
+          type: string
+        player_uuid:
+          type: string
+        width:
+          type: integer
+        height:
+          type: integer
+        original_width:
+          type: integer
+        original_height:
+          type: integer
+        format:
+          type: string
+          enum: [jpeg, png]
+        mime_type:
+          type: string
+        bytes:
+          type: integer
+        captured_at_ms:
+          type: integer
+          format: int64
+        reason:
+          type: string
+        image_base64:
+          type: string

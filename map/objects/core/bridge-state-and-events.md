@@ -5,7 +5,7 @@ description: Pure-Java shared runtime state, WorldOperations contract, and long-
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-26 (m11-blueprint-schematics-builder)
+verified: 2026-12-27 (m14-player-vision-and-oss-polish)
 entity: src/main/java/dev/aurelia/bridge/BridgeState.java
 ---
 
@@ -20,8 +20,8 @@ Keeping `BridgeState` and `EventQueue` free of Minecraft classes allows `BrainBr
 ## Shape
 
 - `BridgeState` holds atomic flags/refs: `autonomyMode` (`off`/`assist`/`partner`), `serverRunning`, `companionOnline`, `worldPaused`, `trustedMode`, `bindAddress`, `activeActionSummary`, `latestOpportunitySnapshot`, and `snapshotUnread` (`BridgeState.java:20-185`). Switching away from `partner` clears cached snapshots; toggling `trustedMode` re-applies `OpportunityPolicy` live.
-- Declares all request/result DTO records (including `/knowledge/*`, `QuestClaimRequest`, `SkillSaveRequest`, `SkillListRequest`, `SkillRunRequest`, `BuildBlueprintCreateRequest`, `BuildSchematicUploadRequest`, `BuildBomRequest`, `BuildPreviewRequest`, `BuildExecuteRequest`, and `skill_state` mutations) and the `WorldOperations` interface (including `/quests/*`, `/skills/*`, `/build/*`, and `buildOpportunitySnapshot`).
-- `EventQueue` maintains a bounded FIFO ring buffer (`DEFAULT_CAPACITY = 500`) with monotonic `nextEventId` and `ReentrantLock`/`Condition` wake-up for `waitForEvents(sinceId, timeout)` (`EventQueue.java:20-90`).
+- Declares all request/result DTO records (including `/knowledge/*`, `QuestClaimRequest`, `SkillSaveRequest`, `SkillListRequest`, `SkillRunRequest`, `BuildBlueprintCreateRequest`, `BuildSchematicUploadRequest`, `BuildBomRequest`, `BuildPreviewRequest`, `BuildExecuteRequest`, `VisionCaptureRequest`, and `skill_state` mutations) and the `WorldOperations` interface (including `/quests/*`, `/skills/*`, `/build/*`, async `CompletableFuture` `requestPlayerViewCapture`, and `buildOpportunitySnapshot`).
+- `EventQueue` maintains a bounded FIFO ring buffer (`DEFAULT_CAPACITY = 500`) with monotonic `nextEventId` and `ReentrantLock`/`Condition` wake-up for `waitForEvents(sinceId, timeout)` (`EventQueue.java:20-90`), carrying compact metadata events such as `player_view_shared` (no raw base64 payloads).
 
 Citations: `src/main/java/dev/aurelia/bridge/BridgeState.java:18-175`, `src/main/java/dev/aurelia/bridge/EventQueue.java:18-126`
 

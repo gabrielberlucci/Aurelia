@@ -5,7 +5,7 @@ description: Four-tier priority storage search and ingredient sourcing (inventor
 cluster: storage-memory
 universe: live
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-27 (m14-player-vision-and-oss-polish)
 entity: src/main/java/dev/aurelia/storage/UnifiedStorageService.java
 ---
 
@@ -20,7 +20,7 @@ Locking one canonical priority order (`inventory` -> `backpack` -> `network` -> 
 ## Shape
 
 - Maintains `CANONICAL_TIERS = ["inventory", "backpack", "network", "base_chest_map"]` (`UnifiedStorageService.java:43-55`).
-- Stores registered `StorageProvider` instances sorted by descending priority then ascending ID (`registerProvider`, `UnifiedStorageService.java:74-86`). Currently populated by `BackpacksAdapter` (`BACKPACK`) and `TravelersBackpackAdapter` (`BACKPACK`); `NETWORK` tier awaits Wave 2 `StorageNetworkAdapter` (`ghost`).
+- Stores registered `StorageProvider` instances sorted by descending priority then ascending ID (`registerProvider`, `UnifiedStorageService.java:74-86`). Populated by `BackpacksAdapter` (`BACKPACK`), `TravelersBackpackAdapter` (`BACKPACK`), and Wave 2 `NETWORK` adapters (`AE2`, `Refined Storage`, `Tom's Simple Storage`, `Integrated Dynamics`).
 - Queries `WorldMemoryStore` chests for the `base_chest_map` tier (`DEFAULT_LIMIT = 50`, `MAX_LIMIT = 200`, `DEFAULT_PULL_MAX_DISTANCE = 32.0`).
 
 Citations: `src/main/java/dev/aurelia/storage/UnifiedStorageService.java:42-110`

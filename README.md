@@ -1,0 +1,88 @@
+# Aurelia — Muse Companion Mod for Minecraft 1.21.1 (NeoForge)
+
+Open-source **Minecraft 1.21.1 (NeoForge)** companion mod that connects the in-JVM game engine to the **Muse app (`muse.ai`)** as a real co-op partner, designed to thrive inside heavy modpacks (reference target: **TNP Limitless 8**).
+
+- **Version:** `1.0.0` (OpenAPI `3.1.0` / schema version `1.0.0`, 46 REST endpoints)
+- **License:** [MIT](LICENSE)
+- **Architecture:** [_shared/decisions.md](_shared/decisions.md) · [_shared/api-contract.md](_shared/api-contract.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
+
+## Architecture (2-Layer Split)
+
+1. **Local Java Engine (20 ticks/s, inside the Minecraft JVM):** Runs a Carpet-style synthetic `ServerPlayer` with a fixed UUID, survival reflexes, attribute-aware combat + `SpellProvider`, 3D A* pathfinding, unified 4-tier storage, `mayPlace` upgrade introspection, async modpack knowledge indexer, sandboxed **Lua/Cobalt** skill runtime, Blueprint/Schematic builder with anti-crash checkpoints, and pluggable category-provider adapters.
+2. **Muse Cloud App (`muse.ai`):** Acts as the strategic brain, chat partner, researcher, architect, and skill author over an embedded zero-dependency **HTTP + OpenAPI + API Key** bridge (`BrainBridgeServer`) with long-polling (`GET /events/wait`).
+
+No intermediate local LLM is required.
+
+## Key Features
+
+- **Synthetic `ServerPlayer` Body & Co-op QoL:** Fixed UUID (`config/muse_identity.json`), dynamic username/skin (`PATCH /identity`), Lootr/Curios/Apotheosis compatibility, smart bed sleeping, item drop pickup, right-click inventory/backpack handoff, and optional Singleplayer anti-pause.
+- **Safety & Autonomy:** `SafetyGuard` enforces FTB Chunks claims, player-placed block protection, rare-item locks, and chat confirmations (`/muse confirm` / `/muse deny`). Autonomy modes (`off`, `assist`, `partner`) emit compact `OpportunitySnapshot` digests when idle.
+- **20 TPS Survival, Combat & Locomotion:** Hazard escape, auto-eat (with food-variety awareness), totem/potion retreat, real-attribute gear scoring, real-time combat spells, destructive-optional 3D A*, boats/mounts, Elytra, and `FlightHierarchy` (Creative -> Jetpack -> Elytra -> Scaffolding).
+- **Unified Storage & Knowledge:** 4-tier search (`inventory -> backpack -> network -> base_chest_map`), generic container `mayPlace` upgrade slot introspection, async `RecipeManager`/book/decorative block RGB+HSL palette indexer, and on-disk modpack-signature caching.
+- **Lua/Cobalt Skills & Blueprint Builder:** Sandboxed Lua 5.2 runtime on Cobalt with tick-slicing, static validation, structured step-trace failure diagnostics, global mod+version skill store, unified blueprint primitives + `.nbt`/`.litematic`/`.schem` support, BOM/palette remapping, optional 3D Ghost Preview, and crash-resumable checkpoints.
+- **Pluggable Mod Adapters (Wave 1 + Wave 2):** `ModList`-guarded adapters for FTB Teams/Chunks/Quests, Curios, Apotheosis, Sophisticated Backpacks, Traveler's Backpack, Corpse, Corail Tombstone, Waystones, AE2, Refined Storage, Tom's Simple Storage, Integrated Dynamics, Iron's Spells 'n Spellbooks, Ars Nouveau, Iron Jetpacks, Mekanism, Relics, and Draconic Evolution.
+- **Optional Player Framebuffer Vision (`POST /vision/capture_player_view`):** On-demand single-frame JPEG/PNG capture over optional NeoForge custom payloads with `NativeImage` immediate release, background daemon encoding, subtle auto-fading HUD indicator, optional unbound manual share hotkey, client privacy toggle (`allowVisionCapture`), and clean dedicated-server degradation.
+
+## Build & Install
+
+Requirements: **JDK 21**, **Minecraft 1.21.1**, **NeoForge 21.1.268+**.
+
+```bash
+./gradlew test build
+```
+
+Drop the built JAR (`build/libs/aurelia-1.0.0.jar`) into your server or Singleplayer `mods/` folder.
+
+- **Server-side core** works on dedicated servers and Singleplayer without requiring clients to install the mod.
+- **Optional client module** adds Singleplayer anti-pause, custom companion skins, overhead/HUD status, JEI/EMI + block tint enrichment, 3D Ghost Preview, and player framebuffer vision.
+
+## Configuration Highlights
+
+Generated on first boot under `config/`:
+
+- **`aurelia-common.toml`:**
+  - `[bridge]`: `enabled`, `host` (`127.0.0.1`), `port` (`8765`), auto-generated `apiKey` (256-bit hex), `requestTimeoutMs`.
+  - `[autonomy]`: `defaultMode` (`partner`), `idleSnapshotSeconds`, `snapshotCooldownSeconds`, `maxOpportunities`.
+  - `[safety]`: `destructivePathfinding`, `confirmationTimeoutSeconds`, `rareItems`.
+  - `[survival]`, `[locomotion]`, `[knowledge]`, `[skills]`, `[builder]`, `[adapters]`.
+  - `[vision]`: `enabled`, `defaultMaxWidth` (`640`), `defaultMaxHeight` (`360`), `maxEncodedBytes` (`524288`), `captureTimeoutMs` (`5000`), `minCooldownMs` (`1000`).
+- **`aurelia-client.toml`:**
+  - `antiPause`, `showOverheadStatus`, `showHudStatus`, `showGhostPreview`, `ghostPreviewOpacity`, `ghostPreviewMaxRenderBlocks`.
+  - `allowVisionCapture` (`true`), `showVisionIndicator` (`true`), `visionHotkeyFormat` (`"jpeg"`), `visionHotkeyMaxWidth`, `visionHotkeyMaxHeight`.
+
+## Connecting Muse via Tailscale Funnel
+
+1. Boot your world or dedicated server once so `aurelia-common.toml` generates your `apiKey`.
+2. Expose the local loopback bridge via Tailscale Funnel:
+   ```bash
+   tailscale funnel 8765
+   ```
+3. In the **Muse app (`muse.ai`)**, configure a Custom Connector:
+   - **OpenAPI Schema:** `https://<your-funnel-host>/openapi.yaml`
+   - **Auth Header:** `X-Muse-Api-Key: <apiKey from config/aurelia-common.toml>`
+4. Verify liveness with `GET https://<your-funnel-host>/health` (returns `mod_version: "1.0.0"`).
+
+## `/muse` Commands
+
+| Command | Description |
+|---|---|
+| `/muse status` | Bridge bind state, autonomy, trust, companion, vision status, action, and event count |
+| `/muse join` / `/muse leave` | Spawn or disconnect the synthetic companion |
+| `/muse tp` / `/muse unstuck` | Rescue teleport or relocate companion to a safe standing spot |
+| `/muse autonomy <off\|assist\|partner\|snapshot>` | Switch autonomy mode or inspect an `OpportunitySnapshot` |
+| `/muse trust [on\|off\|status]` | Toggle trusted mode (foreign claims stay protected) |
+| `/muse confirm [id]` / `/muse deny [id]` | Resolve pending safety confirmations |
+| `/muse vision [status\|enable\|disable]` | Inspect or toggle server-side vision capture (`enable`/`disable` require OP level 2) |
+| `/muse knowledge [status\|rebuild]` | Check or rebuild the async modpack knowledge index |
+| `/muse skills [list\|status\|stop]` | Inspect or stop sandboxed Lua skills |
+| `/muse build <status\|preview clear\|pause\|resume [id]\|cancel>` | Manage active blueprint builds and checkpoints |
+
+## Privacy & Safety
+
+- All REST endpoints except `GET /health` require `X-Muse-Api-Key`.
+- Vision capture is strictly **on-demand single frames** (no video streaming), off-loaded off the render thread, bounded in size and rate, shown via a subtle HUD indicator, and controllable by both server operators (`/muse vision disable`) and individual clients (`allowVisionCapture = false`).
+- Vanilla clients connect seamlessly because all custom payloads are registered on `.optional()` channels.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, code isolation rules, adapter authoring guidelines, and verification commands.

@@ -29,10 +29,15 @@ public final class CompanionHudOverlay {
             "companion_status"
     );
 
+    private static final long VISION_INDICATOR_DURATION_MS = 2500L;
+    private static final long VISION_INDICATOR_FADE_MS = 600L;
+
     @Nullable
     private static volatile UUID companionUuid;
     private static volatile boolean companionOnline = false;
     private static volatile String currentStatus = "";
+    private static volatile long visionIndicatorUntilMs = 0L;
+    private static volatile String visionIndicatorText = "";
 
     private CompanionHudOverlay() {
     }
@@ -43,10 +48,32 @@ public final class CompanionHudOverlay {
         currentStatus = payload.statusText();
     }
 
+    public static void notifyVisionCapture(String source, @Nullable String reason) {
+        if (!isVisionIndicatorEnabled()) {
+            return;
+        }
+        String text;
+        if ("hotkey".equalsIgnoreCase(source)) {
+            text = "Shared view with Muse";
+        } else if (reason != null && !reason.isBlank()) {
+            String trimmed = reason.trim();
+            if (trimmed.length() > 36) {
+                trimmed = trimmed.substring(0, 36) + "...";
+            }
+            text = "Muse viewed: " + trimmed;
+        } else {
+            text = "Muse viewed your screen";
+        }
+        visionIndicatorText = text;
+        visionIndicatorUntilMs = System.currentTimeMillis() + VISION_INDICATOR_DURATION_MS;
+    }
+
     public static void clear() {
         companionUuid = null;
         companionOnline = false;
         currentStatus = "";
+        visionIndicatorUntilMs = 0L;
+        visionIndicatorText = "";
     }
 
     public static void onRenderNameTag(RenderNameTagEvent event) {
@@ -73,20 +100,10 @@ public final class CompanionHudOverlay {
     }
 
     private static void renderHudBadge(GuiGraphics graphics, DeltaTracker deltaTracker) {
-        if (!companionOnline || !isHudEnabled()) {
-            return;
-        }
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft == null || minecraft.level == null || minecraft.options.hideGui) {
             return;
         }
-
-        String name = CompanionSkinCache.displayName();
-        if (name == null || name.isBlank()) {
-            name = "Muse";
-        }
-        String status = (currentStatus == null || currentStatus.isBlank()) ? "idle" : currentStatus;
-        String text = name + " \u00B7 " + status;
 
         Font font = minecraft.font;
         int x = 8;
@@ -94,20 +111,54 @@ public final class CompanionHudOverlay {
         int dotSize = 5;
         int padX = 6;
         int padY = 4;
-        int textWidth = font.width(text);
-        int boxWidth = padX + dotSize + 5 + textWidth + padX;
-        int boxHeight = font.lineHeight + padY * 2;
 
-        // Subtle translucent dark pill + thin border
-        graphics.fill(x, y, x + boxWidth, y + boxHeight, 0x8810141C);
-        graphics.fill(x, y, x + boxWidth, y + 1, 0x55FFFFFF);
+        if (companionOnline && isHudEnabled()) {
+            String name = CompanionSkinCache.displayName();
+            if (name == null || name.isBlank()) {
+                name = "Muse";
+            }
+            String status = (currentStatus == null || currentStatus.isBlank()) ? "idle" : currentStatus;
+            String text = name + " \u00B7 " + status;
 
-        int dotColor = pickAccentColor(status);
-        int dotX = x + padX;
-        int dotY = y + (boxHeight - dotSize) / 2;
-        graphics.fill(dotX, dotY, dotX + dotSize, dotY + dotSize, dotColor);
+            int textWidth = font.width(text);
+            int boxWidth = padX + dotSize + 5 + textWidth + padX;
+            int boxHeight = font.lineHeight + padY * 2;
 
-        graphics.drawString(font, text, dotX + dotSize + 5, y + padY, 0xFFE6ECF5, true);
+            // Subtle translucent dark pill + thin border
+            graphics.fill(x, y, x + boxWidth, y + boxHeight, 0x8810141C);
+            graphics.fill(x, y, x + boxWidth, y + 1, 0x55FFFFFF);
+
+            int dotColor = pickAccentColor(status);
+            int dotX = x + padX;
+            int dotY = y + (boxHeight - dotSize) / 2;
+            graphics.fill(dotX, dotY, dotX + dotSize, dotY + dotSize, dotColor);
+
+            graphics.drawString(font, text, dotX + dotSize + 5, y + padY, 0xFFE6ECF5, true);
+            y += boxHeight + 4;
+        }
+
+        long remainingMs = visionIndicatorUntilMs - System.currentTimeMillis();
+        if (remainingMs > 0 && isVisionIndicatorEnabled() && !visionIndicatorText.isEmpty()) {
+            float alpha = remainingMs < VISION_INDICATOR_FADE_MS
+                    ? Math.max(0f, remainingMs / (float) VISION_INDICATOR_FADE_MS)
+                    : 1f;
+            int bgAlpha = Math.round(0x99 * alpha);
+            int borderAlpha = Math.round(0x77 * alpha);
+            int textAlpha = Math.max(0x10, Math.round(0xFF * alpha));
+
+            String label = visionIndicatorText;
+            int textWidth = font.width(label);
+            int boxWidth = padX + dotSize + 5 + textWidth + padX;
+            int boxHeight = font.lineHeight + padY * 2;
+
+            graphics.fill(x, y, x + boxWidth, y + boxHeight, (bgAlpha << 24) | 0x101824);
+            graphics.fill(x, y, x + boxWidth, y + 1, (borderAlpha << 24) | 0x56CCF2);
+
+            int dotX = x + padX;
+            int dotY = y + (boxHeight - dotSize) / 2;
+            graphics.fill(dotX, dotY, dotX + dotSize, dotY + dotSize, (textAlpha << 24) | 0x56CCF2);
+            graphics.drawString(font, label, dotX + dotSize + 5, y + padY, (textAlpha << 24) | 0xE6ECF5, true);
+        }
     }
 
     private static int pickAccentColor(String status) {
@@ -135,6 +186,14 @@ public final class CompanionHudOverlay {
     private static boolean isHudEnabled() {
         try {
             return AureliaClientConfig.SHOW_HUD_STATUS.get();
+        } catch (IllegalStateException notLoadedYet) {
+            return true;
+        }
+    }
+
+    private static boolean isVisionIndicatorEnabled() {
+        try {
+            return AureliaClientConfig.SHOW_VISION_INDICATOR.get();
         } catch (IllegalStateException notLoadedYet) {
             return true;
         }

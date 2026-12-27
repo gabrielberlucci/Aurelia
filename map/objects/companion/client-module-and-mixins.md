@@ -5,7 +5,7 @@ description: Dist-isolated client entrypoint, optional S2C/C2S payloads, skin ca
 cluster: companion
 universe: live
 status: verified
-verified: 2026-12-26 (m11-blueprint-schematics-builder)
+verified: 2026-12-27 (m14-player-vision-and-oss-polish)
 entity: src/main/java/dev/aurelia/client/AureliaClientMod.java
 ---
 
@@ -19,15 +19,15 @@ Registering optional S2C channels (`event.registrar("1").optional()`) and decoup
 
 ## Shape
 
-- `AureliaClientMod` registers `AureliaClientConfig.SPEC`, installs `CompanionSkinCache`, `AntiPauseHandler`, `CompanionHudOverlay`, `ClientKnowledgeBridge`, and `GhostPreviewRenderer` (`RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS`) listeners, and clears client caches (including active ghost previews) on logout.
-- `AureliaPayloads` registers optional `playToClient` channels for `IdentitySyncPayload`, `StatusSyncPayload`, and `GhostPreviewPayload` (chunked gzipped translucent ghost block previews), plus optional `playToServer` channel `KnowledgeClientSyncPayload` (capped gzipped chunks for reflection-guarded EMI/JEI recipes and `BlockColors`/resource-pack tints), skipping `SyntheticPlayer` and clients lacking the channel.
+- `AureliaClientMod` registers `AureliaClientConfig.SPEC`, installs `CompanionSkinCache`, `AntiPauseHandler`, `CompanionHudOverlay` (including the transient vision capture pill), `ClientKnowledgeBridge`, `GhostPreviewRenderer` (`RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS`), and `ClientVisionCapture` (`RegisterKeyMappingsEvent` + `ClientTickEvent.Post`) listeners, and clears client caches (including active ghost previews and vision cooldowns) on logout.
+- `AureliaPayloads` registers optional `playToClient` channels for `IdentitySyncPayload`, `StatusSyncPayload`, `GhostPreviewPayload` (chunked gzipped translucent ghost block previews), and `VisionCaptureRequestPayload` (on-demand framebuffer capture), plus optional `playToServer` channels `KnowledgeClientSyncPayload` (capped gzipped chunks for reflection-guarded EMI/JEI recipes and `BlockColors`/resource-pack tints) and `VisionCaptureResponsePayload` (chunked JPEG/PNG frames or structured errors), skipping `SyntheticPlayer` and clients lacking the channel.
 - `aurelia.mixins.json` wires 1 common mixin (`SleepStatusMixin`: excludes awake `SyntheticPlayer` from blocking night skip, `SleepStatusMixin.java:17-41`) and 3 client mixins (`MinecraftAntiPauseMixin`, `AbstractClientPlayerSkinMixin`, `PlayerInfoSkinMixin`).
 
 Citations: `src/main/java/dev/aurelia/client/AureliaClientMod.java:20-50`, `src/main/java/dev/aurelia/network/AureliaPayloads.java:20-100`, `src/main/java/dev/aurelia/mixin/SleepStatusMixin.java:17-41`, `src/main/resources/aurelia.mixins.json:1-17`
 
 ## Connected to
 
-- **owns:** `CompanionSkinCache`, `CompanionHudOverlay`, `AntiPauseHandler`, `ClientKnowledgeBridge`, `GhostPreviewRenderer`, `IdentitySyncPayload`, `StatusSyncPayload`, `GhostPreviewPayload`, `KnowledgeClientSyncPayload`, 4 mixins
+- **owns:** `CompanionSkinCache`, `CompanionHudOverlay`, `AntiPauseHandler`, `ClientKnowledgeBridge`, `GhostPreviewRenderer`, `ClientVisionCapture`, `IdentitySyncPayload`, `StatusSyncPayload`, `GhostPreviewPayload`, `KnowledgeClientSyncPayload`, `VisionCaptureRequestPayload`, `VisionCaptureResponsePayload`, 4 mixins
 - **owned-by:** NeoForge client mod loader (`@Mod(value = "aurelia", dist = Dist.CLIENT)`) and Mixin subsystem
 - **joins:** [AureliaMod](../core/aurelia-mod.md) (`onRegisterPayloadHandlers`, `onClientPauseStateChanged`), [IdentityStore](identity-store.md), [Co-op Presence and Inventory UI](coop-and-inventory-ui.md)
 - **looks-like-but-is-not:** Dedicated-server core (`AureliaMod` must never import any `dev.aurelia.client.*` class)

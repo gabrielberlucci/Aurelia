@@ -33,22 +33,26 @@ public final class AureliaClientMod {
                 }
         );
         AureliaPayloads.registerGhostPreviewClientHandler(GhostPreviewRenderer::handlePayload);
+        AureliaPayloads.registerVisionClientHandler(ClientVisionCapture::handleRequest);
 
         modEventBus.addListener(CompanionHudOverlay::onRegisterGuiLayers);
+        modEventBus.addListener(ClientVisionCapture::onRegisterKeyMappings);
 
         NeoForge.EVENT_BUS.addListener(AntiPauseHandler::onClientPauseChangePost);
         NeoForge.EVENT_BUS.addListener(CompanionHudOverlay::onRenderNameTag);
         NeoForge.EVENT_BUS.addListener(ClientKnowledgeBridge::onClientLoggingIn);
         NeoForge.EVENT_BUS.addListener(GhostPreviewRenderer::onRenderLevelStage);
+        NeoForge.EVENT_BUS.addListener(ClientVisionCapture::onClientTickPost);
         NeoForge.EVENT_BUS.addListener(this::onClientLoggingOut);
 
-        LOGGER.info("Aurelia {} client module initialized (anti-pause, skin cache, status HUD, knowledge bridge, ghost preview)", AureliaMod.MOD_VERSION);
+        LOGGER.info("Aurelia {} client module initialized (anti-pause, skin cache, status HUD, knowledge bridge, ghost preview, player vision)", AureliaMod.MOD_VERSION);
     }
 
     private void onClientLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         AntiPauseHandler.onLoggingOut(event);
         ClientKnowledgeBridge.onClientLoggingOut(event);
         GhostPreviewRenderer.clear();
+        ClientVisionCapture.clear();
         CompanionSkinCache.clear();
         CompanionHudOverlay.clear();
     }

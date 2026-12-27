@@ -58,7 +58,17 @@ public final class MuseCommands {
         dispatcher.register(
                 Commands.literal("muse")
                         .then(Commands.literal("status")
-                                .executes(context -> executeStatus(context.getSource(), stateSupplier.get())))
+                                .executes(context -> executeStatus(context.getSource(), stateSupplier.get(), sessionSupplier.get())))
+                        .then(Commands.literal("vision")
+                                .executes(context -> executeVisionStatus(context.getSource(), sessionSupplier.get()))
+                                .then(Commands.literal("status")
+                                        .executes(context -> executeVisionStatus(context.getSource(), sessionSupplier.get())))
+                                .then(Commands.literal("enable")
+                                        .requires(src -> src.hasPermission(2))
+                                        .executes(context -> executeVisionToggle(context.getSource(), sessionSupplier.get(), true)))
+                                .then(Commands.literal("disable")
+                                        .requires(src -> src.hasPermission(2))
+                                        .executes(context -> executeVisionToggle(context.getSource(), sessionSupplier.get(), false))))
                         .then(Commands.literal("knowledge")
                                 .executes(context -> executeKnowledgeStatus(context.getSource(), knowledgeSupplier.get()))
                                 .then(Commands.literal("status")
@@ -145,7 +155,7 @@ public final class MuseCommands {
         );
     }
 
-    private static int executeStatus(CommandSourceStack source, BridgeState state) {
+    private static int executeStatus(CommandSourceStack source, BridgeState state, CompanionSessionManager session) {
         String bridgeStatus = state.isServerRunning() ? "online" : "offline";
         String companionStatus = state.isCompanionOnline() ? "online" : "offline";
         String trustStatus = state.isTrustedMode() ? "on" : "off";
@@ -154,17 +164,55 @@ public final class MuseCommands {
                 ? "idle"
                 : activeAction.get("type") + "(" + activeAction.get("id") + ":" + activeAction.get("status") + ")";
 
+        String visionText = "unknown";
+        if (session != null) {
+            Map<String, Object> vs = session.visionStatusSummary();
+            visionText = (Boolean.TRUE.equals(vs.get("enabled")) ? "on" : "off")
+                    + "(" + vs.get("vision_capable_clients") + " clients)";
+        }
+
         String message = String.format(
-                "[Aurelia] bridge=%s (%s) | autonomy=%s | trust=%s | companion=%s | action=%s | events=%d",
+                "[Aurelia] bridge=%s (%s) | autonomy=%s | trust=%s | companion=%s | vision=%s | action=%s | events=%d",
                 bridgeStatus,
                 state.bindAddress(),
                 state.autonomyMode().wireName(),
                 trustStatus,
                 companionStatus,
+                visionText,
                 actionText,
                 state.eventQueue().latestEventId()
         );
         source.sendSuccess(() -> Component.literal(message), false);
+        return 1;
+    }
+
+    private static int executeVisionStatus(CommandSourceStack source, CompanionSessionManager session) {
+        if (session == null) {
+            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            return 0;
+        }
+        Map<String, Object> vs = session.visionStatusSummary();
+        String message = String.format(
+                "[Aurelia] vision=%s | capable_clients=%s | pending=%s | cached_hotkey_shares=%s",
+                Boolean.TRUE.equals(vs.get("enabled")) ? "enabled" : "disabled",
+                vs.get("vision_capable_clients"),
+                vs.get("pending_captures"),
+                vs.get("cached_hotkey_shares")
+        );
+        source.sendSuccess(() -> Component.literal(message), false);
+        return 1;
+    }
+
+    private static int executeVisionToggle(CommandSourceStack source, CompanionSessionManager session, boolean enable) {
+        if (session == null) {
+            source.sendFailure(Component.literal("[Aurelia] Companion session manager is not ready."));
+            return 0;
+        }
+        session.setVisionEnabled(enable);
+        source.sendSuccess(
+                () -> Component.literal("[Aurelia] Player vision capture " + (enable ? "enabled" : "disabled") + " on server."),
+                true
+        );
         return 1;
     }
 

@@ -27,6 +27,8 @@ public final class AureliaPayloads {
     private static volatile Consumer<StatusSyncPayload> statusClientHandler;
     private static volatile Consumer<GhostPreviewPayload> ghostPreviewClientHandler;
     private static volatile BiConsumer<ServerPlayer, KnowledgeClientSyncPayload> knowledgeServerHandler;
+    private static volatile Consumer<VisionCaptureRequestPayload> visionClientHandler;
+    private static volatile BiConsumer<ServerPlayer, VisionCaptureResponsePayload> visionServerHandler;
 
     private AureliaPayloads() {
     }
@@ -59,6 +61,22 @@ public final class AureliaPayloads {
         knowledgeServerHandler = handler;
     }
 
+    /**
+     * Registers the optional dist-isolated client handler for {@link VisionCaptureRequestPayload}.
+     */
+    public static void registerVisionClientHandler(Consumer<VisionCaptureRequestPayload> handler) {
+        visionClientHandler = handler;
+    }
+
+    /**
+     * Registers the server-side receiver for optional C2S {@link VisionCaptureResponsePayload} chunks.
+     */
+    public static void registerVisionServerHandler(
+            BiConsumer<ServerPlayer, VisionCaptureResponsePayload> handler
+    ) {
+        visionServerHandler = handler;
+    }
+
     public static void onRegisterPayloadHandlers(RegisterPayloadHandlersEvent event) {
         PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION).optional();
         registrar.playToClient(
@@ -81,6 +99,36 @@ public final class AureliaPayloads {
                 KnowledgeClientSyncPayload.STREAM_CODEC,
                 AureliaPayloads::handleKnowledgeClientSync
         );
+        registrar.playToClient(
+                VisionCaptureRequestPayload.TYPE,
+                VisionCaptureRequestPayload.STREAM_CODEC,
+                AureliaPayloads::handleVisionCaptureRequest
+        );
+        registrar.playToServer(
+                VisionCaptureResponsePayload.TYPE,
+                VisionCaptureResponsePayload.STREAM_CODEC,
+                AureliaPayloads::handleVisionCaptureResponse
+        );
+    }
+
+    private static void handleVisionCaptureRequest(VisionCaptureRequestPayload payload, IPayloadContext context) {
+        Consumer<VisionCaptureRequestPayload> handler = visionClientHandler;
+        if (handler == null) {
+            return;
+        }
+        context.enqueueWork(() -> handler.accept(payload));
+    }
+
+    private static void handleVisionCaptureResponse(VisionCaptureResponsePayload payload, IPayloadContext context) {
+        BiConsumer<ServerPlayer, VisionCaptureResponsePayload> handler = visionServerHandler;
+        if (handler == null) {
+            return;
+        }
+        context.enqueueWork(() -> {
+            if (context.player() instanceof ServerPlayer serverPlayer && !(serverPlayer instanceof SyntheticPlayer)) {
+                handler.accept(serverPlayer, payload);
+            }
+        });
     }
 
     private static void handleKnowledgeClientSync(KnowledgeClientSyncPayload payload, IPayloadContext context) {
@@ -117,6 +165,20 @@ public final class AureliaPayloads {
             return;
         }
         context.enqueueWork(() -> handler.accept(payload));
+    }
+
+    /**
+     * Returns whether the given real player's client supports the optional vision capture channel.
+     */
+    public static boolean hasVisionChannel(ServerPlayer player) {
+        if (player == null || player instanceof SyntheticPlayer || player.connection == null) {
+            return false;
+        }
+        try {
+            return player.connection.hasChannel(VisionCaptureRequestPayload.TYPE);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     /**

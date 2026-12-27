@@ -49,7 +49,7 @@ class BrainBridgeServerTest {
     void setUp() throws Exception {
         client = HttpClient.newHttpClient();
         eventQueue = new EventQueue();
-        state = new BridgeState("0.1.0", BridgeState.AutonomyMode.PARTNER, eventQueue);
+        state = new BridgeState("1.0.0", BridgeState.AutonomyMode.PARTNER, eventQueue);
         executorCalls = new AtomicInteger(0);
         broadcastedChat = new ArrayList<>();
         currentUsername = "Muse";
@@ -603,6 +603,37 @@ class BrainBridgeServerTest {
                 }
                 return Map.of("ok", true, "count", 1, "checkpoints", List.of(Map.of("build_id", "bld-1", "status", "paused")));
             }
+
+            @Override
+            public CompletableFuture<Map<String, Object>> requestPlayerViewCapture(BridgeState.VisionCaptureRequest request) {
+                if ("Alice".equals(request.player())) {
+                    Map<String, Object> okMap = new java.util.LinkedHashMap<>();
+                    okMap.put("ok", true);
+                    okMap.put("available", true);
+                    okMap.put("captured", true);
+                    okMap.put("request_id", "vis-1");
+                    okMap.put("capture_id", "cap-1");
+                    okMap.put("source", "api");
+                    okMap.put("player", "Alice");
+                    okMap.put("width", 320);
+                    okMap.put("height", 180);
+                    okMap.put("format", request.format() != null ? request.format() : "jpeg");
+                    okMap.put("mime_type", "png".equals(request.format()) ? "image/png" : "image/jpeg");
+                    okMap.put("bytes", 4);
+                    okMap.put("image_base64", "AQIDBA==");
+                    return CompletableFuture.completedFuture(okMap);
+                }
+                if ("timeout_player".equals(request.player())) {
+                    return new CompletableFuture<>();
+                }
+                return CompletableFuture.completedFuture(Map.of(
+                        "ok", false,
+                        "available", false,
+                        "captured", false,
+                        "code", "no_vision_capable_client",
+                        "message", "No online player with an Aurelia vision-capable client is connected"
+                ));
+            }
         };
 
         server = new BrainBridgeServer("127.0.0.1", 0, API_KEY, state, fakeExecutor, fakeWorld);
@@ -626,7 +657,7 @@ class BrainBridgeServerTest {
         assertEquals(200, response.statusCode());
         JsonObject json = JsonParser.parseString(response.body()).getAsJsonObject();
         assertEquals("ok", json.get("status").getAsString());
-        assertEquals("0.1.0", json.get("mod_version").getAsString());
+        assertEquals("1.0.0", json.get("mod_version").getAsString());
         assertTrue(json.get("server_running").getAsBoolean());
         assertFalse(json.get("companion_online").getAsBoolean());
     }
@@ -1647,7 +1678,7 @@ class BrainBridgeServerTest {
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(200, openApi.statusCode());
-        assertTrue(openApi.body().contains("version: 0.9.5"));
+        assertTrue(openApi.body().contains("version: 1.0.0"));
         assertTrue(openApi.body().contains("ironjetpacks"));
         assertTrue(openApi.body().contains("mekanism"));
         assertTrue(openApi.body().contains("relics"));
@@ -1863,5 +1894,93 @@ class BrainBridgeServerTest {
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(400, badPreview.statusCode());
+    }
+
+    @Test
+    void visionEndpointCapturesDegradesTimesOutAndCompletes46RouteParity() throws Exception {
+        // Structured degradation (HTTP 200) when no vision client is connected
+        HttpResponse<String> degraded = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/vision/capture_player_view"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, degraded.statusCode());
+        JsonObject degradedJson = JsonParser.parseString(degraded.body()).getAsJsonObject();
+        assertFalse(degradedJson.get("ok").getAsBoolean());
+        assertFalse(degradedJson.get("captured").getAsBoolean());
+        assertEquals("no_vision_capable_client", degradedJson.get("code").getAsString());
+
+        // Successful capture
+        HttpResponse<String> ok = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/vision/capture_player_view"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"player\":\"Alice\",\"format\":\"png\",\"reason\":\"inspect\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, ok.statusCode());
+        JsonObject okJson = JsonParser.parseString(ok.body()).getAsJsonObject();
+        assertTrue(okJson.get("ok").getAsBoolean());
+        assertTrue(okJson.get("captured").getAsBoolean());
+        assertEquals("png", okJson.get("format").getAsString());
+        assertEquals("AQIDBA==", okJson.get("image_base64").getAsString());
+
+        // Invalid format rejected with HTTP 400
+        HttpResponse<String> badFormat = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/vision/capture_player_view"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"format\":\"webp\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badFormat.statusCode());
+
+        // Timeout degrades cleanly to HTTP 200 capture_timeout
+        HttpResponse<String> timedOut = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/vision/capture_player_view"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"player\":\"timeout_player\",\"timeout_ms\":1000}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, timedOut.statusCode());
+        assertEquals("capture_timeout", JsonParser.parseString(timedOut.body()).getAsJsonObject().get("code").getAsString());
+
+        // Full 46-route OpenAPI 1.0.0 parity check
+        HttpResponse<String> openApi = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/openapi.yaml"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, openApi.statusCode());
+        String yaml = openApi.body();
+        assertTrue(yaml.contains("version: 1.0.0"));
+        assertTrue(yaml.contains("player_view_shared"));
+
+        List<String> expectedRoutes = List.of(
+                "/health", "/openapi.yaml",
+                "/session/join", "/session/leave", "/identity", "/autonomy",
+                "/events/wait", "/chat/send", "/safety/request_confirmation",
+                "/world/state", "/world/scan", "/vision/capture_player_view",
+                "/storage/search", "/container/inspect", "/container/transfer",
+                "/action/move", "/action/follow", "/action/board_vehicle", "/action/teleport",
+                "/action/mine", "/action/craft", "/action/equip", "/action/interact",
+                "/action/trade", "/action/cast_spell", "/action/stop",
+                "/knowledge/recipes/search", "/knowledge/recipes/tree",
+                "/knowledge/books/search", "/knowledge/blocks/palette",
+                "/quests/chapters", "/quests/progress", "/quests/claim",
+                "/build/blueprint/create", "/build/schematic/upload", "/build/schematic/list",
+                "/build/bom", "/build/preview", "/build/execute", "/build/checkpoint",
+                "/skills/save", "/skills/run", "/skills/list", "/memory/world",
+                "/adapters/list", "/adapters/call"
+        );
+        assertEquals(46, expectedRoutes.size());
+        for (String route : expectedRoutes) {
+            assertTrue(yaml.contains("  " + route + ":"), "Missing OpenAPI route: " + route);
+        }
     }
 }

@@ -83,6 +83,13 @@ public final class AureliaConfig {
     public static final ModConfigSpec.DoubleValue ADAPTERS_JETPACK_LANDING_RESERVE_RATIO;
     public static final ModConfigSpec.BooleanValue ADAPTERS_REQUIRE_CONFIRMATION_FOR_ENDGAME_UPGRADES;
 
+    public static final ModConfigSpec.BooleanValue VISION_ENABLED;
+    public static final ModConfigSpec.IntValue VISION_DEFAULT_MAX_WIDTH;
+    public static final ModConfigSpec.IntValue VISION_DEFAULT_MAX_HEIGHT;
+    public static final ModConfigSpec.IntValue VISION_MAX_ENCODED_BYTES;
+    public static final ModConfigSpec.IntValue VISION_CAPTURE_TIMEOUT_MS;
+    public static final ModConfigSpec.IntValue VISION_MIN_COOLDOWN_MS;
+
     public static final ModConfigSpec SPEC;
 
     static {
@@ -302,6 +309,34 @@ public final class AureliaConfig {
 
         BUILDER.pop();
 
+        BUILDER.push("vision");
+
+        VISION_ENABLED = BUILDER
+                .comment("Enable on-demand single-frame client framebuffer captures via POST /vision/capture_player_view.")
+                .define("enabled", true);
+
+        VISION_DEFAULT_MAX_WIDTH = BUILDER
+                .comment("Default maximum width in pixels for captured player views (128 to 1280).")
+                .defineInRange("defaultMaxWidth", 640, 128, 1280);
+
+        VISION_DEFAULT_MAX_HEIGHT = BUILDER
+                .comment("Default maximum height in pixels for captured player views (128 to 720).")
+                .defineInRange("defaultMaxHeight", 360, 128, 720);
+
+        VISION_MAX_ENCODED_BYTES = BUILDER
+                .comment("Maximum encoded image size in bytes accepted by the server (65536 to 1048576).")
+                .defineInRange("maxEncodedBytes", 524288, 65536, 1048576);
+
+        VISION_CAPTURE_TIMEOUT_MS = BUILDER
+                .comment("Default timeout in milliseconds when awaiting a client vision capture response (1000 to 15000).")
+                .defineInRange("captureTimeoutMs", 5000, 1000, 15000);
+
+        VISION_MIN_COOLDOWN_MS = BUILDER
+                .comment("Minimum cooldown in milliseconds between capture requests per player (250 to 30000).")
+                .defineInRange("minCooldownMs", 1000, 250, 30000);
+
+        BUILDER.pop();
+
         SPEC = BUILDER.build();
     }
 
@@ -485,5 +520,29 @@ public final class AureliaConfig {
 
     public static boolean resolvedRequireConfirmationForEndgameUpgrades() {
         return Boolean.TRUE.equals(ADAPTERS_REQUIRE_CONFIRMATION_FOR_ENDGAME_UPGRADES.get());
+    }
+
+    public static boolean resolvedVisionEnabled() {
+        return Boolean.TRUE.equals(VISION_ENABLED.get());
+    }
+
+    public static int resolvedVisionDefaultMaxWidth() {
+        return Math.clamp(VISION_DEFAULT_MAX_WIDTH.get(), 128, 1280);
+    }
+
+    public static int resolvedVisionDefaultMaxHeight() {
+        return Math.clamp(VISION_DEFAULT_MAX_HEIGHT.get(), 128, 720);
+    }
+
+    public static int resolvedVisionMaxEncodedBytes() {
+        return Math.clamp(VISION_MAX_ENCODED_BYTES.get(), 65536, 1048576);
+    }
+
+    public static int resolvedVisionCaptureTimeoutMs() {
+        return Math.clamp(VISION_CAPTURE_TIMEOUT_MS.get(), 1000, 15000);
+    }
+
+    public static int resolvedVisionMinCooldownMs() {
+        return Math.clamp(VISION_MIN_COOLDOWN_MS.get(), 250, 30000);
     }
 }

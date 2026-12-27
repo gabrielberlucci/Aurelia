@@ -1,0 +1,8 @@
+{
+  "key.categories.aurelia": "Aurelia Companion",
+  "key.aurelia.capture_view": "Share View with Muse",
+  "aurelia.vision.shared": "[Aurelia] Shared current view with Muse",
+  "aurelia.vision.disabled": "[Aurelia] Vision capture is disabled in aurelia-client.toml",
+  "aurelia.vision.cooldown": "[Aurelia] Please wait a moment before sharing your view again",
+  "aurelia.vision.failed": "[Aurelia] Failed to capture or share current view"
+}

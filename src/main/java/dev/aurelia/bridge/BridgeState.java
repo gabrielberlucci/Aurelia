@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -576,6 +577,19 @@ public final class BridgeState {
     ) {
     }
 
+    public record VisionCaptureRequest(
+            String player,
+            Integer maxWidth,
+            Integer maxHeight,
+            String format,
+            Float quality,
+            Integer timeoutMs,
+            String reason,
+            String captureId,
+            boolean useLatestShared
+    ) {
+    }
+
     public record SessionJoinResult(
             boolean companionOnline,
             boolean alreadyOnline,
@@ -699,5 +713,7 @@ public final class BridgeState {
         Map<String, Object> executeBuild(BuildExecuteRequest request);
 
         Map<String, Object> getBuildCheckpoint(String buildId);
+
+        CompletableFuture<Map<String, Object>> requestPlayerViewCapture(VisionCaptureRequest request);
     }
 }

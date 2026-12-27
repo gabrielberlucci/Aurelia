@@ -4,4 +4,4 @@
 - [BaseChestIndexer](base-chest-indexer.md) - Capabilities.ItemHandler chest indexer with double-chest canonicalization and stale-entry pruning (verified)
 - [ContainerInspector and SlotClassifier](container-inspector.md) - Generic AbstractContainerMenu + IItemHandler slot introspection (mayPlace probes), role classification, and transfers (verified)
 - [UnifiedStorageService](unified-storage-service.md) - Four-tier priority storage search and ingredient sourcing (inventory -> backpack -> network -> base_chest_map) (verified)
-- [WorldMemoryStore](world-memory-store.md) - Per-world atomic JSON spatial memory (base center, waypoints, indexed chests, death history, notes) (verified)
+- [WorldMemoryStore](world-memory-store.md) - Per-world atomic JSON spatial memory (base center, waypoints, indexed chests, death history, notes, skill_state) (verified)

@@ -16,6 +16,7 @@ import dev.aurelia.knowledge.RecipeTreeResolver;
 import dev.aurelia.knowledge.TextureColorExtractor;
 import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.WorldStateSerializer;
+import dev.aurelia.vision.VisionCaptureSpec;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -32,6 +33,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -242,6 +244,13 @@ public final class BrainBridgeServer implements AutoCloseable {
                         return;
                     }
                     handleWorldScan(exchange);
+                }
+                case "/vision/capture_player_view" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleVisionCapturePlayerView(exchange);
                 }
                 case "/safety/request_confirmation" -> {
                     if (!"POST".equals(method)) {
@@ -1851,6 +1860,97 @@ public final class BrainBridgeServer implements AutoCloseable {
             return parseBlockPos(json.getAsJsonObject("target"));
         }
         return parseBlockPos(json);
+    }
+
+    private void handleVisionCapturePlayerView(HttpExchange exchange) throws IOException {
+        JsonObject json = readOptionalJsonObject(exchange);
+        String player = getOptionalString(json, "player").orElse(null);
+        Integer maxWidth = getOptionalInt(json, "max_width").orElse(null);
+        Integer maxHeight = getOptionalInt(json, "max_height").orElse(null);
+        String rawFormat = getOptionalString(json, "format").orElse(null);
+        String normalizedFormat = null;
+        if (rawFormat != null && !rawFormat.isBlank()) {
+            try {
+                normalizedFormat = VisionCaptureSpec.normalizeFormat(rawFormat);
+            } catch (IllegalArgumentException e) {
+                throw new BadRequestException(e.getMessage());
+            }
+        }
+        Float quality = null;
+        if (json.has("quality") && !json.get("quality").isJsonNull()) {
+            if (!json.get("quality").isJsonPrimitive() || !json.get("quality").getAsJsonPrimitive().isNumber()) {
+                throw new BadRequestException("quality must be a number");
+            }
+            quality = (float) json.get("quality").getAsDouble();
+            if (!Float.isFinite(quality)) {
+                throw new BadRequestException("quality must be a finite number");
+            }
+        }
+        Integer timeoutMs = getOptionalInt(json, "timeout_ms").orElse(null);
+        String reason = getOptionalString(json, "reason").orElse(null);
+        String captureId = getOptionalString(json, "capture_id").orElse(null);
+        boolean useLatestShared = getOptionalBoolean(json, "use_latest_shared").orElse(false);
+
+        BridgeState.VisionCaptureRequest request = new BridgeState.VisionCaptureRequest(
+                player,
+                maxWidth,
+                maxHeight,
+                normalizedFormat,
+                quality,
+                timeoutMs,
+                reason,
+                captureId,
+                useLatestShared
+        );
+
+        int waitTimeoutMs = timeoutMs != null
+                ? Math.clamp(timeoutMs, VisionCaptureSpec.MIN_TIMEOUT_MS, VisionCaptureSpec.MAX_TIMEOUT_MS)
+                : VisionCaptureSpec.DEFAULT_TIMEOUT_MS;
+
+        // Dispatch non-blockingly on server thread, then await the future on this HTTP virtual thread.
+        CompletableFuture<Map<String, Object>> future = executeOnServer(
+                () -> worldOperations.requestPlayerViewCapture(request)
+        );
+        if (future == null) {
+            Map<String, Object> error = new LinkedHashMap<>();
+            error.put("ok", false);
+            error.put("available", false);
+            error.put("captured", false);
+            error.put("code", "vision_unavailable");
+            error.put("message", "Vision capture handler returned no future");
+            sendJson(exchange, 200, error);
+            return;
+        }
+
+        try {
+            Map<String, Object> result = future.get(waitTimeoutMs + 500L, TimeUnit.MILLISECONDS);
+            sendJson(exchange, 200, result);
+        } catch (TimeoutException e) {
+            Map<String, Object> timeoutBody = new LinkedHashMap<>();
+            timeoutBody.put("ok", false);
+            timeoutBody.put("available", true);
+            timeoutBody.put("captured", false);
+            timeoutBody.put("code", "capture_timeout");
+            timeoutBody.put("message", "Timed out waiting for client vision capture response");
+            sendJson(exchange, 200, timeoutBody);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            Map<String, Object> interruptedBody = new LinkedHashMap<>();
+            interruptedBody.put("ok", false);
+            interruptedBody.put("available", true);
+            interruptedBody.put("captured", false);
+            interruptedBody.put("code", "capture_timeout");
+            interruptedBody.put("message", "Interrupted while waiting for vision capture");
+            sendJson(exchange, 200, interruptedBody);
+        } catch (ExecutionException e) {
+            Map<String, Object> errBody = new LinkedHashMap<>();
+            errBody.put("ok", false);
+            errBody.put("available", false);
+            errBody.put("captured", false);
+            errBody.put("code", "capture_failed");
+            errBody.put("message", "Vision capture failed: " + (e.getCause() != null ? e.getCause().getMessage() : e.getMessage()));
+            sendJson(exchange, 200, errBody);
+        }
     }
 
     private <T> T executeOnServer(Supplier<T> task) {

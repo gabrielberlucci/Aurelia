@@ -41,6 +41,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Core server-safe entrypoint for the Aurelia NeoForge 1.21.1 companion mod.
@@ -50,7 +51,7 @@ import java.util.Map;
 public final class AureliaMod {
 
     public static final String MOD_ID = "aurelia";
-    public static final String MOD_VERSION = "0.1.0";
+    public static final String MOD_VERSION = "1.0.0";
     public static final String IDENTITY_FILE_NAME = "muse_identity.json";
     private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
@@ -77,6 +78,7 @@ public final class AureliaMod {
         NeoForge.EVENT_BUS.addListener(this::onServerTickPost);
         NeoForge.EVENT_BUS.addListener(this::onServerChat);
         NeoForge.EVENT_BUS.addListener(this::onPlayerLoggedIn);
+        NeoForge.EVENT_BUS.addListener(this::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(this::onEntityInteract);
         NeoForge.EVENT_BUS.addListener(this::onLivingDamagePost);
         NeoForge.EVENT_BUS.addListener(this::onLivingDeath);
@@ -159,9 +161,16 @@ public final class AureliaMod {
                 AureliaConfig::resolvedStorageNetworkScanRadius,
                 AureliaConfig::resolvedCombatSpellMinManaRatio,
                 AureliaConfig::resolvedJetpackLandingReserveRatio,
-                AureliaConfig::resolvedRequireConfirmationForEndgameUpgrades
+                AureliaConfig::resolvedRequireConfirmationForEndgameUpgrades,
+                AureliaConfig::resolvedVisionEnabled,
+                AureliaConfig::resolvedVisionDefaultMaxWidth,
+                AureliaConfig::resolvedVisionDefaultMaxHeight,
+                AureliaConfig::resolvedVisionMaxEncodedBytes,
+                AureliaConfig::resolvedVisionCaptureTimeoutMs,
+                AureliaConfig::resolvedVisionMinCooldownMs
         );
         adapterRegistry.bindProviders(sessionManager.providerContext());
+        AureliaPayloads.registerVisionServerHandler(sessionManager::onVisionResponsePayload);
 
         knowledgeService = new ModpackKnowledgeService(
                 server,
@@ -208,6 +217,7 @@ public final class AureliaMod {
     private void onServerStopping(ServerStoppingEvent event) {
         bridgeState.setWorldPaused(false);
         AureliaPayloads.registerKnowledgeServerHandler(null);
+        AureliaPayloads.registerVisionServerHandler(null);
         if (knowledgeService != null) {
             knowledgeService.cancel();
             knowledgeService = null;
@@ -260,6 +270,12 @@ public final class AureliaMod {
     private void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         if (sessionManager != null && event.getEntity() instanceof ServerPlayer serverPlayer) {
             sessionManager.onRealPlayerLoggedIn(serverPlayer);
+        }
+    }
+
+    private void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (sessionManager != null && event.getEntity() instanceof ServerPlayer serverPlayer) {
+            sessionManager.onRealPlayerLoggedOut(serverPlayer);
         }
     }
 
@@ -510,6 +526,11 @@ public final class AureliaMod {
         @Override
         public Map<String, Object> getBuildCheckpoint(String buildId) {
             return sessionManager.getBuildCheckpoint(buildId);
+        }
+
+        @Override
+        public CompletableFuture<Map<String, Object>> requestPlayerViewCapture(BridgeState.VisionCaptureRequest request) {
+            return sessionManager.requestPlayerViewCapture(request);
         }
     }
 }
