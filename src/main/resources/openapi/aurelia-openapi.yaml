@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
-    Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Funnel,
+    Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Serve (or Funnel),
     and authenticates requests with X-Muse-Api-Key. Includes Phase 1 session/identity/co-op
     endpoints, Phase 2 (m04) SafetyGuard/scan/locomotion endpoints, Phase 2 (m05)
     survival reflexes, attribute combat, SpellProvider hook, equip, craft/smelt/enchant/anvil,

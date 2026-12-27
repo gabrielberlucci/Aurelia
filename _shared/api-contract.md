@@ -1,13 +1,13 @@
 ---
 type: reference
 title: REST & OpenAPI Contract
-description: Endpoint surface for the Muse Cloud <-> Minecraft BrainBridge over Tailscale Funnel
+description: Endpoint surface for the Muse <-> Minecraft BrainBridge over Tailscale Serve (or Funnel)
 status: active
 ---
 
 # REST & OpenAPI Contract - Muse ↔ Minecraft bridge surface
 
-HTTP server embedded in the mod listening on `127.0.0.1:<port>`, exposed at a fixed HTTPS URL via **Tailscale Funnel** and authenticated with `X-Muse-Api-Key`. All world mutations dispatch onto `server.execute(...)` via `CompletableFuture`.
+HTTP server embedded in the mod listening on `127.0.0.1:<port>`, exposed at a fixed HTTPS URL via **Tailscale Serve** (tailnet-only, or **Tailscale Funnel** if reaching from outside the tailnet) and authenticated with `X-Muse-Api-Key`. All world mutations dispatch onto `server.execute(...)` via `CompletableFuture`.
 
 See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md](subsystems-core.md) for event loop and autonomy rules.
 

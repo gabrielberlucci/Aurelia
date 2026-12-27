@@ -35,18 +35,20 @@ python -I poc/bridge-mock/server.py --port 8765
 
 Leave this terminal open so you can watch structured JSON logs (`http_request`, `long_poll_start`, `elapsed_ms`, `client_disconnected`, `woke_by`).
 
-## 3. Expose via Tailscale Funnel
+## 3. Expose via Tailscale Serve (or Funnel)
 
 In a second terminal:
 
 ```powershell
-tailscale funnel --bg 8765
-tailscale funnel status
+tailscale serve --bg 8765
+tailscale serve status
 ```
 
-Copy your public HTTPS URL (for example `https://your-pc.your-tailnet.ts.net`).
+*(If Muse connects from outside your tailnet instead, use `tailscale funnel --bg 8765`.)*
 
-Verify external reachability and auth enforcement:
+Copy your HTTPS URL (for example `https://your-pc.your-tailnet.ts.net`).
+
+Verify reachability and auth enforcement:
 
 ```powershell
 $BASE = "https://your-pc.your-tailnet.ts.net"
@@ -60,10 +62,10 @@ Expected results:
 - `GET /world/state` without key -> `401 Unauthorized`
 - `GET /world/state` with `X-Muse-Api-Key` -> `200 OK`
 
-When you finish testing, turn off the funnel:
+When you finish testing, turn off the proxy:
 
 ```powershell
-tailscale funnel 8765 off
+tailscale serve --https=443 off
 ```
 
 ## 4. Connect Muse Custom Connector (`muse.ai`)

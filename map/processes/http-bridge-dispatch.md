@@ -14,7 +14,7 @@ Authenticates an inbound HTTP request from Muse, validates JSON parameters on a 
 
 ## Input -> Movement -> Output
 
-An HTTPS request (forwarded from Tailscale Funnel to `localhost:8765`) enters `BrainBridgeServer` with `X-Muse-Api-Key`. The virtual-thread handler authenticates, parses/validates the body, submits world-touching work through `ServerExecutor` to `BridgeState.WorldOperations`, and awaits completion up to `requestTimeoutMs`. The server responds with structured JSON (or `400`/`401`/`405`/`409`/`503`) while any side effects append monotonic events to `EventQueue`.
+An HTTPS request (forwarded from Tailscale Serve/Funnel to `localhost:8765`) enters `BrainBridgeServer` with `X-Muse-Api-Key`. The virtual-thread handler authenticates, parses/validates the body, submits world-touching work through `ServerExecutor` to `BridgeState.WorldOperations`, and awaits completion up to `requestTimeoutMs`. The server responds with structured JSON (or `400`/`401`/`405`/`409`/`503`) while any side effects append monotonic events to `EventQueue`.
 
 ## Why this shape
 

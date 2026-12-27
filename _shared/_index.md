@@ -2,7 +2,7 @@
 # _shared
 
 - [Category Providers & Mod Adapters](adapters.md) - Pluggable MuseModAdapter registry and Wave 1 / Wave 2 adapters for TNP Limitless 8 (locked)
-- [REST & OpenAPI Contract](api-contract.md) - Endpoint surface for the Muse Cloud <-> Minecraft BrainBridge over Tailscale Funnel (active)
+- [REST & OpenAPI Contract](api-contract.md) - Endpoint surface for the Muse <-> Minecraft BrainBridge over Tailscale Serve (or Funnel) (active)
 - [Workspace & Git Conventions](conventions.md) - English-only artifact policy and Conventional Commits standard for Aurelia (locked)
 - [Architecture Decisions & Risks](decisions.md) - 2-layer split, locked-in decisions, high-level system diagram, and technical mitigations (locked)
 - [Implementation Roadmap](roadmap.md) - Phases 0 through 5 from Tailscale/Muse PoC to Wave 2 adapters and open-source polish (active)

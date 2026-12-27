@@ -50,17 +50,18 @@ Generated on first boot under `config/`:
   - `antiPause`, `showOverheadStatus`, `showHudStatus`, `showGhostPreview`, `ghostPreviewOpacity`, `ghostPreviewMaxRenderBlocks`.
   - `allowVisionCapture` (`true`), `showVisionIndicator` (`true`), `visionHotkeyFormat` (`"jpeg"`), `visionHotkeyMaxWidth`, `visionHotkeyMaxHeight`.
 
-## Connecting Muse via Tailscale Funnel
+## Connecting Muse via Tailscale
 
 1. Boot your world or dedicated server once so `aurelia-common.toml` generates your `apiKey`.
-2. Expose the local loopback bridge via Tailscale Funnel:
+2. Expose the local loopback bridge privately on your tailnet via **Tailscale Serve** (persistent across reboots):
    ```bash
-   tailscale funnel 8765
+   tailscale serve --bg 8765
    ```
+   *(If Muse connects from outside your tailnet over the public internet instead, use `tailscale funnel 8765`.)*
 3. In the **Muse app (`muse.ai`)**, configure a Custom Connector:
-   - **OpenAPI Schema:** `https://<your-funnel-host>/openapi.yaml`
+   - **OpenAPI Schema:** `https://<your-tailnet-host>/openapi.yaml`
    - **Auth Header:** `X-Muse-Api-Key: <apiKey from config/aurelia-common.toml>`
-4. Verify liveness with `GET https://<your-funnel-host>/health` (returns `mod_version: "1.0.0"`).
+4. Verify liveness with `GET https://<your-tailnet-host>/health` (returns `mod_version: "1.0.0"`).
 
 ## `/aurelia` Commands
 
