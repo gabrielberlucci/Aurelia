@@ -172,6 +172,8 @@ public final class CompanionSessionManager {
     private final IntSupplier skillsDefaultMaxTicksSupplier;
     private final IntSupplier skillsMaxTraceStepsSupplier;
     private final IntSupplier skillsMaxChatMessagesSupplier;
+    private final Supplier<ModpackKnowledgeService> knowledgeServiceSupplier;
+    private volatile IntSupplier skillsDirectBlueprintMaxBlocksSupplier = () -> 64;
     private final AtomicInteger nextSkillRunId = new AtomicInteger(0);
     private final BlueprintManager blueprintManager;
     private final IntSupplier storageNetworkScanRadiusSupplier;
@@ -654,6 +656,7 @@ public final class CompanionSessionManager {
         this.skillsDefaultMaxTicksSupplier = Objects.requireNonNull(skillsDefaultMaxTicksSupplier, "skillsDefaultMaxTicksSupplier");
         this.skillsMaxTraceStepsSupplier = Objects.requireNonNull(skillsMaxTraceStepsSupplier, "skillsMaxTraceStepsSupplier");
         this.skillsMaxChatMessagesSupplier = Objects.requireNonNull(skillsMaxChatMessagesSupplier, "skillsMaxChatMessagesSupplier");
+        this.knowledgeServiceSupplier = Objects.requireNonNull(knowledgeServiceSupplier, "knowledgeServiceSupplier");
         Path checkpointsPath = server.getWorldPath(LevelResource.ROOT).resolve("data").resolve(BuildCheckpointStore.FILE_NAME);
         this.blueprintManager = new BlueprintManager(
                 server,
@@ -677,6 +680,10 @@ public final class CompanionSessionManager {
 
     public TeleportRegistry teleportRegistry() {
         return teleportRegistry;
+    }
+
+    public void setSkillsDirectBlueprintMaxBlocksSupplier(@Nullable IntSupplier supplier) {
+        this.skillsDirectBlueprintMaxBlocksSupplier = supplier != null ? supplier : () -> 64;
     }
 
     public SkillTreeRegistry skillTreeRegistry() {
@@ -2318,7 +2325,11 @@ public final class CompanionSessionManager {
                 bridgeState.eventQueue(),
                 maxScanRadiusSupplier,
                 destructiveDefaultSupplier,
-                msg -> broadcastChat(null, msg, null)
+                msg -> broadcastChat(null, msg, null),
+                blueprintManager,
+                knowledgeServiceSupplier,
+                skillsDirectBlueprintMaxBlocksSupplier,
+                bridgeState::isTrustedMode
         );
 
         LuaSandboxEngine.SkillExecutionSession session;

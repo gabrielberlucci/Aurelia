@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
  * Pure-Java static pre-validator for Aurelia Lua 5.2 skills.
  * Compiles source via Cobalt without executing bytecode, blocks forbidden sandbox globals/APIs,
  * checks the canonical {@code function run(params)} entry point, validates static {@code host.*}
- * methods against the Host API v1 allow-list, and emits non-blocking warnings for risky patterns.
+ * methods against the Host API v2 allow-list, and emits non-blocking warnings for risky patterns.
  */
 public final class LuaStaticValidator {
 
@@ -53,7 +53,18 @@ public final class LuaStaticValidator {
             "state_get",
             "state_set",
             "empty_array",
-            "abort"
+            "abort",
+            // Host API v2
+            "inspect_block",
+            "click_menu_button",
+            "select_slot",
+            "drop_item",
+            "knowledge_recipe",
+            "place_block",
+            "mine_block",
+            "interact_block",
+            "use_item",
+            "build_blueprint"
     );
 
     private static final Pattern COMPILE_LINE_PATTERN = Pattern.compile(":(\\d+):");
@@ -233,7 +244,7 @@ public final class LuaStaticValidator {
                     if (!ALLOWED_HOST_METHODS.contains(next2.text)) {
                         errors.add(new SkillRecord.ValidationIssue(
                                 "unknown_host_method",
-                                "Unknown host API method 'host." + next2.text + "' (not in Host API v1)",
+                                "Unknown host API method 'host." + next2.text + "' (not in Host API v2)",
                                 next2.line,
                                 "error"
                         ));
@@ -243,7 +254,7 @@ public final class LuaStaticValidator {
                         if (!ALLOWED_HOST_METHODS.contains(next2.text)) {
                             errors.add(new SkillRecord.ValidationIssue(
                                     "unknown_host_method",
-                                    "Unknown host API method 'host[\"" + next2.text + "\"]' (not in Host API v1)",
+                                    "Unknown host API method 'host[\"" + next2.text + "\"]' (not in Host API v2)",
                                     next2.line,
                                     "error"
                             ));

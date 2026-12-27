@@ -2,6 +2,9 @@ package dev.aurelia.skills;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import dev.aurelia.action.InteractHitMath;
+import dev.aurelia.action.UseItemTracker;
+import dev.aurelia.storage.BlockInspectionSupport;
 import org.squiddev.cobalt.Constants;
 import org.squiddev.cobalt.LuaError;
 import org.squiddev.cobalt.LuaState;
@@ -40,7 +43,7 @@ import java.util.regex.Pattern;
 
 /**
  * Pure-Java Cobalt Lua 5.2 sandboxed skill execution engine with per-tick instruction slicing,
- * total instruction &amp; tick caps, yielding async host operations, Host API v1 bindings, and
+ * total instruction &amp; tick caps, yielding async host operations, Host API v2 bindings, and
  * structured error {@code step-trace} diagnostics.
  */
 public final class LuaSandboxEngine {
@@ -48,6 +51,12 @@ public final class LuaSandboxEngine {
     public static final int MIN_SLEEP_TICKS = 1;
     public static final int MAX_SLEEP_TICKS = 600;
     public static final int MAX_FIND_BLOCKS_RADIUS = 24;
+    public static final int MAX_MINE_TARGETS = 64;
+    public static final int MIN_HOTBAR_SLOT = 0;
+    public static final int MAX_HOTBAR_SLOT = 8;
+    public static final int MIN_RECIPE_LIMIT = 1;
+    public static final int MAX_RECIPE_LIMIT = 25;
+    public static final int DEFAULT_RECIPE_LIMIT = 10;
 
     private static final String USER_CHUNK_NAME = "=skill";
     private static final String BOOTSTRAP_CHUNK_NAME = "=[aurelia_bootstrap]";
@@ -510,6 +519,17 @@ public final class LuaSandboxEngine {
             backing.rawset("state_set", new HostStateSetFn());
             backing.rawset("empty_array", new HostEmptyArrayFn());
             backing.rawset("abort", new HostAbortFn());
+            // Host API v2
+            backing.rawset("inspect_block", new HostInspectBlockFn());
+            backing.rawset("click_menu_button", new HostClickMenuButtonFn());
+            backing.rawset("select_slot", new HostSelectSlotFn());
+            backing.rawset("drop_item", new HostDropItemFn());
+            backing.rawset("knowledge_recipe", new HostKnowledgeRecipeFn());
+            backing.rawset("place_block", new HostPlaceBlockFn());
+            backing.rawset("mine_block", new HostMineBlockFn());
+            backing.rawset("interact_block", new HostInteractBlockFn());
+            backing.rawset("use_item", new HostUseItemFn());
+            backing.rawset("build_blueprint", new HostBuildBlueprintFn());
 
             LuaTable proxy = new LuaTable();
             LuaTable mt = new LuaTable();
@@ -519,7 +539,7 @@ public final class LuaSandboxEngine {
                     LuaValue key = args.arg(2);
                     LuaValue found = backing.rawget(key);
                     if (found.isNil()) {
-                        throw new LuaError("unknown_host_method: host." + key + " is not in Host API v1");
+                        throw new LuaError("unknown_host_method: host." + key + " is not in Host API v2");
                     }
                     return found;
                 }
@@ -921,6 +941,481 @@ public final class LuaSandboxEngine {
             }
         }
 
+        // --- Host API v2 synchronous functions ---
+
+        private final class HostInspectBlockFn extends VarArgFunction {
+            @Override
+            public Varargs invoke(LuaState state, Varargs args) throws LuaError {
+                int x = args.arg(1).checkInteger();
+                int y = args.arg(2).checkInteger();
+                int z = args.arg(3).checkInteger();
+                String dimension = null;
+                boolean includeNbt = false;
+                boolean includeContainerData = true;
+
+                LuaValue optsVal = args.arg(4);
+                if (optsVal != null && !optsVal.isNil()) {
+                    LuaTable opts = optsVal.checkTable();
+                    dimension = optNonBlankString(opts.rawget("dimension"));
+                    LuaValue nbtVal = opts.rawget("include_nbt");
+                    if (!nbtVal.isNil()) {
+                        includeNbt = nbtVal.checkBoolean();
+                    }
+                    LuaValue cdVal = opts.rawget("include_container_data");
+                    if (!cdVal.isNil()) {
+                        includeContainerData = cdVal.checkBoolean();
+                    }
+                }
+
+                int line = currentLuaLine(coroutine);
+                Map<String, Object> result = bridge.inspectBlock(x, y, z, dimension, includeNbt, includeContainerData);
+                if (result == null) {
+                    result = Map.of("ok", false, "error", "inspect_block_failed");
+                }
+                boolean ok = Boolean.TRUE.equals(result.get("ok"));
+                String err = ok ? null : String.valueOf(result.getOrDefault("error", result.getOrDefault("code", "inspect_block_failed")));
+                Map<String, Object> traceArgs = new LinkedHashMap<>();
+                traceArgs.put("x", x);
+                traceArgs.put("y", y);
+                traceArgs.put("z", z);
+                if (dimension != null) {
+                    traceArgs.put("dimension", dimension);
+                }
+                traceArgs.put("include_nbt", includeNbt);
+                traceArgs.put("include_container_data", includeContainerData);
+                stepTrace.record(
+                        elapsedTicks, line, "host.inspect_block", traceArgs,
+                        ok, 0, ok ? "inspected" : ("failed: " + err), err
+                );
+                return LuaJsonCodec.javaToLua(state, result);
+            }
+        }
+
+        private final class HostClickMenuButtonFn extends VarArgFunction {
+            @Override
+            public Varargs invoke(LuaState state, Varargs args) throws LuaError {
+                int x = args.arg(1).checkInteger();
+                int y = args.arg(2).checkInteger();
+                int z = args.arg(3).checkInteger();
+                int buttonId = args.arg(4).checkInteger();
+                try {
+                    BlockInspectionSupport.validateButtonId(buttonId);
+                } catch (IllegalArgumentException e) {
+                    throw new LuaError(e.getMessage());
+                }
+                String dimension = null;
+                String confirmationId = null;
+                LuaValue optsVal = args.arg(5);
+                if (optsVal != null && !optsVal.isNil()) {
+                    LuaTable opts = optsVal.checkTable();
+                    dimension = optNonBlankString(opts.rawget("dimension"));
+                    confirmationId = optNonBlankString(opts.rawget("confirmation_id"));
+                }
+
+                int line = currentLuaLine(coroutine);
+                Map<String, Object> result = bridge.clickMenuButton(x, y, z, dimension, buttonId, confirmationId);
+                if (result == null) {
+                    result = Map.of("ok", false, "error", "click_menu_button_failed");
+                }
+                boolean ok = Boolean.TRUE.equals(result.get("ok"));
+                String err = ok ? null : String.valueOf(result.getOrDefault("error", result.getOrDefault("code", "click_menu_button_failed")));
+                Map<String, Object> traceArgs = new LinkedHashMap<>();
+                traceArgs.put("x", x);
+                traceArgs.put("y", y);
+                traceArgs.put("z", z);
+                traceArgs.put("button_id", buttonId);
+                if (dimension != null) {
+                    traceArgs.put("dimension", dimension);
+                }
+                stepTrace.record(
+                        elapsedTicks, line, "host.click_menu_button", traceArgs,
+                        ok, 0, ok ? ("clicked=" + buttonId) : ("failed: " + err), err
+                );
+                return LuaJsonCodec.javaToLua(state, result);
+            }
+        }
+
+        private final class HostSelectSlotFn extends VarArgFunction {
+            @Override
+            public Varargs invoke(LuaState state, Varargs args) throws LuaError {
+                int slot = args.arg(1).checkInteger();
+                if (slot < MIN_HOTBAR_SLOT || slot > MAX_HOTBAR_SLOT) {
+                    throw new LuaError("slot must be between " + MIN_HOTBAR_SLOT + " and " + MAX_HOTBAR_SLOT);
+                }
+                int line = currentLuaLine(coroutine);
+                Map<String, Object> result = bridge.selectSlot(slot);
+                if (result == null) {
+                    result = Map.of("ok", false, "error", "select_slot_failed");
+                }
+                boolean ok = Boolean.TRUE.equals(result.get("ok"));
+                String err = ok ? null : String.valueOf(result.getOrDefault("error", "select_slot_failed"));
+                boolean empty = Boolean.TRUE.equals(result.get("empty"));
+                stepTrace.record(
+                        elapsedTicks, line, "host.select_slot",
+                        Map.of("slot", slot), ok, 0,
+                        ok ? ("slot=" + slot + (empty ? " (empty)" : "")) : ("failed: " + err), err
+                );
+                return LuaJsonCodec.javaToLua(state, result);
+            }
+        }
+
+        private final class HostDropItemFn extends VarArgFunction {
+            @Override
+            public Varargs invoke(LuaState state, Varargs args) throws LuaError {
+                LuaTable opts = args.arg(1).checkTable();
+                String itemId = optNonBlankString(opts.rawget("item_id"));
+                Integer inventorySlot = opts.rawget("inventory_slot").isNil() ? null : opts.rawget("inventory_slot").checkInteger();
+                if (itemId == null && inventorySlot == null) {
+                    throw new LuaError("drop_item requires item_id or inventory_slot");
+                }
+                Integer count = opts.rawget("count").isNil() ? null : Math.max(1, opts.rawget("count").checkInteger());
+                boolean dropAll = !opts.rawget("drop_all").isNil() && opts.rawget("drop_all").checkBoolean();
+                String towardPlayer = optNonBlankString(opts.rawget("toward_player"));
+                String confirmationId = optNonBlankString(opts.rawget("confirmation_id"));
+
+                SkillHostBridge.DropSpec spec = new SkillHostBridge.DropSpec(
+                        itemId, inventorySlot, count, dropAll, towardPlayer, confirmationId
+                );
+                int line = currentLuaLine(coroutine);
+                Map<String, Object> result = bridge.dropItem(spec);
+                if (result == null) {
+                    result = Map.of("ok", false, "error", "drop_item_failed");
+                }
+                boolean ok = Boolean.TRUE.equals(result.get("ok"));
+                String err = ok ? null : String.valueOf(result.getOrDefault("error", result.getOrDefault("status", "drop_item_failed")));
+                Map<String, Object> traceArgs = new LinkedHashMap<>();
+                if (itemId != null) {
+                    traceArgs.put("item_id", itemId);
+                }
+                if (inventorySlot != null) {
+                    traceArgs.put("inventory_slot", inventorySlot);
+                }
+                if (count != null) {
+                    traceArgs.put("count", count);
+                }
+                if (dropAll) {
+                    traceArgs.put("drop_all", true);
+                }
+                if (towardPlayer != null) {
+                    traceArgs.put("toward_player", towardPlayer);
+                }
+                Object dropped = result.getOrDefault("dropped_count", result.getOrDefault("dropped", 0));
+                stepTrace.record(
+                        elapsedTicks, line, "host.drop_item", traceArgs,
+                        ok, 0, ok ? ("dropped=" + dropped) : ("failed: " + err), err
+                );
+                return LuaJsonCodec.javaToLua(state, result);
+            }
+        }
+
+        private final class HostKnowledgeRecipeFn extends VarArgFunction {
+            @Override
+            public Varargs invoke(LuaState state, Varargs args) throws LuaError {
+                String itemId = args.arg(1).checkString().trim();
+                if (itemId.isEmpty()) {
+                    throw new LuaError("knowledge_recipe requires a non-empty item_id");
+                }
+                String recipeType = null;
+                int limit = DEFAULT_RECIPE_LIMIT;
+                LuaValue optsVal = args.arg(2);
+                if (optsVal != null && !optsVal.isNil()) {
+                    LuaTable opts = optsVal.checkTable();
+                    recipeType = optNonBlankString(opts.rawget("recipe_type"));
+                    LuaValue limitVal = opts.rawget("limit");
+                    if (!limitVal.isNil()) {
+                        limit = Math.clamp(limitVal.checkInteger(), MIN_RECIPE_LIMIT, MAX_RECIPE_LIMIT);
+                    }
+                }
+
+                int line = currentLuaLine(coroutine);
+                Map<String, Object> result = bridge.knowledgeRecipe(itemId, recipeType, limit);
+                if (result == null) {
+                    result = Map.of("ok", false, "indexed", false, "count", 0, "recipes", List.of(), "error", "knowledge_unavailable");
+                }
+                boolean ok = Boolean.TRUE.equals(result.get("ok"));
+                String err = ok ? null : String.valueOf(result.getOrDefault("error", "knowledge_unavailable"));
+                Object count = result.getOrDefault("count", result.get("recipes") instanceof List<?> l ? l.size() : 0);
+                Map<String, Object> traceArgs = new LinkedHashMap<>();
+                traceArgs.put("item_id", itemId);
+                if (recipeType != null) {
+                    traceArgs.put("recipe_type", recipeType);
+                }
+                traceArgs.put("limit", limit);
+                stepTrace.record(
+                        elapsedTicks, line, "host.knowledge_recipe", traceArgs,
+                        ok, 0, ok ? ("recipes=" + count) : ("failed: " + err), err
+                );
+                return LuaJsonCodec.javaToLua(state, result);
+            }
+        }
+
+        // --- Host API v2 yielding multi-tick functions ---
+
+        private final class HostPlaceBlockFn extends ResumableVarArgFunction<Object> {
+            @Override
+            protected Varargs invoke(LuaState state, DebugFrame frame, Varargs args) throws LuaError, UnwindThrowable {
+                LuaTable opts = args.arg(1).checkTable();
+                String itemId = optNonBlankString(opts.rawget("item_id"));
+                if (itemId == null) {
+                    throw new LuaError("place_block requires a non-empty item_id");
+                }
+                SkillHostBridge.BlockPos3 pos = parseOptionalBlockPos(opts.rawget("pos"), opts, false);
+                String near = optNonBlankString(opts.rawget("near"));
+                String player = optNonBlankString(opts.rawget("player"));
+                String face = optNonBlankString(opts.rawget("face"));
+                boolean pullFromStorage = opts.rawget("pull_from_storage").isNil() || opts.rawget("pull_from_storage").checkBoolean();
+                String confirmationId = optNonBlankString(opts.rawget("confirmation_id"));
+
+                SkillHostBridge.PlaceSpec spec = new SkillHostBridge.PlaceSpec(
+                        itemId, pos, near, player, face, pullFromStorage, confirmationId
+                );
+                Map<String, Object> traceArgs = new LinkedHashMap<>();
+                traceArgs.put("item_id", itemId);
+                if (pos != null) {
+                    traceArgs.put("pos", pos.toMap());
+                } else if (near != null) {
+                    traceArgs.put("near", near);
+                }
+                if (face != null) {
+                    traceArgs.put("face", face);
+                }
+                return startOrYield(state, "host.place_block", traceArgs, bridge.startPlaceBlock(spec), "place_block_unavailable");
+            }
+
+            @Override
+            public Varargs resume(LuaState state, Object stateObj, Varargs value) {
+                return value;
+            }
+        }
+
+        private final class HostMineBlockFn extends ResumableVarArgFunction<Object> {
+            @Override
+            protected Varargs invoke(LuaState state, DebugFrame frame, Varargs args) throws LuaError, UnwindThrowable {
+                List<SkillHostBridge.BlockPos3> targets = parseMineTargets(args.arg(1));
+                boolean requireTool = false;
+                boolean collectDrops = true;
+                boolean ultimine = false;
+                String ultimineShape = null;
+                String direction = null;
+                String confirmationId = null;
+
+                LuaValue optsVal = args.arg(2);
+                if (optsVal != null && !optsVal.isNil()) {
+                    LuaTable opts = optsVal.checkTable();
+                    if (!opts.rawget("require_tool").isNil()) {
+                        requireTool = opts.rawget("require_tool").checkBoolean();
+                    }
+                    if (!opts.rawget("collect_drops").isNil()) {
+                        collectDrops = opts.rawget("collect_drops").checkBoolean();
+                    }
+                    if (!opts.rawget("ultimine").isNil()) {
+                        ultimine = opts.rawget("ultimine").checkBoolean();
+                    }
+                    ultimineShape = optNonBlankString(opts.rawget("ultimine_shape"));
+                    direction = optNonBlankString(opts.rawget("direction"));
+                    confirmationId = optNonBlankString(opts.rawget("confirmation_id"));
+                }
+
+                SkillHostBridge.MineSpec spec = new SkillHostBridge.MineSpec(
+                        targets, requireTool, collectDrops, ultimine, ultimineShape, direction, confirmationId
+                );
+                Map<String, Object> traceArgs = new LinkedHashMap<>();
+                traceArgs.put("target_count", targets.size());
+                traceArgs.put("first_pos", targets.get(0).toMap());
+                if (ultimine) {
+                    traceArgs.put("ultimine", true);
+                }
+                return startOrYield(state, "host.mine_block", traceArgs, bridge.startMineBlock(spec), "mine_block_unavailable");
+            }
+
+            @Override
+            public Varargs resume(LuaState state, Object stateObj, Varargs value) {
+                return value;
+            }
+        }
+
+        private final class HostInteractBlockFn extends ResumableVarArgFunction<Object> {
+            @Override
+            protected Varargs invoke(LuaState state, DebugFrame frame, Varargs args) throws LuaError, UnwindThrowable {
+                LuaTable opts = args.arg(1).checkTable();
+                SkillHostBridge.BlockPos3 block = parseOptionalBlockPos(opts.rawget("block"), opts, false);
+                Integer entityId = opts.rawget("entity_id").isNil() ? null : opts.rawget("entity_id").checkInteger();
+                if (block == null && entityId == null) {
+                    throw new LuaError("interact_block requires x/y/z, block={x,y,z}, or entity_id");
+                }
+                String face = optNonBlankString(opts.rawget("face"));
+                if (face == null) {
+                    face = "up";
+                }
+                String hand;
+                try {
+                    hand = UseItemTracker.normalizeHand(optNonBlankString(opts.rawget("hand")));
+                } catch (IllegalArgumentException e) {
+                    throw new LuaError(e.getMessage());
+                }
+                boolean sneak = !opts.rawget("sneak").isNil() && opts.rawget("sneak").checkBoolean();
+                SkillHostBridge.HitOffset hitOffset = parseOptionalHitOffset(opts.rawget("hit_offset"));
+                boolean ultimine = !opts.rawget("ultimine").isNil() && opts.rawget("ultimine").checkBoolean();
+                String ultimineShape = optNonBlankString(opts.rawget("ultimine_shape"));
+                boolean collectDrops = !opts.rawget("collect_drops").isNil() && opts.rawget("collect_drops").checkBoolean();
+                String confirmationId = optNonBlankString(opts.rawget("confirmation_id"));
+
+                SkillHostBridge.InteractSpec spec = new SkillHostBridge.InteractSpec(
+                        block, entityId, face, hand, sneak, hitOffset, ultimine, ultimineShape, collectDrops, confirmationId
+                );
+                Map<String, Object> traceArgs = new LinkedHashMap<>();
+                if (block != null) {
+                    traceArgs.put("block", block.toMap());
+                }
+                if (entityId != null) {
+                    traceArgs.put("entity_id", entityId);
+                }
+                traceArgs.put("face", face);
+                traceArgs.put("hand", hand);
+                traceArgs.put("sneak", sneak);
+                if (hitOffset != null) {
+                    traceArgs.put("hit_offset", hitOffset.toMap());
+                }
+                return startOrYield(state, "host.interact_block", traceArgs, bridge.startInteractBlock(spec), "interact_block_unavailable");
+            }
+
+            @Override
+            public Varargs resume(LuaState state, Object stateObj, Varargs value) {
+                return value;
+            }
+        }
+
+        private final class HostUseItemFn extends ResumableVarArgFunction<Object> {
+            @Override
+            protected Varargs invoke(LuaState state, DebugFrame frame, Varargs args) throws LuaError, UnwindThrowable {
+                String hand = "main";
+                int holdTicks = 0;
+                boolean releaseOnComplete = true;
+                SkillHostBridge.Vec3d lookAt = null;
+                Integer entityId = null;
+                String confirmationId = null;
+
+                LuaValue optsVal = args.arg(1);
+                if (optsVal != null && !optsVal.isNil()) {
+                    LuaTable opts = optsVal.checkTable();
+                    try {
+                        hand = UseItemTracker.normalizeHand(optNonBlankString(opts.rawget("hand")));
+                    } catch (IllegalArgumentException e) {
+                        throw new LuaError(e.getMessage());
+                    }
+                    LuaValue holdVal = opts.rawget("hold_ticks");
+                    if (!holdVal.isNil()) {
+                        try {
+                            holdTicks = UseItemTracker.validateHoldTicks(holdVal.checkInteger());
+                        } catch (IllegalArgumentException e) {
+                            throw new LuaError(e.getMessage());
+                        }
+                    }
+                    if (!opts.rawget("release_on_complete").isNil()) {
+                        releaseOnComplete = opts.rawget("release_on_complete").checkBoolean();
+                    }
+                    lookAt = parseOptionalVec3d(opts.rawget("look_at"), "look_at");
+                    entityId = opts.rawget("entity_id").isNil() ? null : opts.rawget("entity_id").checkInteger();
+                    confirmationId = optNonBlankString(opts.rawget("confirmation_id"));
+                }
+
+                SkillHostBridge.UseItemSpec spec = new SkillHostBridge.UseItemSpec(
+                        hand, holdTicks, releaseOnComplete, lookAt, entityId, confirmationId
+                );
+                Map<String, Object> traceArgs = new LinkedHashMap<>();
+                traceArgs.put("hand", hand);
+                traceArgs.put("hold_ticks", holdTicks);
+                if (entityId != null) {
+                    traceArgs.put("entity_id", entityId);
+                }
+                return startOrYield(state, "host.use_item", traceArgs, bridge.startUseItem(spec), "use_item_unavailable");
+            }
+
+            @Override
+            public Varargs resume(LuaState state, Object stateObj, Varargs value) {
+                return value;
+            }
+        }
+
+        private final class HostBuildBlueprintFn extends ResumableVarArgFunction<Object> {
+            @Override
+            protected Varargs invoke(LuaState state, DebugFrame frame, Varargs args) throws LuaError, UnwindThrowable {
+                LuaTable opts = args.arg(1).checkTable();
+                String blueprintId = optNonBlankString(opts.rawget("blueprint_id"));
+                JsonObject inlineBlueprint = null;
+                LuaValue inlineVal = opts.rawget("inline_blueprint");
+                if (!inlineVal.isNil()) {
+                    JsonElement converted = LuaJsonCodec.luaToJson(state, inlineVal);
+                    if (!converted.isJsonObject()) {
+                        throw new LuaError("inline_blueprint must be a table object");
+                    }
+                    inlineBlueprint = converted.getAsJsonObject();
+                }
+                if (blueprintId == null && inlineBlueprint == null) {
+                    throw new LuaError("build_blueprint requires blueprint_id or inline_blueprint");
+                }
+                SkillHostBridge.BlockPos3 origin = parseRequiredBlockPos(opts.rawget("origin"), "origin");
+                String dimension = optNonBlankString(opts.rawget("dimension"));
+                int rotation = opts.rawget("rotation").isNil() ? 0 : opts.rawget("rotation").checkInteger();
+                if (rotation != 0 && rotation != 90 && rotation != 180 && rotation != 270) {
+                    throw new LuaError("rotation must be 0, 90, 180, or 270");
+                }
+                String mirror = optNonBlankString(opts.rawget("mirror"));
+                if (mirror == null) {
+                    mirror = "none";
+                } else {
+                    mirror = mirror.toLowerCase(Locale.ROOT);
+                    if (!"none".equals(mirror) && !"x".equals(mirror) && !"z".equals(mirror)) {
+                        throw new LuaError("mirror must be 'none', 'x', or 'z'");
+                    }
+                }
+                boolean clearObstructions = !opts.rawget("clear_obstructions").isNil() && opts.rawget("clear_obstructions").checkBoolean();
+                Map<String, String> paletteRemap = parseOptionalStringMap(state, opts.rawget("palette_remap"), "palette_remap");
+                String confirmationId = optNonBlankString(opts.rawget("confirmation_id"));
+
+                SkillHostBridge.BuildBlueprintSpec spec = new SkillHostBridge.BuildBlueprintSpec(
+                        blueprintId, inlineBlueprint, origin, dimension, rotation, mirror, clearObstructions, paletteRemap, confirmationId
+                );
+                Map<String, Object> traceArgs = new LinkedHashMap<>();
+                if (blueprintId != null) {
+                    traceArgs.put("blueprint_id", blueprintId);
+                } else {
+                    traceArgs.put("inline_blueprint", true);
+                }
+                traceArgs.put("origin", origin.toMap());
+                traceArgs.put("rotation", rotation);
+                traceArgs.put("mirror", mirror);
+                return startOrYield(state, "host.build_blueprint", traceArgs, bridge.startBuildBlueprint(spec), "build_blueprint_unavailable");
+            }
+
+            @Override
+            public Varargs resume(LuaState state, Object stateObj, Varargs value) {
+                return value;
+            }
+        }
+
+        private Varargs startOrYield(
+                LuaState state,
+                String callName,
+                Map<String, Object> traceArgs,
+                SkillHostBridge.PendingHostOperation op,
+                String unavailableError
+        ) throws LuaError, UnwindThrowable {
+            int line = currentLuaLine(coroutine);
+            Map<String, Object> immediate = op != null
+                    ? op.tryCompleteImmediately()
+                    : Map.of("ok", false, "error", unavailableError);
+            if (immediate != null) {
+                boolean ok = Boolean.TRUE.equals(immediate.get("ok"));
+                String err = ok ? null : String.valueOf(immediate.getOrDefault("error", unavailableError));
+                stepTrace.record(elapsedTicks, line, callName, traceArgs, ok, 0, buildCallSummary(callName, immediate, null), err);
+                return LuaJsonCodec.javaToLua(state, immediate);
+            }
+            pendingOperation = op;
+            pendingOpMeta = new PendingOpMeta(callName, line, traceArgs, elapsedTicks, false, 0, null);
+            return LuaThread.yield(state, ValueFactory.varargsOf(ValueFactory.valueOf("__aurelia_async__")));
+        }
+
         private record PendingOpMeta(
                 String call,
                 int luaLine,
@@ -1005,6 +1500,122 @@ public final class LuaSandboxEngine {
             return (Map<String, Object>) map;
         }
         throw new LuaError("params must be a table object");
+    }
+
+    private static String optNonBlankString(LuaValue val) throws LuaError {
+        if (val == null || val.isNil()) {
+            return null;
+        }
+        String s = val.checkString().trim();
+        return s.isEmpty() ? null : s;
+    }
+
+    private static SkillHostBridge.BlockPos3 parseRequiredBlockPos(LuaValue val, String label) throws LuaError {
+        if (val == null || val.isNil() || val.type() != Constants.TTABLE) {
+            throw new LuaError(label + " must be a { x, y, z } table");
+        }
+        LuaTable t = val.checkTable();
+        return new SkillHostBridge.BlockPos3(
+                t.rawget("x").checkInteger(),
+                t.rawget("y").checkInteger(),
+                t.rawget("z").checkInteger()
+        );
+    }
+
+    private static SkillHostBridge.BlockPos3 parseOptionalBlockPos(
+            LuaValue nested,
+            LuaTable parent,
+            boolean required
+    ) throws LuaError {
+        if (nested != null && !nested.isNil()) {
+            return parseRequiredBlockPos(nested, "pos");
+        }
+        LuaValue x = parent.rawget("x");
+        LuaValue y = parent.rawget("y");
+        LuaValue z = parent.rawget("z");
+        if (!x.isNil() || !y.isNil() || !z.isNil()) {
+            return new SkillHostBridge.BlockPos3(x.checkInteger(), y.checkInteger(), z.checkInteger());
+        }
+        if (required) {
+            throw new LuaError("Missing required { x, y, z } coordinates");
+        }
+        return null;
+    }
+
+    private static List<SkillHostBridge.BlockPos3> parseMineTargets(LuaValue val) throws LuaError {
+        if (val == null || val.isNil() || val.type() != Constants.TTABLE) {
+            throw new LuaError("mine_block targets must be { x, y, z } or a list of { x, y, z } tables");
+        }
+        LuaTable t = val.checkTable();
+        if (!t.rawget("x").isNil() && !t.rawget("y").isNil() && !t.rawget("z").isNil()) {
+            return List.of(new SkillHostBridge.BlockPos3(
+                    t.rawget("x").checkInteger(),
+                    t.rawget("y").checkInteger(),
+                    t.rawget("z").checkInteger()
+            ));
+        }
+        int len = t.length();
+        if (len <= 0) {
+            throw new LuaError("mine_block requires at least 1 target coordinate");
+        }
+        if (len > MAX_MINE_TARGETS) {
+            throw new LuaError("mine_block target count " + len + " exceeds max " + MAX_MINE_TARGETS);
+        }
+        List<SkillHostBridge.BlockPos3> out = new ArrayList<>(len);
+        for (int i = 1; i <= len; i++) {
+            out.add(parseRequiredBlockPos(t.rawget(i), "targets[" + i + "]"));
+        }
+        return List.copyOf(out);
+    }
+
+    private static SkillHostBridge.HitOffset parseOptionalHitOffset(LuaValue val) throws LuaError {
+        if (val == null || val.isNil()) {
+            return null;
+        }
+        LuaTable t = val.checkTable();
+        double hx = t.rawget("x").checkDouble();
+        double hy = t.rawget("y").checkDouble();
+        double hz = t.rawget("z").checkDouble();
+        try {
+            InteractHitMath.validateHitOffset(hx, hy, hz);
+        } catch (IllegalArgumentException e) {
+            throw new LuaError(e.getMessage());
+        }
+        return new SkillHostBridge.HitOffset(hx, hy, hz);
+    }
+
+    private static SkillHostBridge.Vec3d parseOptionalVec3d(LuaValue val, String label) throws LuaError {
+        if (val == null || val.isNil()) {
+            return null;
+        }
+        if (val.type() != Constants.TTABLE) {
+            throw new LuaError(label + " must be a { x, y, z } table");
+        }
+        LuaTable t = val.checkTable();
+        double x = t.rawget("x").checkDouble();
+        double y = t.rawget("y").checkDouble();
+        double z = t.rawget("z").checkDouble();
+        if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
+            throw new LuaError(label + " coordinates must be finite numbers");
+        }
+        return new SkillHostBridge.Vec3d(x, y, z);
+    }
+
+    private static Map<String, String> parseOptionalStringMap(LuaState state, LuaValue val, String label) throws LuaError {
+        if (val == null || val.isNil()) {
+            return Map.of();
+        }
+        Object converted = LuaJsonCodec.luaToJava(state, val);
+        if (!(converted instanceof Map<?, ?> map)) {
+            throw new LuaError(label + " must be a string-to-string table");
+        }
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> e : map.entrySet()) {
+            if (e.getKey() != null && e.getValue() != null) {
+                out.put(String.valueOf(e.getKey()), String.valueOf(e.getValue()));
+            }
+        }
+        return out;
     }
 
     /**
@@ -1138,6 +1749,14 @@ public final class LuaSandboxEngine {
             }
         } else if ("host.craft".equals(call)) {
             sb.append("crafted=").append(result.getOrDefault("crafted", 0));
+        } else if ("host.place_block".equals(call) && Boolean.TRUE.equals(result.get("ok"))) {
+            sb.append("placed=").append(result.getOrDefault("block_id", "ok"));
+        } else if ("host.mine_block".equals(call) && Boolean.TRUE.equals(result.get("ok"))) {
+            Object mined = result.get("mined_blocks");
+            int count = mined instanceof List<?> l ? l.size() : 0;
+            sb.append("mined=").append(count);
+        } else if ("host.build_blueprint".equals(call) && Boolean.TRUE.equals(result.get("ok"))) {
+            sb.append("placed=").append(result.getOrDefault("placed_count", result.getOrDefault("placed", "ok")));
         } else if (Boolean.TRUE.equals(result.get("ok"))) {
             sb.append("ok");
         } else {

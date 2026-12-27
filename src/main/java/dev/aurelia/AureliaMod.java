@@ -176,6 +176,7 @@ public final class AureliaMod {
                 AureliaConfig::resolvedRescueCooldownSeconds,
                 AureliaConfig::resolvedRescueCombatLockSeconds
         );
+        sessionManager.setSkillsDirectBlueprintMaxBlocksSupplier(AureliaConfig::resolvedSkillsDirectBlueprintMaxBlocks);
         adapterRegistry.bindProviders(sessionManager.providerContext());
         AureliaPayloads.registerVisionServerHandler(sessionManager::onVisionResponsePayload);
 

@@ -5,7 +5,7 @@ description: NeoForge common/client TOML configs and the /aurelia Brigadier comm
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-27 (m14-player-vision-and-oss-polish)
+verified: 2026-12-27 (m24-lua-skill-host-api-v2)
 entity: src/main/java/dev/aurelia/config/AureliaConfig.java
 ---
 
@@ -19,7 +19,7 @@ All engine thresholds are read via clamped resolver suppliers (`AureliaConfig::r
 
 ## Shape
 
-- `AureliaConfig` defines 12 TOML sections (`bridge`, `autonomy` including `idleSnapshotSeconds`/`snapshotCooldownSeconds`/`maxOpportunities`, `player`, `coop`, `safety`, `locomotion`, `survival`, `knowledge`, `skills`, `builder`, `adapters`, and `vision`) in `aurelia-common.toml`.
+- `AureliaConfig` defines 12 TOML sections (`bridge`, `autonomy` including `idleSnapshotSeconds`/`snapshotCooldownSeconds`/`maxOpportunities`, `player`, `coop`, `safety`, `locomotion`, `survival`, `knowledge`, `skills` including `directBlueprintMaxBlocks`, `builder`, `adapters`, and `vision`) in `aurelia-common.toml`.
 - `AureliaClientConfig` defines client-only toggles (`antiPause`, HUD/overhead status display, `showGhostPreview`, `ghostPreviewOpacity`, `ghostPreviewMaxRenderBlocks`, `allowVisionCapture`, `showVisionIndicator`, `visionHotkeyFormat`, `visionHotkeyMaxWidth`, `visionHotkeyMaxHeight`) registered by `AureliaClientMod`.
 - `AureliaCommands` registers `/aurelia status | vision [status|enable|disable] | knowledge [status|rebuild] | skills [list|status|stop] | build <status|preview clear|pause|resume [build_id]|cancel> | autonomy <mode|snapshot> | trust [on|off|status] | confirm [id] | deny [id] | join | leave | tp | unstuck`.
 

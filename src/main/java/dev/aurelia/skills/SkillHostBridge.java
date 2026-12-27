@@ -1,6 +1,7 @@
 package dev.aurelia.skills;
 
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 
 import java.util.List;
 import java.util.Map;
@@ -43,6 +44,198 @@ public interface SkillHostBridge {
      * Captures live world/capability/inventory diagnostics on skill failure.
      */
     Map<String, Object> collectEnvironmentDiagnostics(Map<String, Object> lastInspectedContainer);
+
+    // --- Host API v2 synchronous methods (safe defaults preserve v1 test doubles) ---
+
+    default Map<String, Object> inspectBlock(
+            int x,
+            int y,
+            int z,
+            String dimension,
+            boolean includeNbt,
+            boolean includeContainerData
+    ) {
+        return Map.of("ok", false, "error", "inspect_block_unavailable");
+    }
+
+    default Map<String, Object> clickMenuButton(
+            int x,
+            int y,
+            int z,
+            String dimension,
+            int buttonId,
+            String confirmationId
+    ) {
+        return Map.of("ok", false, "error", "click_menu_button_unavailable");
+    }
+
+    default Map<String, Object> selectSlot(int slot) {
+        return Map.of("ok", false, "error", "select_slot_unavailable");
+    }
+
+    default Map<String, Object> dropItem(DropSpec spec) {
+        return Map.of("ok", false, "error", "drop_item_unavailable");
+    }
+
+    default Map<String, Object> knowledgeRecipe(String itemId, String recipeType, int limit) {
+        return Map.of(
+                "ok", false,
+                "indexed", false,
+                "count", 0,
+                "recipes", List.of(),
+                "error", "knowledge_unavailable"
+        );
+    }
+
+    // --- Host API v2 yielding multi-tick operations ---
+
+    default PendingHostOperation startPlaceBlock(PlaceSpec spec) {
+        return unavailableOperation("place_block_unavailable");
+    }
+
+    default PendingHostOperation startMineBlock(MineSpec spec) {
+        return unavailableOperation("mine_block_unavailable");
+    }
+
+    default PendingHostOperation startInteractBlock(InteractSpec spec) {
+        return unavailableOperation("interact_block_unavailable");
+    }
+
+    default PendingHostOperation startUseItem(UseItemSpec spec) {
+        return unavailableOperation("use_item_unavailable");
+    }
+
+    default PendingHostOperation startBuildBlueprint(BuildBlueprintSpec spec) {
+        return unavailableOperation("build_blueprint_unavailable");
+    }
+
+    /**
+     * Pure-Java policy deciding whether a skill-initiated blueprint build may run directly
+     * without Ghost Preview confirmation.
+     */
+    static boolean allowDirectBlueprint(
+            int blockCount,
+            int directLimit,
+            boolean trustedMode,
+            boolean requirePreviewConfirmation,
+            boolean confirmationApproved
+    ) {
+        if (!requirePreviewConfirmation || trustedMode || confirmationApproved) {
+            return true;
+        }
+        return directLimit > 0 && blockCount <= directLimit;
+    }
+
+    private static PendingHostOperation unavailableOperation(String errorCode) {
+        Map<String, Object> res = Map.of("ok", false, "error", errorCode);
+        return new PendingHostOperation() {
+            @Override
+            public Map<String, Object> tryCompleteImmediately() {
+                return res;
+            }
+
+            @Override
+            public OperationTickResult tick() {
+                return OperationTickResult.completed(res);
+            }
+        };
+    }
+
+    /**
+     * Pure-Java integer block coordinate triple.
+     */
+    record BlockPos3(int x, int y, int z) {
+        public Map<String, Object> toMap() {
+            return Map.of("x", x, "y", y, "z", z);
+        }
+    }
+
+    /**
+     * Pure-Java double precision coordinate triple (used for {@code look_at}).
+     */
+    record Vec3d(double x, double y, double z) {
+        public Map<String, Object> toMap() {
+            return Map.of("x", x, "y", y, "z", z);
+        }
+    }
+
+    /**
+     * Pure-Java sub-block hit offset inside {@code [0.0, 1.0]}.
+     */
+    record HitOffset(double x, double y, double z) {
+        public Map<String, Object> toMap() {
+            return Map.of("x", x, "y", y, "z", z);
+        }
+    }
+
+    record DropSpec(
+            String itemId,
+            Integer inventorySlot,
+            Integer count,
+            boolean dropAll,
+            String towardPlayer,
+            String confirmationId
+    ) {
+    }
+
+    record PlaceSpec(
+            String itemId,
+            BlockPos3 pos,
+            String near,
+            String player,
+            String face,
+            boolean pullFromStorage,
+            String confirmationId
+    ) {
+    }
+
+    record MineSpec(
+            List<BlockPos3> targets,
+            boolean requireTool,
+            boolean collectDrops,
+            boolean ultimine,
+            String ultimineShape,
+            String direction,
+            String confirmationId
+    ) {
+    }
+
+    record InteractSpec(
+            BlockPos3 block,
+            Integer entityId,
+            String face,
+            String hand,
+            boolean sneak,
+            HitOffset hitOffset,
+            boolean ultimine,
+            String ultimineShape,
+            boolean collectDrops,
+            String confirmationId
+    ) {
+    }
+
+    record UseItemSpec(
+            String hand,
+            int holdTicks,
+            boolean releaseOnComplete,
+            Vec3d lookAt,
+            Integer entityId,
+            String confirmationId
+    ) {
+    }
+
+    record BuildBlueprintSpec(
+            String blueprintId,
+            JsonObject inlineBlueprint,
+            BlockPos3 origin,
+            String dimension,
+            int rotation,
+            String mirror,
+            boolean clearObstructions,
+            Map<String, String> paletteRemap,
+            String confirmationId
+    ) {
+    }
 
     /**
      * Endpoint descriptor for {@code host.container_transfer}: either {@code "inventory"}

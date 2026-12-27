@@ -5,10 +5,18 @@ import dev.aurelia.action.ActionRunner;
 import dev.aurelia.action.CompanionAction;
 import dev.aurelia.action.ContainerTransferAction;
 import dev.aurelia.action.CraftAction;
+import dev.aurelia.action.DropAction;
+import dev.aurelia.action.EquipAction;
+import dev.aurelia.action.InteractAction;
+import dev.aurelia.action.MineAction;
 import dev.aurelia.action.MoveAction;
+import dev.aurelia.action.PlaceBlockAction;
+import dev.aurelia.action.UseItemAction;
 import dev.aurelia.adapter.AdapterRegistry;
 import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.bridge.EventQueue;
+import dev.aurelia.builder.BlueprintManager;
+import dev.aurelia.knowledge.ModpackKnowledgeService;
 import dev.aurelia.locomotion.LocomotionController;
 import dev.aurelia.locomotion.WorldScanner;
 import dev.aurelia.memory.WorldMemoryStore;
@@ -16,12 +24,15 @@ import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.provider.FlightHierarchy;
 import dev.aurelia.provider.UpgradeUiProvider;
 import dev.aurelia.safety.SafetyGuard;
+import dev.aurelia.storage.BlockInspector;
 import dev.aurelia.storage.ContainerInspector;
 import dev.aurelia.storage.UnifiedStorageService;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
@@ -40,6 +51,7 @@ import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 
 /**
  * Live NeoForge 1.21.1 server-side implementation of {@link SkillHostBridge}, routing every
@@ -65,6 +77,12 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
     private final IntSupplier maxScanRadiusSupplier;
     private final BooleanSupplier destructiveDefaultSupplier;
     private final Consumer<String> chatSender;
+    @Nullable
+    private final BlueprintManager blueprintManager;
+    @Nullable
+    private final Supplier<ModpackKnowledgeService> knowledgeServiceSupplier;
+    private final IntSupplier directBlueprintMaxBlocksSupplier;
+    private final BooleanSupplier trustedModeSupplier;
 
     public MinecraftSkillHostBridge(
             SyntheticPlayer companion,
@@ -82,6 +100,35 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
             BooleanSupplier destructiveDefaultSupplier,
             Consumer<String> chatSender
     ) {
+        this(
+                companion, server, safetyGuard, locomotion, flightHierarchy,
+                worldMemoryStore, unifiedStorageService, upgradeUiRegistry,
+                adapterRegistry, actionRunner, eventQueue,
+                maxScanRadiusSupplier, destructiveDefaultSupplier, chatSender,
+                null, null, () -> 64, () -> false
+        );
+    }
+
+    public MinecraftSkillHostBridge(
+            SyntheticPlayer companion,
+            MinecraftServer server,
+            SafetyGuard safetyGuard,
+            LocomotionController locomotion,
+            FlightHierarchy flightHierarchy,
+            WorldMemoryStore worldMemoryStore,
+            UnifiedStorageService unifiedStorageService,
+            UpgradeUiProvider.Registry upgradeUiRegistry,
+            AdapterRegistry adapterRegistry,
+            ActionRunner actionRunner,
+            EventQueue eventQueue,
+            IntSupplier maxScanRadiusSupplier,
+            BooleanSupplier destructiveDefaultSupplier,
+            Consumer<String> chatSender,
+            @Nullable BlueprintManager blueprintManager,
+            @Nullable Supplier<ModpackKnowledgeService> knowledgeServiceSupplier,
+            @Nullable IntSupplier directBlueprintMaxBlocksSupplier,
+            @Nullable BooleanSupplier trustedModeSupplier
+    ) {
         this.companion = Objects.requireNonNull(companion, "companion");
         this.server = Objects.requireNonNull(server, "server");
         this.safetyGuard = Objects.requireNonNull(safetyGuard, "safetyGuard");
@@ -96,6 +143,10 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
         this.maxScanRadiusSupplier = Objects.requireNonNull(maxScanRadiusSupplier, "maxScanRadiusSupplier");
         this.destructiveDefaultSupplier = Objects.requireNonNull(destructiveDefaultSupplier, "destructiveDefaultSupplier");
         this.chatSender = Objects.requireNonNull(chatSender, "chatSender");
+        this.blueprintManager = blueprintManager;
+        this.knowledgeServiceSupplier = knowledgeServiceSupplier;
+        this.directBlueprintMaxBlocksSupplier = directBlueprintMaxBlocksSupplier != null ? directBlueprintMaxBlocksSupplier : () -> 64;
+        this.trustedModeSupplier = trustedModeSupplier != null ? trustedModeSupplier : () -> false;
     }
 
     @Override
@@ -417,6 +468,241 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
     @Override
     public Map<String, Object> collectEnvironmentDiagnostics(@Nullable Map<String, Object> lastInspectedContainer) {
         return SkillDiagnosticCollector.collect(companion, lastInspectedContainer);
+    }
+
+    // --- Host API v2 synchronous methods ---
+
+    @Override
+    public Map<String, Object> inspectBlock(
+            int x,
+            int y,
+            int z,
+            @Nullable String dimension,
+            boolean includeNbt,
+            boolean includeContainerData
+    ) {
+        BridgeState.BlockInspectRequest req = new BridgeState.BlockInspectRequest(
+                new BridgeState.BlockPosInput(x, y, z),
+                dimension,
+                includeNbt,
+                includeContainerData
+        );
+        Map<String, Object> raw = BlockInspector.inspect(companion, req);
+        return normalizeErrorKey(raw, "code", "inspect_block_failed");
+    }
+
+    @Override
+    public Map<String, Object> clickMenuButton(
+            int x,
+            int y,
+            int z,
+            @Nullable String dimension,
+            int buttonId,
+            @Nullable String confirmationId
+    ) {
+        BridgeState.ContainerClickButtonRequest req = new BridgeState.ContainerClickButtonRequest(
+                new BridgeState.BlockPosInput(x, y, z),
+                dimension,
+                buttonId,
+                confirmationId
+        );
+        Map<String, Object> raw = ContainerInspector.clickMenuButton(companion, req, safetyGuard);
+        return normalizeErrorKey(raw, "code", "click_menu_button_failed");
+    }
+
+    @Override
+    public Map<String, Object> selectSlot(int slot) {
+        try {
+            return EquipAction.selectHotbarSlot(companion, slot);
+        } catch (IllegalArgumentException e) {
+            return Map.of("ok", false, "error", "invalid_slot", "reason", e.getMessage());
+        }
+    }
+
+    @Override
+    public Map<String, Object> dropItem(DropSpec spec) {
+        try {
+            BridgeState.DropActionRequest req = new BridgeState.DropActionRequest(
+                    spec.itemId(),
+                    spec.inventorySlot(),
+                    spec.count(),
+                    spec.dropAll(),
+                    spec.towardPlayer(),
+                    spec.confirmationId()
+            );
+            Map<String, Object> raw = DropAction.execute(companion, req, safetyGuard);
+            return normalizeErrorKey(raw, "status", "drop_item_failed");
+        } catch (IllegalArgumentException e) {
+            return Map.of("ok", false, "error", "invalid_argument", "reason", e.getMessage());
+        }
+    }
+
+    @Override
+    public Map<String, Object> knowledgeRecipe(String itemId, @Nullable String recipeType, int limit) {
+        ModpackKnowledgeService ks = knowledgeServiceSupplier != null ? knowledgeServiceSupplier.get() : null;
+        if (ks == null) {
+            return Map.of(
+                    "ok", false,
+                    "indexed", false,
+                    "count", 0,
+                    "recipes", List.of(),
+                    "error", "knowledge_unavailable"
+            );
+        }
+        int clampedLimit = Math.clamp(limit, LuaSandboxEngine.MIN_RECIPE_LIMIT, LuaSandboxEngine.MAX_RECIPE_LIMIT);
+        String normItem = normalizeItemId(itemId);
+        Map<String, Object> raw = ks.searchRecipes(new BridgeState.RecipeSearchRequest(
+                null, normItem, null, recipeType, null, clampedLimit
+        ));
+        Object status = raw.getOrDefault("index_status", raw.get("status"));
+        boolean indexed = "ready".equals(status);
+        List<?> recipes = raw.get("recipes") instanceof List<?> l ? l : List.of();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("indexed", indexed);
+        out.put("status", status != null ? status : "unknown");
+        out.put("count", recipes.size());
+        out.put("total_matches", raw.getOrDefault("total_matches", recipes.size()));
+        out.put("truncated", raw.getOrDefault("truncated", false));
+        out.put("recipes", recipes);
+        return out;
+    }
+
+    // --- Host API v2 yielding multi-tick operations ---
+
+    @Override
+    public PendingHostOperation startPlaceBlock(PlaceSpec spec) {
+        BlockPos explicitPos = spec.pos() != null
+                ? new BlockPos(spec.pos().x(), spec.pos().y(), spec.pos().z())
+                : null;
+        PlaceBlockAction action = new PlaceBlockAction(
+                "skill-place",
+                spec.itemId(),
+                explicitPos,
+                spec.near(),
+                spec.player(),
+                spec.face(),
+                spec.pullFromStorage(),
+                spec.confirmationId(),
+                unifiedStorageService
+        );
+        return new ActionBackedOperation(action, false);
+    }
+
+    @Override
+    public PendingHostOperation startMineBlock(MineSpec spec) {
+        List<BlockPos> positions = new ArrayList<>(spec.targets().size());
+        for (BlockPos3 p : spec.targets()) {
+            positions.add(new BlockPos(p.x(), p.y(), p.z()));
+        }
+        Direction direction = spec.direction() != null ? Direction.byName(spec.direction().toLowerCase(Locale.ROOT)) : null;
+        MineAction action = new MineAction(
+                "skill-mine",
+                positions,
+                spec.requireTool(),
+                spec.collectDrops(),
+                spec.confirmationId(),
+                spec.ultimine(),
+                spec.ultimineShape(),
+                direction,
+                adapterRegistry
+        );
+        return new ActionBackedOperation(action, false);
+    }
+
+    @Override
+    public PendingHostOperation startInteractBlock(InteractSpec spec) {
+        BlockPos blockPos = spec.block() != null
+                ? new BlockPos(spec.block().x(), spec.block().y(), spec.block().z())
+                : null;
+        Direction face = spec.face() != null ? Direction.byName(spec.face().toLowerCase(Locale.ROOT)) : Direction.UP;
+        if (face == null) {
+            face = Direction.UP;
+        }
+        InteractionHand hand = "off".equalsIgnoreCase(spec.hand()) ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+        BridgeState.Vec3Input hitOffset = spec.hitOffset() != null
+                ? new BridgeState.Vec3Input(spec.hitOffset().x(), spec.hitOffset().y(), spec.hitOffset().z())
+                : null;
+        InteractAction action = new InteractAction(
+                "skill-interact",
+                blockPos,
+                face,
+                spec.entityId(),
+                hand,
+                spec.sneak(),
+                spec.confirmationId(),
+                spec.ultimine(),
+                spec.ultimineShape(),
+                spec.collectDrops(),
+                adapterRegistry,
+                hitOffset
+        );
+        return new ActionBackedOperation(action, false);
+    }
+
+    @Override
+    public PendingHostOperation startUseItem(UseItemSpec spec) {
+        BridgeState.Vec3Input lookAt = spec.lookAt() != null
+                ? new BridgeState.Vec3Input(spec.lookAt().x(), spec.lookAt().y(), spec.lookAt().z())
+                : null;
+        UseItemAction action = new UseItemAction(
+                "skill-use-item",
+                spec.hand(),
+                spec.holdTicks(),
+                spec.releaseOnComplete(),
+                lookAt,
+                spec.entityId(),
+                spec.confirmationId()
+        );
+        return new ActionBackedOperation(action, false);
+    }
+
+    @Override
+    public PendingHostOperation startBuildBlueprint(BuildBlueprintSpec spec) {
+        if (blueprintManager == null) {
+            return immediateResultOperation(Map.of(
+                    "ok", false,
+                    "error", "builder_unavailable",
+                    "reason", "BlueprintManager is not available"
+            ));
+        }
+        BlueprintManager.SkillBuildPrepResult prep = blueprintManager.prepareSkillBuild(
+                companion,
+                spec,
+                directBlueprintMaxBlocksSupplier.getAsInt(),
+                trustedModeSupplier.getAsBoolean()
+        );
+        if (prep.immediateResult() != null) {
+            return immediateResultOperation(prep.immediateResult());
+        }
+        return new ActionBackedOperation(prep.action(), false);
+    }
+
+    private static PendingHostOperation immediateResultOperation(Map<String, Object> res) {
+        return new PendingHostOperation() {
+            @Override
+            public Map<String, Object> tryCompleteImmediately() {
+                return res;
+            }
+
+            @Override
+            public OperationTickResult tick() {
+                return OperationTickResult.completed(res);
+            }
+        };
+    }
+
+    private static Map<String, Object> normalizeErrorKey(@Nullable Map<String, Object> raw, String fallbackKey, String defaultCode) {
+        if (raw == null) {
+            return Map.of("ok", false, "error", defaultCode);
+        }
+        if (!Boolean.TRUE.equals(raw.get("ok")) && !raw.containsKey("error")) {
+            Map<String, Object> copy = new LinkedHashMap<>(raw);
+            Object fallback = raw.get(fallbackKey);
+            copy.put("error", fallback != null ? String.valueOf(fallback) : defaultCode);
+            return copy;
+        }
+        return raw;
     }
 
     private CompanionAction.ActionContext actionContext() {

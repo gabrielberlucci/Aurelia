@@ -848,7 +848,7 @@ class BrainBridgeServerTest {
         assertEquals("1.0.0", json.get("mod_version").getAsString());
         assertTrue(json.get("server_running").getAsBoolean());
         assertFalse(json.get("companion_online").getAsBoolean());
-        assertEquals("1.4.0", json.get("schema_version").getAsString());
+        assertEquals("1.5.0", json.get("schema_version").getAsString());
         assertEquals(server.openApiSchemaHash(), json.get("schema_hash").getAsString());
         assertEquals("/openapi.yaml", json.get("openapi_path").getAsString());
         assertEquals(64, json.get("schema_hash").getAsString().length());
@@ -886,7 +886,7 @@ class BrainBridgeServerTest {
         assertEquals("\"" + server.openApiSchemaHash() + "\"", response.headers().firstValue("ETag").orElse(null));
         assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(null));
         assertTrue(response.body().contains("openapi: 3.1.0"));
-        assertTrue(response.body().contains("version: 1.4.0"));
+        assertTrue(response.body().contains("version: 1.5.0"));
         assertTrue(response.body().contains("CurrentActionState:"));
         assertTrue(response.body().contains("ActionStuckEventPayload:"));
         assertTrue(response.body().contains("ContainerTransferResponse:"));
@@ -1877,7 +1877,7 @@ class BrainBridgeServerTest {
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(200, openApi.statusCode());
-        assertTrue(openApi.body().contains("version: 1.4.0"));
+        assertTrue(openApi.body().contains("version: 1.5.0"));
         assertTrue(openApi.body().contains("ironjetpacks"));
         assertTrue(openApi.body().contains("mekanism"));
         assertTrue(openApi.body().contains("relics"));
@@ -2157,7 +2157,7 @@ class BrainBridgeServerTest {
         );
         assertEquals(200, openApi.statusCode());
         String yaml = openApi.body();
-        assertTrue(yaml.contains("version: 1.4.0"));
+        assertTrue(yaml.contains("version: 1.5.0"));
         assertTrue(yaml.contains("player_view_shared"));
 
         List<String> expectedRoutes = List.of(
@@ -2372,7 +2372,7 @@ class BrainBridgeServerTest {
         JsonObject json = JsonParser.parseString(response.body()).getAsJsonObject();
         assertTrue(json.get("ok").getAsBoolean());
         assertEquals(server.openApiSchemaVersion(), json.get("schema_version").getAsString());
-        assertEquals("1.4.0", json.get("schema_version").getAsString());
+        assertEquals("1.5.0", json.get("schema_version").getAsString());
         assertEquals(server.openApiSchemaHash(), json.get("schema_hash").getAsString());
         assertEquals("/openapi.yaml", json.get("openapi_path").getAsString());
     }

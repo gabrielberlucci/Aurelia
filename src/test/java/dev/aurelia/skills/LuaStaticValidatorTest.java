@@ -78,7 +78,34 @@ class LuaStaticValidatorTest {
         SkillRecord.ValidationResult res = LuaStaticValidator.validate(lua);
         assertFalse(res.ok());
         assertTrue(res.errors().stream().anyMatch(e -> "missing_entry_point".equals(e.code())));
-        assertTrue(res.errors().stream().anyMatch(e -> "unknown_host_method".equals(e.code()) && e.line() == 2));
+        assertTrue(res.errors().stream().anyMatch(e ->
+                "unknown_host_method".equals(e.code())
+                        && e.line() == 2
+                        && e.message().contains("Host API v2")
+        ));
+    }
+
+    @Test
+    void allowsAll25HostApiV2Methods() {
+        assertEquals(25, LuaStaticValidator.ALLOWED_HOST_METHODS.size());
+        String lua = """
+                function run(params)
+                    host.inspect_block(0, 64, 0, { include_nbt = false })
+                    host.click_menu_button(0, 64, 0, 1)
+                    host.select_slot(0)
+                    host.drop_item({ item_id = "minecraft:stone", count = 1 })
+                    host.knowledge_recipe("minecraft:furnace", { limit = 5 })
+                    host.place_block({ item_id = "minecraft:cobblestone", pos = { x = 1, y = 64, z = 0 } })
+                    host.mine_block({ { x = 1, y = 64, z = 0 } })
+                    host.interact_block({ x = 1, y = 64, z = 0, face = "north", sneak = true, hit_offset = { x = 0.5, y = 0.5, z = 0.1 } })
+                    host.use_item({ hand = "main", hold_ticks = 0 })
+                    host.build_blueprint({ inline_blueprint = { primitives = {} }, origin = { x = 0, y = 64, z = 0 } })
+                    return { ok = true }
+                end
+                """;
+        SkillRecord.ValidationResult res = LuaStaticValidator.validate(lua, "host_api_v2_test");
+        assertTrue(res.ok(), () -> "Unexpected errors: " + res.errors());
+        assertTrue(res.errors().isEmpty());
     }
 
     @Test

@@ -73,6 +73,7 @@ public final class AureliaConfig {
     public static final ModConfigSpec.IntValue SKILLS_DEFAULT_MAX_TICKS;
     public static final ModConfigSpec.IntValue SKILLS_MAX_TRACE_STEPS;
     public static final ModConfigSpec.IntValue SKILLS_MAX_CHAT_MESSAGES_PER_RUN;
+    public static final ModConfigSpec.IntValue SKILLS_DIRECT_BLUEPRINT_MAX_BLOCKS;
 
     public static final ModConfigSpec.BooleanValue BUILDER_ENABLED;
     public static final ModConfigSpec.IntValue BUILDER_MAX_BLUEPRINT_BLOCKS;
@@ -276,6 +277,10 @@ public final class AureliaConfig {
         SKILLS_MAX_CHAT_MESSAGES_PER_RUN = BUILDER
                 .comment("Maximum number of host.chat() messages a single skill run may broadcast.")
                 .defineInRange("maxChatMessagesPerRun", 10, 0, 50);
+
+        SKILLS_DIRECT_BLUEPRINT_MAX_BLOCKS = BUILDER
+                .comment("Maximum non-air blocks a Lua skill may place via host.build_blueprint() without preview confirmation when trust is off (0 always requires confirmation).")
+                .defineInRange("directBlueprintMaxBlocks", 64, 0, 1024);
 
         BUILDER.pop();
 
@@ -522,6 +527,10 @@ public final class AureliaConfig {
 
     public static int resolvedSkillsMaxChatMessagesPerRun() {
         return Math.clamp(SKILLS_MAX_CHAT_MESSAGES_PER_RUN.get(), 0, 50);
+    }
+
+    public static int resolvedSkillsDirectBlueprintMaxBlocks() {
+        return Math.clamp(SKILLS_DIRECT_BLUEPRINT_MAX_BLOCKS.get(), 0, 1024);
     }
 
     public static boolean resolvedBuilderEnabled() {

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 1.4.0
+  version: 1.5.0
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Serve (or Funnel),
@@ -34,7 +34,10 @@ info:
     (/world/inspect_block with BlockState, per-face Energy/Fluid/Item capabilities,
     ContainerData, and opt-in bounded NBT), sub-block hit_offset targeting on
     /action/interact, /container/click_button, and mod-safe setPlacedBy/DataComponent
-    blueprint placement.
+    blueprint placement, and Phase 5 (m24) Lua Skill Host API v2 expanding the Cobalt
+    sandbox to 25 host.* bindings (inspect_block, click_menu_button, select_slot, drop_item,
+    knowledge_recipe, place_block, mine_block, interact_block, use_item, and safety-gated
+    build_blueprint with [skills].directBlueprintMaxBlocks default 64).
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -1662,8 +1665,11 @@ paths:
       summary: Validate and persist a reusable global Lua 5.2 skill
       description: >
         Runs static pre-validation (Cobalt syntax check, forbidden sandbox API scan, canonical
-        `function run(params)` entry-point check, Host API v1 allow-list check) and atomically
+        `function run(params)` entry-point check, 25-method Host API v2 allow-list check) and atomically
         persists the skill under `config/aurelia/skills/` keyed by `(mod_id, mod_version, skill_id)`.
+        Host API v2 adds `inspect_block`, `click_menu_button`, `select_slot`, `drop_item`,
+        `knowledge_recipe`, `place_block`, `mine_block`, `interact_block`, `use_item`, and
+        `build_blueprint` (preserving all 15 Host API v1 bindings).
         Returns HTTP 400 with line-numbered `validation_errors` if static validation fails.
       requestBody:
         required: true
@@ -1751,6 +1757,15 @@ paths:
         only when `dry_validate_only: true`). Emits `skill_started`, `skill_completed`,
         `skill_failed` (with line number, source snippet, step-trace, and live world/capability/slot
         diagnostics), or `skill_cancelled` events on `GET /events/wait`.
+        Supports all 25 Host API v2 `host.*` methods: 15 v1 methods (`log`, `chat`, `inventory_count`,
+        `storage_search`, `find_blocks`, `move_to`, `container_inspect`, `container_transfer`, `craft`,
+        `adapter_call`, `sleep_ticks`, `state_get`, `state_set`, `empty_array`, `abort`), 5 synchronous
+        v2 methods (`inspect_block` defaulting `include_nbt=false`, `click_menu_button` 0..1024,
+        `select_slot` 0..8, `drop_item`, `knowledge_recipe` limit 1..25), and 5 yielding multi-tick v2
+        methods (`place_block`, `mine_block` max 64 targets, `interact_block` with `face`/`hand`/`sneak`/
+        `hit_offset`/`entity_id`/`ultimine`, `use_item` hold_ticks 0..200, and `build_blueprint` for
+        saved `blueprint_id` or `inline_blueprint` gated by `[skills].directBlueprintMaxBlocks`,
+        default 64, returning `confirmation_required` with a Ghost Preview when exceeded and untrusted).
       requestBody:
         required: true
         content:

@@ -10,6 +10,7 @@ import dev.aurelia.network.GhostPreviewPayload;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.safety.ConfirmationManager;
 import dev.aurelia.safety.SafetyGuard;
+import dev.aurelia.skills.SkillHostBridge;
 import dev.aurelia.storage.UnifiedStorageService;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -482,6 +483,194 @@ public final class BlueprintManager {
         } catch (IOException e) {
             return errorMap("io_error", "Failed to load blueprint: " + e.getMessage());
         }
+    }
+
+    /**
+     * Result of preparing a skill-initiated blueprint build without replacing {@code SkillRunAction}
+     * in {@link ActionRunner}. Either {@code immediateResult} is non-null (error or
+     * {@code confirmation_required}) or {@code action} is ready to tick inside {@code ActionBackedOperation}.
+     */
+    public record SkillBuildPrepResult(
+            @Nullable BuildBlueprintAction action,
+            @Nullable Map<String, Object> immediateResult
+    ) {
+    }
+
+    /**
+     * Prepares a {@link BuildBlueprintAction} for execution inside a Lua skill coroutine without
+     * calling {@code actionRunner.start(...)}. Enforces FTB Chunks claim hard-denials, unloaded-block
+     * checks, and the configurable {@code [skills].directBlueprintMaxBlocks} confirmation threshold.
+     */
+    public SkillBuildPrepResult prepareSkillBuild(
+            SyntheticPlayer companion,
+            SkillHostBridge.BuildBlueprintSpec spec,
+            int directBlueprintMaxBlocks,
+            boolean trustedMode
+    ) {
+        if (!enabledSupplier.getAsBoolean()) {
+            return new SkillBuildPrepResult(null, skillErrorMap(
+                    "builder_disabled", "Builder engine is disabled by config ([builder].enabled = false)"
+            ));
+        }
+        try {
+            int maxBlocks = maxBlocksSupplier.getAsInt();
+            Blueprint base;
+            if (spec.inlineBlueprint() != null) {
+                base = BlueprintPrimitiveCompiler.compile(spec.inlineBlueprint(), paletteResolver(), maxBlocks);
+            } else if (spec.blueprintId() != null && !spec.blueprintId().isBlank()) {
+                Optional<Blueprint> loaded = store.load(spec.blueprintId(), maxBlocks);
+                if (loaded.isEmpty()) {
+                    return new SkillBuildPrepResult(null, skillErrorMap(
+                            "blueprint_not_found", "Unknown blueprint_id: " + spec.blueprintId()
+                    ));
+                }
+                base = loaded.get();
+            } else {
+                return new SkillBuildPrepResult(null, skillErrorMap(
+                        "missing_blueprint", "Provide either blueprint_id or inline_blueprint"
+                ));
+            }
+
+            Blueprint transformed = base.transformed(spec.rotation(), spec.mirror(), spec.paletteRemap());
+            String dim = resolveDimension(spec.dimension(), companion);
+            ServerLevel level = resolveLevel(dim);
+            if (level == null) {
+                return new SkillBuildPrepResult(null, skillErrorMap(
+                        "unknown_dimension", "Dimension '" + dim + "' is not loaded"
+                ));
+            }
+            BlockPos origin = new BlockPos(spec.origin().x(), spec.origin().y(), spec.origin().z());
+
+            // Hard-deny foreign FTB Chunks claims
+            SafetyGuard.SafetyDecision claimCheck = checkClaimsForBlueprint(transformed, dim, origin);
+            if (!claimCheck.allowed()) {
+                Map<String, Object> err = skillErrorMap(claimCheck.code(), claimCheck.reason());
+                err.put("hard_denied", claimCheck.hardDenied());
+                return new SkillBuildPrepResult(null, err);
+            }
+
+            // Reject if any unmapped unloaded blocks remain
+            List<String> unloaded = findUnloadedBlocks(transformed);
+            if (!unloaded.isEmpty()) {
+                Map<String, Object> err = skillErrorMap(
+                        "unloaded_blocks",
+                        "Blueprint contains blocks not present in the current modpack; apply palette_remap first."
+                );
+                err.put("unloaded_blocks", unloaded);
+                return new SkillBuildPrepResult(null, err);
+            }
+
+            String scopeKey = buildScopeKey(transformed.blueprintId(), dim, origin, transformed.contentHash());
+            boolean confirmationApproved = confirmationManager.isApproved(spec.confirmationId(), scopeKey);
+            boolean requireConfirm = requirePreviewConfirmationSupplier.getAsBoolean();
+            boolean allowDirect = SkillHostBridge.allowDirectBlueprint(
+                    transformed.blockCount(),
+                    directBlueprintMaxBlocks,
+                    trustedMode,
+                    requireConfirm,
+                    confirmationApproved
+            );
+
+            if (!allowDirect) {
+                BomCalculator.WorldStateDiff diff = buildWorldDiff(level, origin);
+                BomCalculator.BomReport bom = BomCalculator.calculate(
+                        transformed,
+                        this::resolveBlockItem,
+                        itemId -> lookupStorageStock(companion, itemId, dim),
+                        itemId -> safetyGuard.isRareItem(itemId, null),
+                        null,
+                        diff
+                );
+                String previewId = "prv-" + nextPreviewSeq.incrementAndGet();
+                this.activePreviewId = previewId;
+                String summary = String.format(
+                        "Skill build '%s' (%dx%dx%d, %d blocks) at (%d, %d, %d) in %s",
+                        transformed.blueprintId(), transformed.sizeX(), transformed.sizeY(), transformed.sizeZ(),
+                        transformed.blockCount(), origin.getX(), origin.getY(), origin.getZ(), dim
+                );
+                Map<String, Object> details = new LinkedHashMap<>();
+                details.put("blueprint_id", transformed.blueprintId());
+                details.put("origin", Map.of("x", origin.getX(), "y", origin.getY(), "z", origin.getZ()));
+                details.put("dimension", dim);
+                details.put("preview_id", previewId);
+                details.put("total_blocks", transformed.blockCount());
+                details.put("direct_limit", directBlueprintMaxBlocks);
+                ConfirmationManager.ConfirmationRequest req = confirmationManager.createRequest(
+                        CONFIRM_OPERATION, summary, scopeKey, details, null
+                );
+                String confirmationId = req.id();
+                broadcastChatSummary(summary, confirmationId, bom);
+
+                List<GhostPreviewPayload.BlockEntry> entries = new ArrayList<>(transformed.blockCount());
+                for (Blueprint.BlueprintBlock block : transformed.blocks()) {
+                    BomCalculator.CellDiff d = diff.inspect(block.x(), block.y(), block.z(), transformed.stateAt(block));
+                    int flag = switch (d) {
+                        case ALREADY_MATCHING -> GhostPreviewPayload.BlockEntry.FLAG_PLACED;
+                        case OBSTRUCTION -> GhostPreviewPayload.BlockEntry.FLAG_OBSTRUCTION;
+                        case AIR_OR_REPLACEABLE -> GhostPreviewPayload.BlockEntry.FLAG_PENDING;
+                    };
+                    entries.add(new GhostPreviewPayload.BlockEntry(block.x(), block.y(), block.z(), flag));
+                }
+                List<GhostPreviewPayload> chunks = GhostPreviewPayload.chunkShowPayloads(
+                        previewId, dim,
+                        origin.getX(), origin.getY(), origin.getZ(),
+                        transformed.sizeX(), transformed.sizeY(), transformed.sizeZ(),
+                        confirmationId, entries
+                );
+                for (GhostPreviewPayload chunk : chunks) {
+                    AureliaPayloads.broadcastToRealPlayers(server, chunk);
+                }
+
+                Map<String, Object> confirmRes = new LinkedHashMap<>();
+                confirmRes.put("ok", false);
+                confirmRes.put("error", "confirmation_required");
+                confirmRes.put("reason", "Blueprint has " + transformed.blockCount()
+                        + " blocks (direct skill limit is " + directBlueprintMaxBlocks
+                        + "). Ghost Preview sent; approve confirmation or enable /aurelia trust on.");
+                confirmRes.put("requires_confirmation", true);
+                confirmRes.put("preview_id", previewId);
+                confirmRes.put("confirmation_id", confirmationId);
+                confirmRes.put("total_blocks", transformed.blockCount());
+                confirmRes.put("direct_limit", directBlueprintMaxBlocks);
+                return new SkillBuildPrepResult(null, confirmRes);
+            }
+
+            String buildId = "skill-bld-" + System.currentTimeMillis() % 1_000_000L + "-" + nextBuildSeq.incrementAndGet();
+            BuildBlueprintAction action = new BuildBlueprintAction(
+                    "skill-build",
+                    buildId,
+                    transformed,
+                    dim,
+                    origin,
+                    spec.rotation(),
+                    spec.mirror(),
+                    spec.clearObstructions(),
+                    spec.paletteRemap(),
+                    activePreviewId != null ? activePreviewId : "",
+                    spec.confirmationId(),
+                    checkpointStore,
+                    storageService,
+                    memoryStore,
+                    bridgeState.eventQueue(),
+                    placeCooldownTicksSupplier.getAsInt(),
+                    checkpointEveryBlocksSupplier.getAsInt(),
+                    restockMaxDistanceSupplier.getAsDouble(),
+                    null
+            );
+            return new SkillBuildPrepResult(action, null);
+        } catch (IllegalArgumentException e) {
+            return new SkillBuildPrepResult(null, skillErrorMap("invalid_request", e.getMessage()));
+        } catch (IOException e) {
+            return new SkillBuildPrepResult(null, skillErrorMap("io_error", "Failed to load blueprint: " + e.getMessage()));
+        }
+    }
+
+    private static Map<String, Object> skillErrorMap(String errorCode, String reason) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("ok", false);
+        map.put("error", errorCode);
+        map.put("reason", reason != null ? reason : errorCode);
+        return map;
     }
 
     public Map<String, Object> getCheckpoint(@Nullable String buildId) {
