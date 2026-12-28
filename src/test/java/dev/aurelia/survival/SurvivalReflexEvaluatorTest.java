@@ -177,6 +177,26 @@ class SurvivalReflexEvaluatorTest {
     }
 
     @Test
+    void lowHealthAloneKeepsMovementAndAnImminentCreeperPreemptsAtFullHealth() {
+        var lowHealth = new SurvivalReflexEvaluator.SurvivalSnapshot(
+                true, false, false, false, false, 300, 300,
+                4.0f, 20.0f, 20, 14, 0.30f,
+                false, false, false, false, false,
+                false, false, false, false, false, false, false
+        );
+        assertFalse(SurvivalReflexEvaluator.evaluate(lowHealth).preemptsActions());
+        var imminentCreeper = new SurvivalReflexEvaluator.SurvivalSnapshot(
+                true, false, false, false, false, 300, 300,
+                20.0f, 20.0f, 20, 14, 0.30f,
+                false, false, false, false, false,
+                false, false, false, true, true, false, false
+        );
+        var decision = SurvivalReflexEvaluator.evaluate(imminentCreeper);
+        assertEquals(SurvivalReflexEvaluator.ReflexType.RETREAT, decision.type());
+        assertTrue(decision.preemptsActions());
+    }
+
+    @Test
     void disabledReflexesReturnNone() {
         var base = baseSnapshot();
         var disabled = new SurvivalReflexEvaluator.SurvivalSnapshot(

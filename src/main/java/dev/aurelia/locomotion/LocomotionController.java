@@ -7,6 +7,8 @@ import dev.aurelia.locomotion.AStarPathfinder.StepAction;
 import dev.aurelia.locomotion.PathGrid.CellType;
 import dev.aurelia.locomotion.PathGrid.NodePos;
 import dev.aurelia.locomotion.PathGrid.SafetyPredicate;
+import dev.aurelia.locomotion.TraversalGeometry.Box;
+import dev.aurelia.locomotion.TraversalGeometry.Point;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.provider.FlightHierarchy;
 import dev.aurelia.provider.FlightProvider;
@@ -25,26 +27,28 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.vehicle.AbstractMinecart;
 import net.minecraft.world.entity.vehicle.Boat;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
-import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
-import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraft.world.phys.shapes.CollisionContext;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.IntSupplier;
+import java.util.function.Predicate;
 
 /**
  * 20 TPS real-time locomotion controller driving {@link SyntheticPlayer} along 3D A* paths,
@@ -52,9 +56,11 @@ import java.util.function.IntSupplier;
  */
 public final class LocomotionController {
 
-    private static final int STUCK_CHECK_INTERVAL_TICKS = 20;
-    private static final double STUCK_MIN_PROGRESS = 0.25;
-    private static final int MAX_REPLANS = 5;
+    private static final int MAX_REPLANS = 3;
+    static final int EXPANSIONS_PER_TICK = 256;
+    static final long PLANNING_NANOS_PER_TICK = 2_000_000;
+    private static final boolean TRACE_NAVIGATION = Boolean.getBoolean("aurelia.navigation.trace");
+    private static final java.util.logging.Logger NAVIGATION_LOG = java.util.logging.Logger.getLogger("aurelia-navigation");
     private static final int MAX_STEP_TICKS = 80;
     private static final double FAILED_STEP_FIRST_PENALTY = 25.0;
     private static final double DOOR_INTERACT_REACH = 3.5;
@@ -72,6 +78,23 @@ public final class LocomotionController {
     private final IntSupplier maxPathNodesSupplier;
 
     private Vec3 goal;
+    private Vec3 plannedGoal;
+    private Predicate<Vec3> goalAccess = feet -> true;
+    private AStarPathfinder.Search pendingSearch;
+    private MinecraftPathGrid searchGrid;
+    private ServerLevel movementLevel;
+    private Box movementBody;
+    private boolean hoverRoute;
+    private boolean triedWalk;
+    private boolean triedHover;
+    private boolean preferWalk;
+    private int landingTicks;
+    private long lastGoalRefresh;
+    private int budgetTick = Integer.MIN_VALUE;
+    private int tickExpansions;
+    private long tickPlanningNanos;
+    private @Nullable PathStep smoothingStep;
+    private int smoothingEnd;
     private double tolerance = 1.5;
     private boolean destructive = false;
     private boolean allowFlight = true;
@@ -82,7 +105,7 @@ public final class LocomotionController {
     @Nullable
     private List<PathStep> currentPath;
     private int stepIndex = 0;
-    private boolean currentPathPartial = false;
+    private boolean needsContinuation;
     private int replans = 0;
     private int ticksOnCurrentStep = 0;
 
@@ -104,7 +127,6 @@ public final class LocomotionController {
     private final Map<NodePos, Integer> failedStepCounts = new HashMap<>();
     private final Map<NodePos, Integer> doorOpenAttempts = new HashMap<>();
     private int doorOpenCooldownTicks = 0;
-    private boolean rescueNudgeActive = false;
 
     @Nullable
     private ReplanEvent pendingReplanEvent;
@@ -134,26 +156,52 @@ public final class LocomotionController {
             boolean sprint,
             @Nullable String confirmationId
     ) {
+        beginTarget(goal, tolerance, destructive, allowFlight, sprint, confirmationId, feet -> true, true);
+    }
+
+    public void retryPursuit(Vec3 goal, double tolerance, boolean destructive, boolean allowFlight) {
+        beginTarget(goal, tolerance, destructive, allowFlight, true, null, feet -> true, false);
+    }
+
+    public void setReachTarget(Vec3 goal, double tolerance, Predicate<Vec3> access,
+                               @Nullable String confirmationId, boolean newDestination) {
+        beginTarget(goal, tolerance, false, true, true, confirmationId, access, newDestination);
+    }
+
+    private void beginTarget(Vec3 goal, double tolerance, boolean destructive, boolean allowFlight, boolean sprint,
+                             @Nullable String confirmationId, Predicate<Vec3> access, boolean newDestination) {
         this.goal = Objects.requireNonNull(goal, "goal");
-        this.tolerance = Math.max(0.5, tolerance);
+        this.goalAccess = Objects.requireNonNull(access, "access");
+        this.plannedGoal = goal;
+        this.pendingSearch = null;
+        this.searchGrid = null;
+        this.movementLevel = null;
+        this.movementBody = null;
+        this.lastGoalRefresh = Long.MIN_VALUE / 2;
+        this.preferWalk = false;
+        this.landingTicks = 0;
+        resetModes();
+        this.smoothingStep = null;
+        this.tolerance = Math.max(0.25, tolerance);
         this.destructive = destructive;
         this.allowFlight = allowFlight;
         this.sprint = sprint;
         this.confirmationId = confirmationId;
         this.currentPath = null;
         this.stepIndex = 0;
-        this.currentPathPartial = false;
-        this.replans = 0;
+        this.needsContinuation = false;
         this.ticksOnCurrentStep = 0;
         this.breakingPos = null;
         this.breakProgress = 0.0f;
         this.groundProgress.reset();
-        this.partialPathGuard.reset();
+        if (newDestination) {
+            this.replans = 0;
+            this.partialPathGuard.reset();
+        }
         this.failedStepPenalties.clear();
         this.failedStepCounts.clear();
         this.doorOpenAttempts.clear();
         this.doorOpenCooldownTicks = 0;
-        this.rescueNudgeActive = false;
         this.pendingReplanEvent = null;
         this.lastReplanCode = null;
         this.lastReplanMessage = null;
@@ -165,32 +213,43 @@ public final class LocomotionController {
         this.lastUsedFlightProviderId = null;
     }
 
-    /**
-     * Updates the goal position dynamically (e.g., for {@code follow}) without losing flight state.
-     * Only resets the {@code replans} counter when the new goal moves materially ({@code > 2.5} blocks).
-     */
+    /** Updates live arrival immediately and lets the next tick refresh ordinary pursuit routes. */
     public void updateGoal(Vec3 newGoal) {
-        if (this.goal == null) {
-            this.goal = newGoal;
-            this.currentPath = null;
-            this.stepIndex = 0;
-            this.replans = 0;
+        this.goal = Objects.requireNonNull(newGoal, "newGoal");
+    }
+
+    private void refreshMovingGoal(SyntheticPlayer player) {
+        if (plannedGoal == null) {
+            plannedGoal = goal;
             return;
         }
-        double distSq = this.goal.distanceToSqr(newGoal);
-        if (distSq > 1.0) {
-            this.goal = newGoal;
-            this.currentPath = null;
-            this.stepIndex = 0;
-            if (distSq > REPLAN_RESET_DISTANCE_SQ) {
-                this.replans = 0;
-                this.groundProgress.reset();
-                this.partialPathGuard.reset();
-                this.failedStepPenalties.clear();
-                this.failedStepCounts.clear();
-                this.doorOpenAttempts.clear();
-                this.doorOpenCooldownTicks = 0;
-                this.rescueNudgeActive = false;
+        double shift = plannedGoal.distanceToSqr(goal);
+        long tick = player.serverLevel().getGameTime();
+        if (!PursuitPolicy.shouldRefresh(shift, tick, lastGoalRefresh)) {
+            return;
+        }
+        if (shift > REPLAN_RESET_DISTANCE_SQ) {
+            replans = 0;
+            partialPathGuard.reset();
+            failedStepPenalties.clear();
+            failedStepCounts.clear();
+        }
+        lastGoalRefresh = tick;
+        plannedGoal = goal;
+        needsContinuation = true;
+        pendingSearch = null;
+        searchGrid = null;
+        triedHover = false;
+        triedWalk = false;
+        smoothingStep = null;
+        // Preserve a safe prefix unless its next waypoint would lead away from the updated owner.
+        if (currentPath != null && stepIndex < currentPath.size()) {
+            Point next = Point.center(currentPath.get(stepIndex).pos());
+            Vec3 towardStep = vec(next).subtract(player.position());
+            if (towardStep.dot(goal.subtract(player.position())) <= 0) {
+                currentPath = null;
+            } else {
+                currentPath = currentPath.subList(0, stepIndex + 1);
             }
         }
     }
@@ -205,6 +264,14 @@ public final class LocomotionController {
 
     public int replans() {
         return replans;
+    }
+
+    public boolean reserveRecovery() {
+        if (replans >= MAX_REPLANS) {
+            return false;
+        }
+        replans++;
+        return true;
     }
 
     public int maxReplans() {
@@ -282,8 +349,12 @@ public final class LocomotionController {
                 boat.setPaddleState(false, false);
             }
         }
-        currentPath = null;
-        stepIndex = 0;
+        discardRoute();
+        landingTicks = 0;
+        plannedGoal = goal;
+        if (player != null) {
+            brake(player);
+        }
     }
 
     /**
@@ -294,113 +365,93 @@ public final class LocomotionController {
             return TickOutcome.failed("invalid_state", "Locomotion target is not set");
         }
 
+        int serverTick = player.serverLevel().getServer().getTickCount();
+        if (budgetTick != serverTick) {
+            budgetTick = serverTick;
+            tickExpansions = 0;
+            tickPlanningNanos = 0;
+        }
+        TickOutcome outcome = tickRoute(player);
+        if (TRACE_NAVIGATION) {
+            NAVIGATION_LOG.info(() -> "tick=" + serverTick + " expanded=" + tickExpansions
+                    + " planning_ns=" + tickPlanningNanos + " status=" + outcome.status()
+                    + " cause=" + outcome.errorCode() + " replans=" + replans
+                    + " step=" + stepIndex + "/" + pathLength() + " hover=" + hoverRoute
+                    + " feet=" + player.position() + " goal=" + goal);
+        }
+        return outcome;
+    }
+
+    private TickOutcome tickRoute(SyntheticPlayer player) {
         if (pendingFlightStop != null) {
             pendingFlightStop.stop(player);
             pendingFlightStop = null;
         }
 
-        // Check arrival
-        double distToGoal = player.position().distanceTo(goal);
-        if (distToGoal <= tolerance) {
+        ServerLevel level = player.serverLevel();
+        Box body = bodyOf(player);
+        if (movementLevel != level || !body.equals(movementBody)) {
+            clearActiveFlight(player);
+            discardRoute();
+            plannedGoal = goal;
+            movementLevel = level;
+            movementBody = body;
+        }
+        MinecraftPathGrid live = new MinecraftPathGrid(level, safetyGuard, level.dimension().location().toString(),
+                confirmationId, player, body);
+        refreshMovingGoal(player);
+
+        if (accepts(player.position()) && live.clear(point(player.position()), point(player.position()))) {
             stop(player);
             return TickOutcome.arrived();
         }
 
-        // 1. Vehicle steering (boat, mount, minecart)
         if (player.isPassenger() && player.getVehicle() != null) {
             clearActiveFlight(player);
             return tickVehicleSteering(player, player.getVehicle());
         }
 
-        // 2. Active flight or hover-capable flight preference
-        if (allowFlight) {
-            if (activeFlightProvider != null) {
-                if (activeFlightProvider.isAvailable(player)) {
-                    String providerId = activeFlightProvider.id();
-                    lastUsedFlightProviderId = providerId;
-                    boolean flew = activeFlightProvider.tickToward(player, goal);
-                    if (flew) {
-                        boolean flightStuck = flightProgress.recordTick(
-                                player.getX(), player.getY(), player.getZ(), distToGoal
-                        );
-                        if (flightStuck) {
-                            clearActiveFlight(player);
-                            return TickOutcome.failed(
-                                    "flight_stuck",
-                                    "Companion became stuck while using " + providerId
-                            );
-                        }
-                        return TickOutcome.moving();
-                    }
-                }
-                clearActiveFlight(player);
-            } else if (shouldPreferHoverFlight(player, goal)) {
-                Optional<FlightProvider> hover = flightHierarchy.selectBest(player, true);
-                if (hover.isPresent()) {
-                    activateFlightProvider(hover.get(), player);
-                    if (activeFlightProvider.tickToward(player, goal)) {
-                        return TickOutcome.moving();
-                    }
-                    clearActiveFlight(player);
-                }
-            }
-        } else if (activeFlightProvider != null) {
+        if (activeFlightProvider != null && !activeFlightProvider.canHover()) {
+            return tickFallbackFlight(player);
+        }
+        if (activeFlightProvider != null && !activeFlightProvider.isAvailable(player)) {
             clearActiveFlight(player);
+            discardRoute();
+            preferWalk = true;
+            landingTicks = 1;
+        }
+        if (landingTicks > 0) {
+            if (player.onGround() || player.isInWater() || player.onClimbable()) {
+                landingTicks = 0;
+            } else if (landingTicks++ <= MAX_STEP_TICKS) {
+                brake(player);
+                return TickOutcome.moving();
+            } else {
+                stop(player);
+                return TickOutcome.failed("flight_stuck", "Companion could not land after losing flight");
+            }
         }
 
-        // 3. Plan path if needed
         if (currentPath == null || stepIndex >= currentPath.size()) {
-            if (currentPathPartial && currentPath != null && stepIndex >= currentPath.size()) {
-                // Reached end of a partial path segment; continue planning toward final goal
-                currentPath = null;
-                currentPathPartial = false;
-            }
-            PathResult plan = planPath(player);
-            if (!plan.found() && (!plan.partial() || plan.steps().isEmpty())) {
-                // Fallback to any available flight provider (Creative / Jetpack / Elytra / Scaffolding)
-                if (allowFlight) {
-                    Optional<FlightProvider> flight = flightHierarchy.selectBest(player, false);
-                    if (flight.isPresent()) {
-                        activateFlightProvider(flight.get(), player);
-                        if (activeFlightProvider.tickToward(player, goal)) {
-                            return TickOutcome.moving();
-                        }
-                        clearActiveFlight(player);
-                    }
+            if (currentPath != null) {
+                if (!needsContinuation && plannedGoal.equals(goal)) {
+                    return handleReplanOrFail(player, "path_unreachable", "Route ended outside the usable goal", null);
                 }
-                stop(player);
-                String reason = plan.failureReason() != null ? plan.failureReason() : "no_path_found";
-                return TickOutcome.failed("path_unreachable", "Could not find safe path to target (" + reason + ")");
+                discardRoute();
+                plannedGoal = goal;
             }
-            if (plan.found()) {
-                partialPathGuard.reset();
-            } else if (plan.partial() && !plan.steps().isEmpty()) {
-                PathStep last = plan.steps().get(plan.steps().size() - 1);
-                double dx = (last.pos().x() + 0.5) - goal.x;
-                double dy = last.pos().y() - goal.y;
-                double dz = (last.pos().z() + 0.5) - goal.z;
-                double endGoalDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-                PartialPathGuard.PartialDecision partialCheck = partialPathGuard.recordPartialSegment(
-                        last.pos().x() + 0.5, last.pos().y(), last.pos().z() + 0.5, endGoalDist
-                );
-                if (!partialCheck.allowed()) {
-                    stop(player);
-                    return TickOutcome.failed(partialCheck.reasonCode(), partialCheck.message());
-                }
+            TickOutcome pending = planRoute(player, live);
+            if (pending != null) {
+                return pending;
             }
-            currentPath = plan.steps();
-            currentPathPartial = plan.partial();
-            stepIndex = 0;
-            ticksOnCurrentStep = 0;
-            if (currentPath.isEmpty()) {
-                // Within path tolerance; walk directly to exact goal
-                steerDirectly(player, goal, false, false);
-                return TickOutcome.moving();
-            }
+        }
+        if (hoverRoute) {
+            return tickHoverRoute(player, live);
         }
 
         // 4. Execute current path step
-        PathStep step = currentPath.get(stepIndex);
+        PathStep step = nextGroundStep(player, live);
+        int nextIndex = smoothingStep != null ? smoothingEnd + 1 : stepIndex + 1;
         ticksOnCurrentStep++;
 
         // Handle closed door / fence gate interaction before entering step
@@ -422,7 +473,9 @@ public final class LocomotionController {
         // Handle bridge/pillar block placement required for step
         if (step.blockToPlace() != null) {
             BlockPos placePos = new BlockPos(step.blockToPlace().x(), step.blockToPlace().y(), step.blockToPlace().z());
-            ServerLevel level = player.serverLevel();
+            if (!level.isLoaded(placePos)) {
+                return handleReplanOrFail(player, "bridge_place_failed", "Placement chunk is not loaded", step.pos());
+            }
             if (level.getBlockState(placePos).canBeReplaced()) {
                 if (step.action() == StepAction.PILLAR_UP && player.onGround()) {
                     player.setDeltaMovement(0.0, 0.42, 0.0);
@@ -437,43 +490,42 @@ public final class LocomotionController {
             }
         }
 
-        Vec3 waypoint = new Vec3(step.pos().x() + 0.5, step.pos().y(), step.pos().z() + 0.5);
+        if (step.doorToOpen() != null || step.blockToPlace() != null || !step.blocksToBreak().isEmpty()) {
+            live.invalidateShapes();
+        }
+        Point destination = live.destination(step);
+        if (!live.transition(point(player.position()), destination, step.action())) {
+            return handleReplanOrFail(player, "stuck", "Next route segment is obstructed", step.pos());
+        }
+        Vec3 waypoint = vec(destination);
         double horizDist = Math.hypot(waypoint.x - player.getX(), waypoint.z - player.getZ());
         double dy = waypoint.y - player.getY();
-        boolean tightArrival = step.action() == StepAction.DROP
-                || step.action() == StepAction.JUMP_UP
-                || isPartialStepAt(player.serverLevel(), step.pos());
-        double arriveHoriz = tightArrival ? 0.45 : 0.55;
-        double arriveDy = tightArrival ? 0.55 : 0.85;
-
-        if (horizDist <= arriveHoriz && Math.abs(dy) <= arriveDy) {
-            stepIndex++;
+        if (horizDist <= 0.20 && Math.abs(dy) <= 0.22) {
+            stepIndex = nextIndex;
+            smoothingStep = null;
             ticksOnCurrentStep = 0;
-            rescueNudgeActive = false;
-            if (stepIndex >= currentPath.size() && !currentPathPartial) {
-                if (player.position().distanceTo(goal) <= tolerance) {
-                    stop(player);
-                    return TickOutcome.arrived();
-                }
-            }
+            groundProgress.reset();
+            brake(player);
             return TickOutcome.moving();
         }
 
-        boolean wantJump = step.action() == StepAction.JUMP_UP
-                || step.action() == StepAction.PILLAR_UP
-                || (step.action() == StepAction.SWIM && dy > 0.15)
-                || (player.horizontalCollision && player.onGround());
+        boolean wantJump = (step.action() == StepAction.JUMP_UP || step.action() == StepAction.PILLAR_UP
+                || step.action() == StepAction.BREAK_AND_WALK)
+                && dy > TraversalGeometry.STEP_HEIGHT
+                || step.action() == StepAction.SWIM && dy > 0.15;
         boolean isClimb = step.action() == StepAction.CLIMB;
-
+        if (wantJump && player.onGround() && step.action() != StepAction.SWIM) {
+            player.setDeltaMovement(0, player.getDeltaMovement().y, 0);
+        }
         steerDirectly(player, waypoint, wantJump, isClimb);
 
-        // 5. Goal-progress stuck detection and varied automatic replanning
-        boolean busyWithBlock = breakingPos != null || doorOpenCooldownTicks > 0;
-        boolean groundStuck = groundProgress.recordTick(
-                player.getX(), player.getZ(), distToGoal, busyWithBlock
+        // Progress toward the current segment also counts while detouring away from the goal.
+        double segmentDistance = player.position().distanceTo(waypoint);
+        boolean groundStuck = !isClimb && step.action() != StepAction.SWIM && groundProgress.recordTick(
+                player.getX(), player.getZ(), segmentDistance, false
         );
         if (groundStuck || ticksOnCurrentStep > MAX_STEP_TICKS) {
-            groundProgress.reset(player.getX(), player.getZ(), distToGoal);
+            groundProgress.reset();
             return handleReplanOrFail(
                     player,
                     "stuck",
@@ -491,81 +543,32 @@ public final class LocomotionController {
             String message,
             @Nullable NodePos failedNode
     ) {
-        replans++;
+        boolean mayRecover = reserveRecovery();
         lastReplanCode = code;
         lastReplanMessage = message;
         clearBreakProgress(player);
-        if (replans <= MAX_REPLANS) {
+        if (mayRecover) {
             pendingReplanEvent = new ReplanEvent(code, message, replans, MAX_REPLANS);
 
-            // First stuck attempt on a ledge/partial block or water edge: bounded rescue nudge before penalizing
-            if ("stuck".equals(code)
-                    && replans == 1
-                    && !rescueNudgeActive
-                    && currentPath != null
-                    && stepIndex < currentPath.size()
-                    && tryLedgeOrWaterRescueNudge(player, currentPath.get(stepIndex))) {
-                rescueNudgeActive = true;
-                ticksOnCurrentStep = 0;
-                groundProgress.reset(player.getX(), player.getZ(), player.position().distanceTo(goal));
-                return TickOutcome.moving();
-            }
-
-            rescueNudgeActive = false;
             if (failedNode != null) {
                 int fails = failedStepCounts.merge(failedNode, 1, Integer::sum);
                 double penalty = fails >= 2 ? Double.POSITIVE_INFINITY : FAILED_STEP_FIRST_PENALTY;
                 failedStepPenalties.put(failedNode, penalty);
             }
 
-            currentPath = null;
-            stepIndex = 0;
-            ticksOnCurrentStep = 0;
-            groundProgress.reset();
-            // Small jump nudge on first stuck attempt to clear lips/carpets
-            if (player.onGround()) {
-                player.setJumping(true);
-            }
-            return TickOutcome.moving();
-        }
-        if (allowFlight) {
-            Optional<FlightProvider> flight = flightHierarchy.selectBest(player, false);
-            if (flight.isPresent()) {
-                activateFlightProvider(flight.get(), player);
-                if (activeFlightProvider.tickToward(player, goal)) {
-                    return TickOutcome.moving();
+            boolean failedHover = hoverRoute;
+            discardRoute();
+            if (failedHover) {
+                if (player.onGround()) {
+                    clearActiveFlight(player);
+                    preferWalk = true;
                 }
-                clearActiveFlight(player);
             }
+            brake(player);
+            return TickOutcome.moving();
         }
         stop(player);
         return TickOutcome.failed(code, message);
-    }
-
-    private boolean tryLedgeOrWaterRescueNudge(SyntheticPlayer player, PathStep activeStep) {
-        ServerLevel level = player.serverLevel();
-        boolean nearWater = player.isInWater();
-        boolean onPartial = isPartialStepAt(level, new NodePos(
-                player.blockPosition().getX(), player.blockPosition().getY(), player.blockPosition().getZ()
-        ));
-        boolean ledgeStep = activeStep.action() == StepAction.JUMP_UP
-                || activeStep.action() == StepAction.DROP
-                || isPartialStepAt(level, activeStep.pos());
-        if (!nearWater && !onPartial && !ledgeStep) {
-            return false;
-        }
-        double targetX = activeStep.pos().x() + 0.5;
-        double targetZ = activeStep.pos().z() + 0.5;
-        double dx = targetX - player.getX();
-        double dz = targetZ - player.getZ();
-        double horiz = Math.max(1.0e-3, Math.hypot(dx, dz));
-        double vx = Mth.clamp((dx / horiz) * 0.22, -0.22, 0.22);
-        double vz = Mth.clamp((dz / horiz) * 0.22, -0.22, 0.22);
-        double vy = nearWater ? WATER_EXIT_COLLISION_VY : 0.42;
-        player.setDeltaMovement(vx, vy, vz);
-        player.setJumping(true);
-        player.hasImpulse = true;
-        return true;
     }
 
     @Nullable
@@ -649,13 +652,6 @@ public final class LocomotionController {
         return null;
     }
 
-    private boolean isPartialStepAt(ServerLevel level, NodePos pos) {
-        BlockPos bp = new BlockPos(pos.x(), pos.y(), pos.z());
-        if (!level.isLoaded(bp)) {
-            return false;
-        }
-        return MinecraftPathGrid.classifyState(level, bp, level.getBlockState(bp)) == CellType.PARTIAL_STEP;
-    }
 
     @Nullable
     private TickOutcome tickStepBlockBreaks(SyntheticPlayer player, PathStep step) {
@@ -802,9 +798,19 @@ public final class LocomotionController {
                 && !isClimb
                 && !player.isShiftKeyDown()
                 && player.getFoodData().getFoodLevel() > 6;
-        player.setSprinting(canSprint);
         player.setShiftKeyDown(false);
-        player.zza = 1.0f;
+        double remaining = Math.hypot(waypoint.x - player.getX(), waypoint.z - player.getZ());
+        player.setSprinting(canSprint && remaining > 1.6);
+        if (!player.isInWater() && !isClimb && player.onGround()) {
+            Vec3 velocity = player.getDeltaMovement();
+            double dx = waypoint.x - player.getX();
+            double dz = waypoint.z - player.getZ();
+            double speed = Math.hypot(velocity.x, velocity.z);
+            if (dx * velocity.x + dz * velocity.z < 0.75 * remaining * speed) {
+                player.setDeltaMovement(0, velocity.y, 0);
+            }
+        }
+        player.zza = (float) Mth.clamp(remaining * 1.5, 0.25, 1.0);
         player.xxa = 0.0f;
 
         if (player.isInWater()) {
@@ -831,45 +837,268 @@ public final class LocomotionController {
         }
     }
 
-    private PathResult planPath(SyntheticPlayer player) {
-        ServerLevel level = player.serverLevel();
-        String dim = level.dimension().location().toString();
-        boolean hasDisposable = FlightHierarchy.ScaffoldingFlightProvider.countDisposableBlocks(player) > 0;
-        PathOptions options = new PathOptions(
-                maxPathNodesSupplier.getAsInt(),
-                Math.max(1.0, tolerance),
-                destructive,
-                destructive && hasDisposable,
-                3,
-                failedStepPenalties
-        );
-        MinecraftPathGrid grid = new MinecraftPathGrid(level, safetyGuard, dim, confirmationId);
-        SafetyPredicate safetyPredicate = (x, y, z, isBreak) -> {
-            BlockPos pos = new BlockPos(x, y, z);
-            BlockState state = level.getBlockState(pos);
-            String blockId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-            SafetyGuard.BlockOperation op = isBreak ? SafetyGuard.BlockOperation.BREAK : SafetyGuard.BlockOperation.PLACE;
-            return safetyGuard.evaluateBlock(
-                    op,
-                    dim,
-                    x,
-                    y,
-                    z,
-                    blockId,
-                    level.getBlockEntity(pos) != null,
-                    confirmationId
-            ).allowed();
-        };
+    private void resetModes() {
+        triedWalk = false;
+        triedHover = false;
+        hoverRoute = false;
+    }
 
-        BlockPos startBp = player.blockPosition();
-        BlockPos goalBp = BlockPos.containing(goal.x, goal.y, goal.z);
-        return AStarPathfinder.findPath(
-                grid,
-                new NodePos(startBp.getX(), startBp.getY(), startBp.getZ()),
-                new NodePos(goalBp.getX(), goalBp.getY(), goalBp.getZ()),
-                options,
-                safetyPredicate
-        );
+    private void discardRoute() {
+        currentPath = null;
+        directHoverTarget = null;
+        needsContinuation = false;
+        pendingSearch = null;
+        searchGrid = null;
+        smoothingStep = null;
+        stepIndex = 0;
+        ticksOnCurrentStep = 0;
+        groundProgress.reset();
+        resetModes();
+    }
+
+    private boolean accepts(Vec3 feet) {
+        return feet.distanceTo(goal) <= tolerance && goalAccess.test(feet);
+    }
+
+    private @Nullable TickOutcome planRoute(SyntheticPlayer player, MinecraftPathGrid live) {
+        long start = System.nanoTime();
+        long deadline = start + Math.max(0, PLANNING_NANOS_PER_TICK - tickPlanningNanos);
+        try {
+            if (start - deadline >= 0 || tickExpansions >= EXPANSIONS_PER_TICK) {
+                brake(player);
+                return TickOutcome.moving();
+            }
+
+            if (pendingSearch == null) {
+                Optional<FlightProvider> hover = allowFlight && !triedHover
+                        ? flightHierarchy.selectBest(player, true) : Optional.empty();
+                hoverRoute = hover.isPresent() && (triedWalk || !preferWalk && shouldPreferHoverFlight(player, goal));
+                if (triedWalk && !hoverRoute) {
+                    return startFallbackOrFail(player);
+                }
+                if (hoverRoute) {
+                    triedHover = true;
+                    Vec3 target = plannedGoal;
+                    if (player.position().distanceTo(target) <= 8 && accepts(target)
+                            && live.hoverClear(point(player.position()), point(target))) {
+                        activateFlightProvider(hover.orElseThrow(), player);
+                        currentPath = List.of(new PathStep(node(target), StepAction.HOVER, List.of(), null));
+                        directHoverTarget = target;
+                        return null;
+                    }
+                } else {
+                    triedWalk = true;
+                    clearActiveFlight(player);
+                }
+                directHoverTarget = null;
+                searchGrid = live;
+                pendingSearch = startSearch(player, searchGrid, hoverRoute);
+            }
+
+            searchGrid.refreshContext(player);
+            int before = pendingSearch.expanded();
+            PathResult plan = pendingSearch.advance(EXPANSIONS_PER_TICK - tickExpansions, deadline, System::nanoTime);
+            tickExpansions += pendingSearch.expanded() - before;
+            if (plan == null) {
+                holdForPlanning(player);
+                return TickOutcome.moving();
+            }
+            pendingSearch = null;
+            searchGrid = null;
+
+            if ((!plan.found() && !plan.partial())) {
+                brake(player);
+                if (triedWalk && (!allowFlight || triedHover)) {
+                    return startFallbackOrFail(player);
+                }
+                return TickOutcome.moving();
+            }
+
+            if (plan.partial()) {
+                PathStep last = plan.steps().getLast();
+                Point end = live.destination(last);
+                double remaining = end.distance(point(goal));
+                PartialPathGuard.PartialDecision check = partialPathGuard.recordAdvancingSegment(
+                        end.x(), end.y(), end.z(), remaining);
+                if (!check.allowed()) {
+                    stop(player);
+                    return TickOutcome.failed(check.reasonCode(), check.message());
+                }
+            }
+
+            if (hoverRoute && activeFlightProvider == null) {
+                Optional<FlightProvider> hover = flightHierarchy.selectBest(player, true);
+                if (hover.isEmpty()) {
+                    discardRoute();
+                    preferWalk = true;
+                    brake(player);
+                    return TickOutcome.moving();
+                }
+                activateFlightProvider(hover.get(), player);
+            }
+            currentPath = plan.steps();
+            needsContinuation = plan.partial();
+            stepIndex = 0;
+            ticksOnCurrentStep = 0;
+            if (currentPath.isEmpty()) {
+                Point center = live.feet(node(player.position()), hoverRoute);
+                if (center.distance(point(player.position())) <= 0.2) {
+                    return handleReplanOrFail(player, "path_unreachable", "No valid arrival position", null);
+                }
+                currentPath = List.of(new PathStep(node(player.position()),
+                        hoverRoute ? StepAction.HOVER : StepAction.WALK, List.of(), null));
+            }
+            return null;
+        } finally {
+            tickPlanningNanos += System.nanoTime() - start;
+        }
+    }
+
+    private @Nullable Vec3 directHoverTarget;
+
+    private TickOutcome startFallbackOrFail(SyntheticPlayer player) {
+        Optional<FlightProvider> flight = allowFlight ? flightHierarchy.selectBest(player, false) : Optional.empty();
+        if (flight.isPresent() && !flight.get().canHover()
+                && (destructive || !FlightHierarchy.SCAFFOLDING_PROVIDER_ID.equals(flight.get().id()))) {
+            activateFlightProvider(flight.get(), player);
+            return tickFallbackFlight(player);
+        }
+        stop(player);
+        return TickOutcome.failed("path_unreachable", "Could not find safe path to target (no_path_found)");
+    }
+
+    private TickOutcome tickFallbackFlight(SyntheticPlayer player) {
+        FlightProvider flight = activeFlightProvider;
+        if (flight.isAvailable(player) && flight.tickToward(player, goal)
+                && !flightProgress.recordTick(player.getX(), player.getY(), player.getZ(), distanceToGoal(player))) {
+            return TickOutcome.moving();
+        }
+        stop(player);
+        return TickOutcome.failed("flight_stuck", "Companion became stuck while using " + flight.id());
+    }
+
+    private TickOutcome tickHoverRoute(SyntheticPlayer player, MinecraftPathGrid live) {
+        PathStep step = currentPath.get(stepIndex);
+        Point from = point(player.position());
+        Point target = directHoverTarget != null ? point(directHoverTarget) : live.destination(step);
+        int end = smoothingStep != null ? smoothingEnd : stepIndex;
+        if (smoothingStep != null) {
+            target = live.destination(smoothingStep);
+        }
+        long start = System.nanoTime();
+        while (smoothingStep == null && directHoverTarget == null && end + 1 < currentPath.size() && end - stepIndex < 3
+                && System.nanoTime() - start + tickPlanningNanos < PLANNING_NANOS_PER_TICK) {
+            Point candidate = live.destination(currentPath.get(end + 1));
+            if (Math.abs(candidate.y() - target.y()) > 1e-6 || Math.abs(from.y() - target.y()) > 0.15
+                    || !live.hoverClear(from, candidate)) {
+                break;
+            }
+            end++;
+            target = candidate;
+        }
+        tickPlanningNanos += System.nanoTime() - start;
+        if (end > stepIndex && smoothingStep == null) {
+            smoothingStep = currentPath.get(end);
+            smoothingEnd = end;
+        }
+        if (!live.hoverClear(from, target)) {
+            return handleReplanOrFail(player, "flight_stuck", "Next hover segment is obstructed", step.pos());
+        }
+        double remaining = from.distance(target);
+        if (remaining < 0.18 && Math.abs(from.y() - target.y()) < 0.085) {
+            stepIndex = end + 1;
+            smoothingStep = null;
+            player.setDeltaMovement(Vec3.ZERO);
+            flightProgress.reset();
+            return TickOutcome.moving();
+        }
+        if (!activeFlightProvider.tickToward(player, vec(target))
+                || flightProgress.recordTick(from.x(), from.y(), from.z(), remaining)) {
+            return handleReplanOrFail(player, "flight_stuck", "Companion could not advance along hover route", step.pos());
+        }
+        return TickOutcome.moving();
+    }
+
+    private PathStep nextGroundStep(SyntheticPlayer player, MinecraftPathGrid live) {
+        PathStep first = currentPath.get(stepIndex);
+        if (smoothingStep != null || first.action() != StepAction.WALK || destructive) {
+            return smoothingStep != null ? smoothingStep : first;
+        }
+        long start = System.nanoTime();
+        Point from = point(player.position());
+        for (int i = stepIndex + 1; i < Math.min(stepIndex + 4, currentPath.size())
+                && System.nanoTime() - start + tickPlanningNanos < PLANNING_NANOS_PER_TICK; i++) {
+            PathStep candidate = currentPath.get(i);
+            Point end = live.destination(candidate);
+            if (candidate.action() != StepAction.WALK || !live.flatWalk(from, end)) {
+                break;
+            }
+            smoothingStep = candidate;
+            smoothingEnd = i;
+        }
+        tickPlanningNanos += System.nanoTime() - start;
+        return smoothingStep != null ? smoothingStep : first;
+    }
+
+    private AStarPathfinder.Search startSearch(SyntheticPlayer player, MinecraftPathGrid grid, boolean hover) {
+        ServerLevel level = player.serverLevel();
+        boolean canBuild = destructive && FlightHierarchy.ScaffoldingFlightProvider.countDisposableBlocks(player) > 0;
+        PathOptions options = new PathOptions(maxPathNodesSupplier.getAsInt(), tolerance,
+                destructive && !hover, canBuild && !hover, 3, failedStepPenalties);
+        SafetyPredicate safety = (x, y, z, isBreak) -> {
+            BlockPos pos = new BlockPos(x, y, z);
+            if (!level.isLoaded(pos)) {
+                return false;
+            }
+            BlockState state = level.getBlockState(pos);
+            return safetyGuard.evaluateBlock(isBreak ? SafetyGuard.BlockOperation.BREAK : SafetyGuard.BlockOperation.PLACE,
+                    grid.dimension, x, y, z, BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString(),
+                    level.getBlockEntity(pos) != null, confirmationId).allowed();
+        };
+        Point anchor = point(plannedGoal);
+        NavigationGoal region = new NavigationGoal(anchor, tolerance,
+                candidate -> goalAccess.test(vec(candidate)),
+                candidate -> goalAccess.test(vec(anchor)) && (hover ? grid.hoverClear(candidate, anchor)
+                        : grid.transition(candidate, anchor, StepAction.WALK)));
+        return new AStarPathfinder.Search(grid, node(player.position()), node(plannedGoal), region, options, safety, hover);
+    }
+
+    private void holdForPlanning(SyntheticPlayer player) {
+        brake(player);
+        if (activeFlightProvider != null && activeFlightProvider.canHover()) {
+            activeFlightProvider.tickToward(player, player.position());
+        }
+    }
+
+    private static void brake(SyntheticPlayer player) {
+        player.zza = 0;
+        player.xxa = 0;
+        player.setSprinting(false);
+        player.setJumping(false);
+        Vec3 velocity = player.getDeltaMovement();
+        player.setDeltaMovement(0, velocity.y, 0);
+    }
+
+    private static Box bodyOf(SyntheticPlayer player) {
+        AABB box = player.getBoundingBox().move(-player.getX(), -player.getY(), -player.getZ());
+        return new Box(rounded(box.minX), rounded(box.minY), rounded(box.minZ),
+                rounded(box.maxX), rounded(box.maxY), rounded(box.maxZ));
+    }
+
+    private static double rounded(double offset) {
+        return Math.rint(offset * 1e9) / 1e9;
+    }
+
+    private static Point point(Vec3 pos) {
+        return new Point(pos.x, pos.y, pos.z);
+    }
+
+    private static Vec3 vec(Point point) {
+        return new Vec3(point.x(), point.y(), point.z());
+    }
+
+    private static NodePos node(Vec3 pos) {
+        return new NodePos(Mth.floor(pos.x), Mth.floor(pos.y), Mth.floor(pos.z));
     }
 
     private boolean shouldPreferHoverFlight(SyntheticPlayer player, Vec3 target) {
@@ -882,7 +1111,7 @@ public final class LocomotionController {
         }
         // Prefer hover flight if target block has air beneath it (airborne waypoint)
         BlockPos belowGoal = BlockPos.containing(target.x, target.y - 1.0, target.z);
-        return player.serverLevel().getBlockState(belowGoal).getCollisionShape(player.serverLevel(), belowGoal).isEmpty();
+        return player.serverLevel().isLoaded(belowGoal) && player.serverLevel().getBlockState(belowGoal).getCollisionShape(player.serverLevel(), belowGoal).isEmpty();
     }
 
     /**
@@ -955,7 +1184,43 @@ public final class LocomotionController {
             @Nullable String confirmationId
     ) {
         String dim = level.dimension().location().toString();
-        return new MinecraftPathGrid(level, safetyGuard, dim, confirmationId);
+        return new MinecraftPathGrid(level, safetyGuard, dim, confirmationId, null,
+                new Box(-0.3, 0, -0.3, 0.3, 1.8, 0.3));
+    }
+
+    public static PathGrid createPathGrid(SyntheticPlayer player, SafetyGuard safetyGuard, @Nullable String confirmationId) {
+        ServerLevel level = player.serverLevel();
+        return new MinecraftPathGrid(level, safetyGuard, level.dimension().location().toString(),
+                confirmationId, player, bodyOf(player));
+    }
+
+    public static boolean canLiftOneBlock(SyntheticPlayer player, SafetyGuard safetyGuard, @Nullable String confirmationId) {
+        ServerLevel level = player.serverLevel();
+        MinecraftPathGrid grid = new MinecraftPathGrid(level, safetyGuard, level.dimension().location().toString(),
+                confirmationId, player, bodyOf(player));
+        Point from = point(player.position());
+        return grid.clear(from, from.atHeight(player.getBlockY() + 1.0));
+    }
+
+    /** Checks a short interaction ray without loading a chunk. The terminal block may intercept it. */
+    public static boolean hasInteractionAccess(SyntheticPlayer player, Vec3 eye, Vec3 hit,
+                                               BlockPos primary, @Nullable BlockPos secondary) {
+        ServerLevel level = player.serverLevel();
+        int minX = Mth.floor(Math.min(eye.x, hit.x)) >> 4;
+        int maxX = Mth.floor(Math.max(eye.x, hit.x)) >> 4;
+        int minZ = Mth.floor(Math.min(eye.z, hit.z)) >> 4;
+        int maxZ = Mth.floor(Math.max(eye.z, hit.z)) >> 4;
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                if (level.getChunkSource().getChunkNow(x, z) == null) {
+                    return false;
+                }
+            }
+        }
+        BlockHitResult result = level.clip(new ClipContext(eye, hit, ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, player));
+        return result.getType() == net.minecraft.world.phys.HitResult.Type.MISS
+                || result.getBlockPos().equals(primary) || result.getBlockPos().equals(secondary);
     }
 
     /**
@@ -970,11 +1235,243 @@ public final class LocomotionController {
         private final String confirmationId;
         private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 
-        MinecraftPathGrid(ServerLevel level, SafetyGuard safetyGuard, String dimension, @Nullable String confirmationId) {
+        private final Box body;
+        private final @Nullable SyntheticPlayer player;
+        private final Map<NodePos, List<Box>> blockBoxes = new HashMap<>();
+        private final Map<NodePos, CellType> cells = new HashMap<>();
+        private CollisionContext context;
+        private long contextTick = Long.MIN_VALUE;
+
+        MinecraftPathGrid(ServerLevel level, SafetyGuard safetyGuard, String dimension,
+                          @Nullable String confirmationId, @Nullable SyntheticPlayer player, Box body) {
             this.level = level;
             this.safetyGuard = safetyGuard;
             this.dimension = dimension;
             this.confirmationId = confirmationId;
+            this.body = body;
+            this.player = player;
+            this.context = player == null ? CollisionContext.empty() : CollisionContext.of(player);
+            this.contextTick = level.getGameTime();
+        }
+
+        void refreshContext(SyntheticPlayer player) {
+            long tick = level.getGameTime();
+            if (contextTick != tick) {
+                contextTick = tick;
+                context = CollisionContext.of(player);
+                blockBoxes.clear();
+                cells.clear();
+            }
+        }
+
+        void invalidateShapes() {
+            blockBoxes.clear();
+            cells.clear();
+        }
+
+        @Override
+        public Point feet(NodePos node, boolean hover) {
+            if (hover) {
+                return Point.center(node).atHeight(node.y() + 0.1);
+            }
+            Point grounded = TraversalGeometry.grounded(this::collisionBoxes, body, node);
+            return grounded == null ? Point.center(node) : grounded;
+        }
+
+        @Override
+        public Boolean isStandingPosition(NodePos node) {
+            if (player == null) {
+                return null;
+            }
+            Point feet = feet(node, false);
+            return supported(feet) && clear(feet, feet) && avoidsHazards(feet, feet, false);
+        }
+
+        @Override
+        public Boolean interactionRay(double fromX, double fromY, double fromZ, double toX, double toY, double toZ,
+                                      NodePos primary, NodePos secondary) {
+            if (player == null) {
+                return null;
+            }
+            return hasInteractionAccess(player, new Vec3(fromX, fromY, fromZ), new Vec3(toX, toY, toZ),
+                    blockPos(primary), secondary == null ? null : blockPos(secondary));
+        }
+
+        private static BlockPos blockPos(NodePos node) {
+            return new BlockPos(node.x(), node.y(), node.z());
+        }
+
+        Point destination(PathStep step) {
+            return step.waypoint() != null ? step.waypoint() : feet(step.pos(), step.action() == StepAction.HOVER);
+        }
+
+        @Override
+        public boolean canTraverse(NodePos from, PathStep step) {
+            Point origin = feet(from, false);
+            Point target = destination(step);
+            if (step.doorToOpen() != null || !step.blocksToBreak().isEmpty()) {
+                Map<NodePos, List<Box>> replacements = new HashMap<>();
+                for (NodePos removed : step.blocksToBreak()) {
+                    replacements.put(removed, List.of());
+                }
+                if (step.doorToOpen() != null) {
+                    addDoorProjection(step.doorToOpen(), replacements);
+                }
+                return TraversalGeometry.step(bounds -> collisionBoxes(bounds, replacements), body, origin, target);
+            }
+            if (step.blockToPlace() != null) {
+                // A bridge or pillar is placed below the destination body by the executor.
+                return TraversalGeometry.step(this::collisionBoxes, body, origin, target);
+            }
+            return transition(origin, target, step.action());
+        }
+
+        private void addDoorProjection(NodePos door, Map<NodePos, List<Box>> replacements) {
+            BlockPos pos = blockPos(door);
+            if (!level.isLoaded(pos)) {
+                return;
+            }
+            BlockState state = level.getBlockState(pos);
+            if (state.getBlock() instanceof DoorBlock) {
+                replacements.put(door, boxesAt(door, state.setValue(DoorBlock.OPEN, true)));
+                int offset = state.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER ? 1 : -1;
+                NodePos other = door.offset(0, offset, 0);
+                BlockState otherState = level.getBlockState(blockPos(other));
+                if (otherState.is(state.getBlock())) {
+                    replacements.put(other, boxesAt(other, otherState.setValue(DoorBlock.OPEN, true)));
+                }
+            } else if (state.getBlock() instanceof FenceGateBlock) {
+                replacements.put(door, boxesAt(door, state.setValue(FenceGateBlock.OPEN, true)));
+            }
+        }
+
+        boolean transition(Point from, Point to, StepAction action) {
+            double height = to.y() - from.y();
+            return switch (action) {
+                case WALK, OPEN_DOOR, BRIDGE_AND_WALK -> walkTransition(from, to, height);
+                case BREAK_AND_WALK -> walkTransition(from, to, height)
+                        || height > TraversalGeometry.STEP_HEIGHT && jumpTransition(from, to, height)
+                        || height < 0 && typeAt(to) == CellType.WATER && clear(from, to);
+                case JUMP_UP -> jumpTransition(from, to, height);
+                case DROP -> (supported(to) || typeAt(to) == CellType.WATER)
+                        && TraversalGeometry.step(this::collisionBoxes, body, from, to);
+                case SWIM -> clear(from, to) || TraversalGeometry.step(this::collisionBoxes, body, from, to);
+                case CLIMB, ENTER_PORTAL, PILLAR_UP -> clear(from, to);
+                case HOVER -> hoverClear(from, to);
+            };
+        }
+
+        private boolean walkTransition(Point from, Point to, double height) {
+            if (Math.abs(height) < 1e-6) {
+                return flatWalk(from, to) || typeAt(to) == CellType.CLIMBABLE && clear(from, to);
+            }
+            return height <= TraversalGeometry.STEP_HEIGHT + 1e-6 && height >= -1.25 && supported(to)
+                    && avoidsHazards(from, to, false)
+                    && TraversalGeometry.step(this::collisionBoxes, body, from, to);
+        }
+
+        private boolean jumpTransition(Point from, Point to, double height) {
+            return height <= 1.25 && (supported(to) || typeAt(to) == CellType.CLIMBABLE || typeAt(to) == CellType.WATER)
+                    && avoidsHazards(from, to, false) && TraversalGeometry.step(this::collisionBoxes, body, from, to);
+        }
+
+        private CellType typeAt(Point position) {
+            return cellAt(Mth.floor(position.x()), Mth.floor(position.y()), Mth.floor(position.z()));
+        }
+
+        private boolean supported(Point feet) {
+            return TraversalGeometry.supportedRun(this::collisionBoxes, body, feet, feet);
+        }
+
+        boolean flatWalk(Point from, Point to) {
+            return clear(from, to) && avoidsHazards(from, to, false)
+                    && TraversalGeometry.supportedRun(this::collisionBoxes, body, from, to);
+        }
+
+        boolean clear(Point from, Point to) {
+            return TraversalGeometry.clear(this::collisionBoxes, body, from, to);
+        }
+
+        @Override
+        public boolean canWalkAroundShape(NodePos from, NodePos to) {
+            CellType feet = cellAt(to.x(), to.y(), to.z());
+            CellType head = cellAt(to.x(), to.y() + 1, to.z());
+            return (feet == CellType.SOLID || head == CellType.SOLID || feet == CellType.TALL_SOLID)
+                    && feet != CellType.DOOR_CLOSED && head != CellType.DOOR_CLOSED
+                    && avoidsHazards(feet(from, false), feet(to, false), false)
+                    && transition(feet(from, false), feet(to, false), StepAction.WALK);
+        }
+
+        @Override
+        public boolean canHover(NodePos from, NodePos to) {
+            return hoverClear(feet(from, true), feet(to, true));
+        }
+
+        boolean hoverClear(Point from, Point to) {
+            return clear(from, to) && avoidsHazards(from, to, true);
+        }
+
+        private boolean avoidsHazards(Point from, Point to, boolean hover) {
+            return TraversalGeometry.clear(bounds -> {
+                List<Box> hazards = new ArrayList<>();
+                for (int x = Mth.floor(bounds.minX()); x < Mth.ceil(bounds.maxX()); x++) {
+                    for (int y = Mth.floor(bounds.minY()) - (hover ? 0 : 1); y < Mth.ceil(bounds.maxY()); y++) {
+                        for (int z = Mth.floor(bounds.minZ()); z < Mth.ceil(bounds.maxZ()); z++) {
+                            CellType type = cellAt(x, y, z);
+                            if (type == CellType.HAZARD || type == CellType.PORTAL || hover && type == CellType.WATER) {
+                                hazards.add(new Box(x, y, z, x + 1, y + (hover ? 1 : 1.01), z + 1));
+                            }
+                        }
+                    }
+                }
+                return hazards;
+            }, body, from, to);
+        }
+
+        private @Nullable List<Box> collisionBoxes(Box bounds) {
+            return collisionBoxes(bounds, Map.of());
+        }
+
+        private @Nullable List<Box> collisionBoxes(Box bounds, Map<NodePos, List<Box>> replacements) {
+            if (bounds.minY() < level.getMinBuildHeight() - 1e-6 || bounds.maxY() > level.getMaxBuildHeight()) {
+                return null;
+            }
+            List<Box> boxes = new ArrayList<>();
+            // Read one cell beyond the swept footprint to include protruding neighbor shapes.
+            for (int x = Mth.floor(bounds.minX()) - 1; x <= Mth.ceil(bounds.maxX()); x++) {
+                for (int z = Mth.floor(bounds.minZ()) - 1; z <= Mth.ceil(bounds.maxZ()); z++) {
+                    cursor.set(x, Mth.floor(bounds.minY()), z);
+                    if (!level.isLoaded(cursor)) {
+                        if (x + 1 > bounds.minX() && x < bounds.maxX()
+                                && z + 1 > bounds.minZ() && z < bounds.maxZ()) {
+                            return null;
+                        }
+                        boxes.add(new Box(x - 1, bounds.minY() - 1, z - 1,
+                                x + 2, bounds.maxY() + 1, z + 2));
+                        continue;
+                    }
+                    int minY = Math.max(level.getMinBuildHeight(), Mth.floor(bounds.minY()) - 1);
+                    int maxY = Math.min(level.getMaxBuildHeight() - 1, Mth.ceil(bounds.maxY()));
+                    for (int y = minY; y <= maxY; y++) {
+                        NodePos node = new NodePos(x, y, z);
+                        List<Box> cell = replacements.get(node);
+                        boxes.addAll(cell == null ? blockBoxes.computeIfAbsent(node, this::readBoxes) : cell);
+                    }
+                }
+            }
+            return boxes;
+        }
+
+        private List<Box> readBoxes(NodePos node) {
+            cursor.set(node.x(), node.y(), node.z());
+            return boxesAt(node, level.getBlockState(cursor));
+        }
+
+        private List<Box> boxesAt(NodePos node, BlockState state) {
+            return state.getCollisionShape(level, blockPos(node), context).toAabbs().stream()
+                    .map(box -> new Box(box.minX + node.x(), box.minY + node.y(), box.minZ + node.z(),
+                            box.maxX + node.x(), box.maxY + node.y(), box.maxZ + node.z()))
+                    .toList();
         }
 
         @Override
@@ -986,10 +1483,11 @@ public final class LocomotionController {
             if (!level.isLoaded(cursor)) {
                 return CellType.SOLID;
             }
-            return classifyState(level, cursor, level.getBlockState(cursor));
+            return cells.computeIfAbsent(new NodePos(x, y, z), node ->
+                    classifyState(level, cursor, level.getBlockState(cursor), context));
         }
 
-        static CellType classifyState(ServerLevel level, BlockPos pos, BlockState state) {
+        static CellType classifyState(ServerLevel level, BlockPos pos, BlockState state, CollisionContext context) {
             boolean isPortal = state.is(Blocks.NETHER_PORTAL) || state.is(Blocks.END_PORTAL);
             boolean hazard = isHazard(state);
             boolean climbable = state.is(BlockTags.CLIMBABLE);
@@ -1003,12 +1501,15 @@ public final class LocomotionController {
             boolean isFenceGate = block instanceof FenceGateBlock;
             boolean gateOpen = isFenceGate && state.getValue(FenceGateBlock.OPEN);
 
-            double collisionMaxY;
-            if (block instanceof StairBlock && state.getValue(StairBlock.HALF) == Half.BOTTOM) {
+            var shape = state.getCollisionShape(level, pos, context);
+            double collisionMaxY = shape.isEmpty() ? 0 : shape.max(Direction.Axis.Y);
+            if (!shape.isEmpty() && shape.min(Direction.Axis.Y) > 1e-7 && collisionMaxY <= 0.6) {
+                // A suspended shape is never an automatic step.
+                collisionMaxY = 1.0;
+            } else if (block instanceof net.minecraft.world.level.block.StairBlock
+                    && state.getValue(net.minecraft.world.level.block.StairBlock.HALF)
+                    == net.minecraft.world.level.block.state.properties.Half.BOTTOM) {
                 collisionMaxY = 0.5;
-            } else {
-                VoxelShape shape = state.getCollisionShape(level, pos);
-                collisionMaxY = shape.isEmpty() ? 0.0 : shape.max(Direction.Axis.Y);
             }
 
             return BlockGeometryClassifier.classify(

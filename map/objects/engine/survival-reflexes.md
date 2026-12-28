@@ -5,7 +5,7 @@ description: Highest-priority 20 TPS survival reflexes (lava/drowning/suffocatio
 cluster: engine
 universe: live
 status: verified
-verified: 2026-12-28 (commit 4d2cd7a on main)
+verified: 2026-12-28 (commit 2ec5d0f on main)
 entity: src/main/java/dev/aurelia/survival/SurvivalReflexController.java
 ---
 
@@ -20,6 +20,7 @@ Running survival reflexes ahead of both `CombatController` and `ActionRunner` en
 ## Shape
 
 - `SurvivalReflexController` runs first in `CompanionSessionManager.onServerTick` (`CompanionSessionManager.java:918-931`), handling lava/fire/drowning (gated on real submersion so surface swimming does not spam alerts)/suffocation/powder snow escape (ranked below fire extinguish so burning players put out fire first, with `SafetyGuard`-gated powder snow block breaking as stuck fallback), auto-eating (with reflection-guarded Spice of Life lookup for `solcarrot`, `solvalheim`, `solapplepie`), emergency totem equip, healing/fire-resistance potions, and retreat (`SurvivalReflexController.java:53-160`).
+- Immediate suffocation requires the eye center to overlap the live collision shape of a suffocating block. The existing six-tick debounce remains for vanilla in-wall detection. Movement preemption discards pending navigation and its route.
 - Emits throttled survival alerts (`ALERT_THROTTLE_TICKS = 40`) to `BridgeState.eventQueue()` and reports `tookMovementControl()` so `ActionRunner` yields control cleanly.
 - `SurvivalReflexEvaluator` and `FoodSelector` hold pure-Java reflex priority and new-food scoring logic.
 

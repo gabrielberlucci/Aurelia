@@ -9,7 +9,6 @@ import dev.aurelia.network.AureliaPayloads;
 import dev.aurelia.network.GhostPreviewPayload;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.provider.FlightHierarchy;
-import dev.aurelia.provider.FlightProvider;
 import dev.aurelia.safety.SafetyGuard;
 import dev.aurelia.storage.ContainerInspector;
 import dev.aurelia.storage.UnifiedStorageService;
@@ -53,7 +52,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -132,6 +130,8 @@ public final class BuildBlueprintAction implements CompanionAction {
     private final List<GhostPreviewPayload.BlockEntry> pendingPreviewUpdates = new ArrayList<>();
     @Nullable
     private BlockPos activeMoveTargetPos;
+    private boolean approachingUnloaded;
+    private @Nullable Vec3 rejectedPlacementStance;
 
     public BuildBlueprintAction(
             String actionId,
@@ -330,11 +330,16 @@ public final class BuildBlueprintAction implements CompanionAction {
             if (!level.isLoaded(worldPos)) {
                 // Move closer so the chunk loads naturally around Muse
                 lastStatusLabel = "moving";
-                if (!worldPos.equals(activeMoveTargetPos)) {
+                if (!worldPos.equals(activeMoveTargetPos) || !approachingUnloaded) {
                     activeMoveTargetPos = worldPos;
+                    approachingUnloaded = true;
                     ctx.locomotion().setTarget(Vec3.atCenterOf(worldPos), 3.0, false, true, true, confirmationId);
                 }
-                ctx.locomotion().tick(companion);
+                var outcome = ctx.locomotion().tick(companion);
+                if (outcome.status() == LocomotionController.TickOutcome.Status.FAILED
+                        || outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED && !level.isLoaded(worldPos)) {
+                    return pausePlacement(ctx, worldPos, outcome, "Placement chunk is not loaded");
+                }
                 return ActionTickResult.running();
             }
 
@@ -392,7 +397,18 @@ public final class BuildBlueprintAction implements CompanionAction {
             return failWithCheckpoint(ctx.server(), placeSafety.code(), placeSafety.reason());
         }
 
-        // Check survival item requirements before moving
+        // Reach the placement before transferring or consuming its materials.
+        if (!canReachPlacement(companion, companion.position(), targetPos)) {
+            return tickPlacementApproach(ctx, targetPos);
+        }
+        if (activeMoveTargetPos != null) {
+            ctx.locomotion().stop(companion);
+            activeMoveTargetPos = null;
+            approachingUnloaded = false;
+            rejectedPlacementStance = null;
+        }
+
+        // Check survival item requirements before placement
         BlockState existing = level.getBlockState(targetPos);
         int neededItems = computeRequiredItemCount(next.state(), existing, targetState);
         Item requiredItem = targetState.getBlock().asItem();
@@ -436,29 +452,6 @@ public final class BuildBlueprintAction implements CompanionAction {
             restockAttempts.remove(itemId);
         }
 
-        // Move within survival reach (<= 4.5 blocks), using FlightHierarchy or temporary scaffolding
-        Vec3 blockCenter = Vec3.atCenterOf(targetPos);
-        double eyeDist = companion.getEyePosition().distanceTo(blockCenter);
-        if (eyeDist > SURVIVAL_REACH) {
-            boolean needsVertical = targetPos.getY() > companion.getBlockY() + 2;
-            Optional<FlightProvider> flight = ctx.flightHierarchy().selectBest(companion, true);
-            if (needsVertical && flight.isEmpty()) {
-                // Fall back to survival temporary scaffolding if available
-                placeTemporaryScaffolding(companion, level, ctx.safetyGuard(), targetPos);
-            }
-            lastStatusLabel = "building";
-            if (!targetPos.equals(activeMoveTargetPos)) {
-                activeMoveTargetPos = targetPos;
-                ctx.locomotion().setTarget(standTargetFor(targetPos), 2.5, false, true, true, confirmationId);
-            }
-            ctx.locomotion().tick(companion);
-            return ActionTickResult.running();
-        }
-
-        // Stop horizontal drift when within placement reach
-        activeMoveTargetPos = null;
-        ctx.locomotion().stop(companion);
-
         // If an obstructing non-replaceable block occupies targetPos, handle it safely
         if (!canReplace(existing, targetState)) {
             if (!clearObstructions) {
@@ -486,7 +479,7 @@ public final class BuildBlueprintAction implements CompanionAction {
         }
 
         // Face target block, place exact BlockState, swing hand, play authentic sound
-        companion.lookAt(EntityAnchorArgument.Anchor.EYES, blockCenter);
+        companion.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(targetPos));
         companion.setYBodyRot(companion.getYHeadRot());
         companion.swing(InteractionHand.MAIN_HAND, true);
 
@@ -639,8 +632,7 @@ public final class BuildBlueprintAction implements CompanionAction {
     private void placeTemporaryScaffolding(
             SyntheticPlayer companion,
             ServerLevel level,
-            SafetyGuard safetyGuard,
-            BlockPos targetPos
+            SafetyGuard safetyGuard
     ) {
         BlockPos below = companion.blockPosition();
         if (!level.isLoaded(below) || !level.getBlockState(below).canBeReplaced()) {
@@ -790,8 +782,64 @@ public final class BuildBlueprintAction implements CompanionAction {
         }
     }
 
-    private Vec3 standTargetFor(BlockPos targetPos) {
-        return new Vec3(targetPos.getX() + 0.5, Math.max(origin.getY(), targetPos.getY() - 1.0), targetPos.getZ() + 2.0);
+    private ActionTickResult tickPlacementApproach(ActionContext ctx, BlockPos target) {
+        SyntheticPlayer companion = ctx.companion();
+        boolean newTarget = !target.equals(activeMoveTargetPos) || approachingUnloaded;
+        if (newTarget) {
+            activeMoveTargetPos = target;
+            approachingUnloaded = false;
+            rejectedPlacementStance = null;
+        }
+        lastStatusLabel = "moving";
+        if (newTarget || rejectedPlacementStance != null) {
+            if (newTarget && target.getY() > companion.getBlockY() + 2
+                    && ctx.flightHierarchy().selectBest(companion, true).isEmpty()
+                    && LocomotionController.canLiftOneBlock(companion, ctx.safetyGuard(), confirmationId)) {
+                placeTemporaryScaffolding(companion, companion.serverLevel(), ctx.safetyGuard());
+            }
+            Vec3 anchor = Vec3.atCenterOf(target).subtract(0, companion.getEyeHeight(), 0);
+            Vec3 rejected = rejectedPlacementStance;
+            ctx.locomotion().setReachTarget(anchor, SURVIVAL_REACH + 0.25,
+                    feet -> (rejected == null || feet.distanceToSqr(rejected) > 0.25)
+                            && canReachPlacement(companion, feet, target),
+                    confirmationId, newTarget);
+            rejectedPlacementStance = null;
+        }
+        var outcome = ctx.locomotion().tick(companion);
+        boolean reached = outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED
+                && canReachPlacement(companion, companion.position(), target);
+        switch (PlacementNavigation.next(outcome.status(), reached)) {
+            case PAUSE -> {
+                return pausePlacement(ctx, target, outcome, "Could not reach blueprint placement");
+            }
+            case RETRY -> {
+                if (!ctx.locomotion().reserveRecovery()) {
+                    return pausePlacement(ctx, target, outcome, "Arrived outside placement reach");
+                }
+                rejectedPlacementStance = companion.position();
+            }
+            case CONTINUE -> {
+                // The next build tick rechecks reach before touching inventory or placement state.
+            }
+        }
+        return ActionTickResult.running();
+    }
+
+    private static boolean canReachPlacement(SyntheticPlayer companion, Vec3 feet, BlockPos target) {
+        Vec3 hit = Vec3.atCenterOf(target);
+        Vec3 eye = feet.add(0, companion.getEyeHeight(), 0);
+        return eye.distanceTo(hit) <= SURVIVAL_REACH
+                && LocomotionController.hasInteractionAccess(companion, eye, hit, target, null);
+    }
+
+    private ActionTickResult pausePlacement(ActionContext ctx, BlockPos target, LocomotionController.TickOutcome outcome,
+                                            String fallbackReason) {
+        ctx.locomotion().stop(ctx.companion());
+        activeMoveTargetPos = null;
+        String code = outcome.errorCode() != null ? outcome.errorCode() : "placement_unreachable";
+        String reason = (outcome.message() != null ? outcome.message() : fallbackReason)
+                + " at (" + target.toShortString() + ")";
+        return pauseWithReason(ctx.server(), ctx.companion(), code, reason, null);
     }
 
     private int remainingCountForItem(String targetItemId) {

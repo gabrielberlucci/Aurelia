@@ -14,6 +14,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.function.LongSupplier;
+
+import dev.aurelia.locomotion.TraversalGeometry.Point;
 
 /**
  * Pure-Java bounded 3D A* pathfinder supporting walking, jumping, safe drops, diagonal clearance,
@@ -52,80 +55,151 @@ public final class AStarPathfinder {
             PathOptions options,
             SafetyPredicate safetyPredicate
     ) {
-        Objects.requireNonNull(grid, "grid");
-        Objects.requireNonNull(start, "start");
-        Objects.requireNonNull(goal, "goal");
         PathOptions opts = options != null ? options : PathOptions.defaults();
-        SafetyPredicate safety = safetyPredicate != null ? safetyPredicate : SafetyPredicate.ALLOW_ALL;
+        NavigationGoal region = NavigationGoal.near(Point.center(goal), opts.tolerance());
+        Search search = new Search(grid, start, goal, region, opts, safetyPredicate, false);
+        return search.advance(Integer.MAX_VALUE, Long.MAX_VALUE, () -> 0L);
+    }
 
-        if (start.distanceTo(goal) <= opts.tolerance()) {
-            return new PathResult(true, false, List.of(), 0, null);
+    /** Single-threaded continuation. A null result means the frontier is still pending. */
+    public static final class Search {
+        private final PathGrid grid;
+        private final NodePos start;
+        private final NodePos anchor;
+        private final NavigationGoal goal;
+        private final PathOptions options;
+        private final SafetyPredicate safety;
+        private final boolean hover;
+        private final PriorityQueue<SearchNode> open = new PriorityQueue<>(
+                Comparator.comparingDouble((SearchNode node) -> node.fCost)
+                        .thenComparingDouble(node -> node.fCost - node.gCost));
+        private final Map<NodePos, SearchNode> best = new HashMap<>();
+        private final Set<NodePos> closed = new HashSet<>();
+        private SearchNode closest;
+        private double closestDistance;
+        private SearchNode current;
+        private int nextGroup;
+        private int nextTransition;
+        private List<Transition> transitions = List.of();
+        private int expanded;
+
+        public Search(PathGrid grid, NodePos start, NodePos anchor, NavigationGoal goal,
+                      PathOptions options, SafetyPredicate safety, boolean hover) {
+            this.grid = Objects.requireNonNull(grid, "grid");
+            this.start = start;
+            this.anchor = anchor;
+            this.goal = goal;
+            this.options = options;
+            this.safety = safety != null ? safety : SafetyPredicate.ALLOW_ALL;
+            this.hover = hover;
+            closestDistance = goal.distance(grid.feet(start, hover));
+            closest = new SearchNode(start, null, null, 0, closestDistance);
+            open.add(closest);
+            best.put(start, closest);
         }
 
-        int maxNodes = Math.max(16, opts.maxNodes());
-        PriorityQueue<SearchNode> openQueue = new PriorityQueue<>(Comparator.comparingDouble(n -> n.fCost));
-        Map<NodePos, SearchNode> bestNodes = new HashMap<>();
-        Set<NodePos> closed = new HashSet<>();
-
-        SearchNode startNode = new SearchNode(start, null, null, 0.0, heuristic(start, goal));
-        openQueue.add(startNode);
-        bestNodes.put(start, startNode);
-
-        SearchNode closestNode = startNode;
-        double closestDist = start.distanceTo(goal);
-        int expanded = 0;
-
-        while (!openQueue.isEmpty() && expanded < maxNodes) {
-            SearchNode current = openQueue.poll();
-            if (closed.contains(current.pos)) {
-                continue;
-            }
-            closed.add(current.pos);
-            expanded++;
-
-            double distToGoal = current.pos.distanceTo(goal);
-            if (distToGoal < closestDist) {
-                closestDist = distToGoal;
-                closestNode = current;
-            }
-
-            if (distToGoal <= opts.tolerance()) {
-                return new PathResult(true, false, reconstructPath(current), expanded, null);
-            }
-
-            List<Transition> transitions = generateTransitions(grid, current.pos, goal, opts, safety);
-            for (Transition t : transitions) {
-                if (closed.contains(t.target)) {
-                    continue;
-                }
-                double nodePenalty = opts.nodePenalties().getOrDefault(t.target, 0.0);
-                boolean isEndpoint = t.target.equals(start) || t.target.equals(goal);
-                if (!isEndpoint && Double.isInfinite(nodePenalty) && nodePenalty > 0.0) {
-                    continue;
-                }
-                double extraPenalty = isEndpoint ? 0.0 : Math.max(0.0, nodePenalty);
-                double tentativeG = current.gCost + t.cost + extraPenalty;
-                SearchNode existing = bestNodes.get(t.target);
-                if (existing != null && tentativeG >= existing.gCost) {
-                    continue;
-                }
-                double h = heuristic(t.target, goal);
-                SearchNode next = new SearchNode(
-                        t.target,
-                        current,
-                        new PathStep(t.target, t.action, t.blocksToBreak, t.blockToPlace, t.doorToOpen),
-                        tentativeG,
-                        tentativeG + h
-                );
-                bestNodes.put(t.target, next);
-                openQueue.add(next);
-            }
+        public int expanded() {
+            return expanded;
         }
 
-        if (closestNode != startNode && expanded >= maxNodes) {
-            return new PathResult(false, true, reconstructPath(closestNode), expanded, "node_budget_reached");
+        public PathResult advance(int expansionAllowance, long deadline, LongSupplier clock) {
+            int initialExpanded = expanded;
+            while (clock.getAsLong() - deadline < 0) {
+                if (current == null) {
+                    if (open.isEmpty()) {
+                        return new PathResult(false, false, List.of(), expanded, "no_path_found");
+                    }
+                    if (expanded >= Math.max(1, options.maxNodes())) {
+                        return new PathResult(false, closest.parent != null, reconstructPath(closest),
+                                expanded, "node_budget_reached");
+                    }
+                    if (expanded - initialExpanded >= expansionAllowance) {
+                        return null;
+                    }
+                    SearchNode next = open.remove();
+                    if (best.get(next.pos) != next || !closed.add(next.pos)) {
+                        continue;
+                    }
+                    current = next;
+                    expanded++;
+                    Point feet = grid.feet(next.pos, hover);
+                    double distance = goal.distance(feet);
+                    if (distance < closestDistance) {
+                        closestDistance = distance;
+                        closest = next;
+                    }
+                    if (goal.accepts(feet)) {
+                        return new PathResult(true, false, reconstructPath(next), expanded, null);
+                    }
+                    if (distance <= 1.0 && goal.connector().test(feet)) {
+                        List<PathStep> steps = new ArrayList<>(reconstructPath(next));
+                        steps.add(new PathStep(anchor, hover ? StepAction.HOVER : StepAction.WALK,
+                                List.of(), null, null, goal.anchor()));
+                        return new PathResult(true, false, List.copyOf(steps), expanded, null);
+                    }
+                    nextGroup = 0;
+                } else if (nextTransition < transitions.size()) {
+                    consider(transitions.get(nextTransition++));
+                } else if (nextGroup < (hover ? HOVER_NEIGHBORS.length : 9)) {
+                    transitions = hover
+                            ? hoverTransitions(current.pos, nextGroup++)
+                            : generateTransitions(grid, current.pos, anchor, options, safety, nextGroup++);
+                    nextTransition = 0;
+                } else {
+                    current = null;
+                }
+            }
+            return null;
         }
-        return new PathResult(false, false, List.of(), expanded, "no_path_found");
+
+        private double estimate(Point feet) {
+            return goal.distance(feet) * (hover ? 1.12 : 1.0);
+        }
+
+        private List<Transition> hoverTransitions(NodePos pos, int group) {
+            int[] offset = HOVER_NEIGHBORS[group];
+            NodePos to = pos.offset(offset[0], offset[1], offset[2]);
+            return grid.canHover(pos, to)
+                    ? List.of(new Transition(to, StepAction.HOVER, pos.distanceTo(to), List.of(), null, null))
+                    : List.of();
+        }
+
+        private void consider(Transition transition) {
+            NodePos target = transition.target;
+            if (closed.contains(target)) {
+                return;
+            }
+            double penalty = target.equals(start) ? 0 : options.nodePenalties().getOrDefault(target, 0.0);
+            double cost = current.gCost + transition.cost + Math.max(0, penalty);
+            SearchNode previous = best.get(target);
+            if (!Double.isFinite(cost) || (previous != null && cost >= previous.gCost)) {
+                return;
+            }
+            PathStep step = new PathStep(target, transition.action, transition.blocksToBreak,
+                    transition.blockToPlace, transition.doorToOpen);
+            if (!hover && !grid.canTraverse(current.pos, step)) {
+                return;
+            }
+            SearchNode next = new SearchNode(target, current, step, cost, cost + estimate(grid.feet(target, hover)));
+            best.put(target, next);
+            open.add(next);
+        }
+    }
+
+    private static final int[][] HOVER_NEIGHBORS = hoverNeighbors();
+
+    private static int[][] hoverNeighbors() {
+        List<int[]> neighbors = new ArrayList<>(26);
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                for (int z = -1; z <= 1; z++) {
+                    if (x != 0 || y != 0 || z != 0) {
+                        neighbors.add(new int[]{x, y, z});
+                    }
+                }
+            }
+        }
+        return neighbors.toArray(int[][]::new);
     }
 
     private static List<Transition> generateTransitions(
@@ -133,7 +207,8 @@ public final class AStarPathfinder {
             NodePos pos,
             NodePos goal,
             PathOptions opts,
-            SafetyPredicate safety
+            SafetyPredicate safety,
+            int group
     ) {
         List<Transition> out = new ArrayList<>(16);
         int x = pos.x();
@@ -146,14 +221,17 @@ public final class AStarPathfinder {
         boolean onClimbable = hereFeet == CellType.CLIMBABLE || grid.cellAt(x, y + 1, z) == CellType.CLIMBABLE;
 
         // 1. Cardinal moves (flat, step-up, drop, swim, water exit, destructive break, bridge)
-        for (int[] dir : CARDINALS) {
+        if (group < CARDINALS.length) {
+            int[] dir = CARDINALS[group];
             int nx = x + dir[0];
             int nz = z + dir[1];
             addCardinalTransitions(grid, pos, nx, nz, goal, inWater, onClimbable, opts, safety, out);
+            return out;
         }
 
         // 2. Diagonal moves (strict corner clearance; non-destructive only to keep motion clean)
-        for (int[] dir : DIAGONALS) {
+        if (group < CARDINALS.length + DIAGONALS.length) {
+            int[] dir = DIAGONALS[group - CARDINALS.length];
             int nx = x + dir[0];
             int nz = z + dir[1];
             if (isPassableBody(grid, nx, y, nz, false)
@@ -165,6 +243,7 @@ public final class AStarPathfinder {
                 double cost = destFeet == CellType.WATER ? SQRT_2 * WATER_MOVE_COST : SQRT_2;
                 out.add(new Transition(new NodePos(nx, y, nz), action, cost, List.of(), null, null));
             }
+            return out;
         }
 
         // 3. Vertical swimming (up / down inside water)
@@ -307,6 +386,8 @@ public final class AStarPathfinder {
                     ));
                 }
             }
+        } else if (grid.canWalkAroundShape(from, new NodePos(nx, y, nz))) {
+            out.add(new Transition(new NodePos(nx, y, nz), StepAction.WALK, 1.0, List.of(), null, null));
         } else if (hasClosedDoorTransition(grid, nx, y, nz)) {
             NodePos doorTarget = grid.cellAt(nx, y, nz) == CellType.DOOR_CLOSED
                     ? new NodePos(nx, y, nz)
@@ -457,15 +538,6 @@ public final class AStarPathfinder {
         return below == CellType.SOLID || below == CellType.WATER || below == CellType.CLIMBABLE;
     }
 
-    private static double heuristic(NodePos a, NodePos b) {
-        double dx = Math.abs(b.x() - a.x());
-        double dy = Math.abs(b.y() - a.y());
-        double dz = Math.abs(b.z() - a.z());
-        double diag = Math.min(dx, dz);
-        double straight = Math.max(dx, dz) - diag;
-        return diag * SQRT_2 + straight + dy * 1.15;
-    }
-
     private static List<PathStep> reconstructPath(SearchNode endNode) {
         List<PathStep> steps = new ArrayList<>();
         SearchNode cursor = endNode;
@@ -479,6 +551,7 @@ public final class AStarPathfinder {
 
     public enum StepAction {
         WALK,
+        HOVER,
         JUMP_UP,
         DROP,
         SWIM,
@@ -495,8 +568,14 @@ public final class AStarPathfinder {
             StepAction action,
             List<NodePos> blocksToBreak,
             NodePos blockToPlace,
-            NodePos doorToOpen
+            NodePos doorToOpen,
+            Point waypoint
     ) {
+        public PathStep(NodePos pos, StepAction action, List<NodePos> blocksToBreak, NodePos blockToPlace,
+                        NodePos doorToOpen) {
+            this(pos, action, blocksToBreak, blockToPlace, doorToOpen, null);
+        }
+
         public PathStep(NodePos pos, StepAction action, List<NodePos> blocksToBreak, NodePos blockToPlace) {
             this(pos, action, blocksToBreak, blockToPlace, null);
         }
@@ -525,7 +604,7 @@ public final class AStarPathfinder {
         }
 
         public static PathOptions defaults() {
-            return new PathOptions(2048, 1.5, false, false, 3, Map.of());
+            return new PathOptions(4096, 1.5, false, false, 3, Map.of());
         }
     }
 

@@ -18,9 +18,12 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Interruptible, idempotent 20 TPS action that navigates Muse to an accessible exposed face of a
@@ -30,7 +33,8 @@ import java.util.Objects;
  */
 public final class ContainerInspectAction implements CompanionAction {
 
-    private static final double STAND_ARRIVAL_TOLERANCE = 1.2;
+    private static final double STAND_ARRIVAL_TOLERANCE = 0.7;
+    private static final int MAX_STANCES = 3;
 
     private final String id;
     private final ContainerInspectState state;
@@ -43,6 +47,12 @@ public final class ContainerInspectAction implements CompanionAction {
     private final EventQueue eventQueue;
 
     private boolean navigating = false;
+    private final Set<PathGrid.NodePos> triedStances = new HashSet<>();
+    private @Nullable ContainerAccessResolver.Face approachSide;
+    private @Nullable String approachConfirmation;
+    private @Nullable String navigationCode;
+    private @Nullable String navigationMessage;
+    private @Nullable Iterator<ContainerAccessResolver.AccessTarget> candidates;
 
     public ContainerInspectAction(
             String id,
@@ -171,7 +181,13 @@ public final class ContainerInspectAction implements CompanionAction {
         }
 
         BaseChestIndexer.CanonicalContainer canonical = BaseChestIndexer.resolveCanonical(level, primaryPos);
-        PathGrid grid = LocomotionController.createPathGrid(level, ctx.safetyGuard(), request.confirmationId());
+        if (!canonical.primaryPos().equals(primaryPos) || !Objects.equals(canonical.secondaryPos(), secondaryPos)
+                || !liveBlockId.equals(this.state.blockId())) {
+            ctx.locomotion().stop(companion);
+            String message = "Target container changed at " + primaryPos.toShortString();
+            return ActionTickResult.failed("container_unreachable", message, errorMap("container_unreachable", message));
+        }
+        PathGrid grid = LocomotionController.createPathGrid(companion, ctx.safetyGuard(), request.confirmationId());
         ContainerAccessResolver.Face preferredFace = ContainerAccessResolver.Face.fromName(request.side());
         ContainerAccessResolver.Face blockFacing = ContainerInspector.resolveBlockFacing(level.getBlockState(canonical.primaryPos()));
         Vec3 eyeVec = companion.getEyePosition();
@@ -182,62 +198,73 @@ public final class ContainerInspectAction implements CompanionAction {
                 ? new PathGrid.NodePos(canonical.secondaryPos().getX(), canonical.secondaryPos().getY(), canonical.secondaryPos().getZ())
                 : null;
 
-        ContainerAccessResolver.AccessTarget directAccess = ContainerAccessResolver.findDirectAccessFromEye(
-                grid, primaryNode, secondaryNode, eye, preferredFace, blockFacing, ContainerInspector.SURVIVAL_REACH
-        );
-        ContainerAccessResolver.AccessTarget resolved = directAccess != null
-                ? directAccess
-                : ContainerAccessResolver.resolve(
-                        grid, primaryNode, secondaryNode, eye, feet, preferredFace, blockFacing, ContainerInspector.SURVIVAL_REACH
-                );
-        this.state.updateAccessTarget(resolved);
-
-        boolean accessibleNow = directAccess != null
-                || (!resolved.exposed() && eye.distanceTo(resolved.hitPoint()) <= ContainerInspector.SURVIVAL_REACH);
-
-        if (!accessibleNow) {
-            ContainerAccessResolver.Point3 standPt = resolved.standCenterPoint();
-            Vec3 standGoal = new Vec3(standPt.x(), standPt.y(), standPt.z());
+        ContainerAccessResolver.AccessTarget direct = null;
+        ContainerAccessResolver.AccessTarget pinned = this.state.accessTarget();
+        if (!navigating) {
+            direct = ContainerAccessResolver.findDirectAccessFromEye(
+                    grid, primaryNode, secondaryNode, eye, preferredFace, blockFacing, ContainerInspector.SURVIVAL_REACH, true);
+        } else if (preferredFace == approachSide && Objects.equals(approachConfirmation, request.confirmationId())
+                && canReach(companion, companion.position(), pinned, canonical)) {
+            direct = pinned;
+        }
+        if (direct == null) {
+            boolean requestChanged = preferredFace != approachSide
+                    || !Objects.equals(approachConfirmation, request.confirmationId());
+            if (requestChanged) {
+                candidates = null;
+            }
+            if (navigating && (requestChanged || !Boolean.TRUE.equals(grid.isStandingPosition(pinned.standPos()))
+                    || !canReach(companion, standPosition(grid, pinned), pinned, canonical))) {
+                ctx.locomotion().stop(companion);
+                navigating = false;
+            }
             if (!navigating) {
-                ctx.locomotion().setTarget(standGoal, STAND_ARRIVAL_TOLERANCE, false, true, true, request.confirmationId());
-                navigating = true;
-            } else {
-                ctx.locomotion().updateGoal(standGoal);
+                if (triedStances.size() >= MAX_STANCES) {
+                    return unreachable(ctx);
+                }
+                long start = System.nanoTime();
+                if (candidates == null) {
+                    approachSide = preferredFace;
+                    approachConfirmation = request.confirmationId();
+                    candidates = ContainerAccessResolver.candidateStances(grid, primaryNode, secondaryNode, feet,
+                            preferredFace, blockFacing, ContainerInspector.SURVIVAL_REACH, companion.getEyeHeight()).iterator();
+                }
+                while (candidates.hasNext() && System.nanoTime() - start < 2_000_000) {
+                    ContainerAccessResolver.AccessTarget next = candidates.next();
+                    if (triedStances.contains(next.standPos()) || !Boolean.TRUE.equals(grid.isStandingPosition(next.standPos()))
+                            || !canReach(companion, standPosition(grid, next), next, canonical)) {
+                        continue;
+                    }
+                    boolean first = triedStances.isEmpty();
+                    triedStances.add(next.standPos());
+                    this.state.updateAccessTarget(next);
+                    ctx.locomotion().setReachTarget(standPosition(grid, next), STAND_ARRIVAL_TOLERANCE,
+                            position -> canReach(companion, position, next, canonical), approachConfirmation, first);
+                    navigating = true;
+                    return ActionTickResult.running();
+                }
+                return candidates.hasNext() ? ActionTickResult.running() : unreachable(ctx);
             }
+
             LocomotionController.TickOutcome outcome = ctx.locomotion().tick(companion);
-            if (outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED) {
-                navigating = false;
-            } else if (outcome.status() == LocomotionController.TickOutcome.Status.FAILED) {
-                navigating = false;
-                Vec3 postEyeVec = companion.getEyePosition();
-                ContainerAccessResolver.Point3 postEye = new ContainerAccessResolver.Point3(postEyeVec.x, postEyeVec.y, postEyeVec.z);
-                ContainerAccessResolver.AccessTarget postDirect = ContainerAccessResolver.findDirectAccessFromEye(
-                        grid, primaryNode, secondaryNode, postEye, preferredFace, blockFacing, ContainerInspector.SURVIVAL_REACH
-                );
-                boolean postAccessible = postDirect != null
-                        || (!resolved.exposed() && postEye.distanceTo(resolved.hitPoint()) <= ContainerInspector.SURVIVAL_REACH);
-                if (!postAccessible) {
-                    String errCode = outcome.errorCode() != null ? outcome.errorCode() : "container_unreachable";
-                    String errMsg = outcome.message() != null
-                            ? outcome.message()
-                            : "Could not reach accessible face of container at " + primaryPos.toShortString();
-                    Map<String, Object> fail = errorMap(errCode, errMsg);
-                    fail.put("target_face", resolved.faceName());
-                    fail.put("stand_pos", nodePosMap(resolved.standPos()));
-                    ctx.emitStuck(errCode, errMsg, fail);
-                    return ActionTickResult.failed(errCode, errMsg, fail);
-                }
-                if (postDirect != null) {
-                    this.state.updateAccessTarget(postDirect);
-                }
+            if (outcome.status() == LocomotionController.TickOutcome.Status.MOVING) {
+                return ActionTickResult.running();
             }
-            return ActionTickResult.running();
+            navigating = false;
+            navigationCode = outcome.errorCode();
+            navigationMessage = outcome.message();
+            Vec3 liveEye = companion.getEyePosition();
+            direct = ContainerAccessResolver.findDirectAccessFromEye(grid, primaryNode, secondaryNode,
+                    new ContainerAccessResolver.Point3(liveEye.x, liveEye.y, liveEye.z), preferredFace, blockFacing,
+                    ContainerInspector.SURVIVAL_REACH, true);
+            if (direct == null) {
+                return triedStances.size() >= MAX_STANCES ? unreachable(ctx) : ActionTickResult.running();
+            }
         }
 
-        if (navigating) {
-            ctx.locomotion().stop(companion);
-            navigating = false;
-        }
+        ctx.locomotion().stop(companion);
+        navigating = false;
+        this.state.updateAccessTarget(direct);
         ContainerAccessResolver.AccessTarget accessTarget = this.state.accessTarget();
         ContainerAccessResolver.Point3 hit = accessTarget.hitPoint();
         LocomotionController.facePoint(companion, new Vec3(hit.x(), hit.y(), hit.z()));
@@ -262,6 +289,35 @@ public final class ContainerInspectAction implements CompanionAction {
         String code = result.get("code") instanceof String s ? s : "inspect_failed";
         String msg = result.get("message") instanceof String s ? s : "Container inspection failed";
         return ActionTickResult.failed(code, msg, result);
+    }
+
+    private static Vec3 standPosition(PathGrid grid, ContainerAccessResolver.AccessTarget target) {
+        var feet = grid.feet(target.standPos(), false);
+        return new Vec3(feet.x(), feet.y(), feet.z());
+    }
+
+    private static boolean canReach(SyntheticPlayer companion, Vec3 feet, ContainerAccessResolver.AccessTarget target,
+                                    BaseChestIndexer.CanonicalContainer canonical) {
+        var hitPoint = target.hitPoint();
+        Vec3 eye = feet.add(0, companion.getEyeHeight(), 0);
+        Vec3 hit = new Vec3(hitPoint.x(), hitPoint.y(), hitPoint.z());
+        return eye.distanceTo(hit) <= ContainerInspector.SURVIVAL_REACH
+                && ContainerAccessResolver.onFaceSide(new ContainerAccessResolver.Point3(eye.x, eye.y, eye.z),
+                        hitPoint, target.face())
+                && LocomotionController.hasInteractionAccess(companion, eye, hit,
+                        canonical.primaryPos(), canonical.secondaryPos());
+    }
+
+    private ActionTickResult unreachable(ActionContext ctx) {
+        ctx.locomotion().stop(ctx.companion());
+        String code = navigationCode != null ? navigationCode : "container_unreachable";
+        String message = navigationMessage != null ? navigationMessage
+                : "Could not reach an accessible face of container at " + primaryPos.toShortString();
+        Map<String, Object> details = errorMap(code, message);
+        details.put("target_face", accessTarget().faceName());
+        details.put("stand_pos", nodePosMap(accessTarget().standPos()));
+        ctx.emitStuck(code, message, details);
+        return ActionTickResult.failed(code, message, details);
     }
 
     @Override

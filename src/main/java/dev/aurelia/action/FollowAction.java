@@ -1,6 +1,7 @@
 package dev.aurelia.action;
 
 import dev.aurelia.locomotion.LocomotionController;
+import dev.aurelia.locomotion.PursuitPolicy;
 import dev.aurelia.locomotion.WorldScanner;
 import dev.aurelia.player.SyntheticPlayer;
 import net.minecraft.core.BlockPos;
@@ -150,25 +151,16 @@ public final class FollowAction implements CompanionAction {
             LocomotionController.facePoint(companion, target.getEyePosition());
             return ActionTickResult.running();
         }
-        if (dist > maxDistance) {
+        if (PursuitPolicy.shouldPursue(moving, dist, minDistance, maxDistance)) {
             ActionTickResult fail = driveToward(ctx, target.position(), minDistance);
             if (fail != null) {
                 return fail;
             }
-        } else if (moving) {
-            if (dist <= minDistance) {
+        } else {
+            if (moving) {
                 ctx.locomotion().stop(companion);
                 moving = false;
-                stuckTracker.reset();
-                currentStatus = "following";
-                LocomotionController.facePoint(companion, target.getEyePosition());
-            } else {
-                ActionTickResult fail = driveToward(ctx, target.position(), minDistance);
-                if (fail != null) {
-                    return fail;
-                }
             }
-        } else {
             stuckTracker.reset();
             currentStatus = "following";
             LocomotionController.facePoint(companion, target.getEyePosition());
@@ -201,7 +193,11 @@ public final class FollowAction implements CompanionAction {
     @Nullable
     private ActionTickResult driveToward(ActionContext ctx, Vec3 dest, double tol) {
         if (!moving) {
-            ctx.locomotion().setTarget(dest, tol, destructive, allowFlight, true, null);
+            if (stuckTracker.consecutiveFailures() == 0) {
+                ctx.locomotion().setTarget(dest, tol, destructive, allowFlight, true, null);
+            } else {
+                ctx.locomotion().retryPursuit(dest, tol, destructive, allowFlight);
+            }
             moving = true;
         } else {
             ctx.locomotion().updateGoal(dest);

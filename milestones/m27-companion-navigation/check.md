@@ -1,0 +1,36 @@
+fail: live verification with real modded cables and a hover jetpack is incomplete
+
+## Automated checks
+
+- `.\gradlew.bat test build` passed on Java 21. The suite ran 299 tests with zero failures or skips.
+- Geometry fixtures covered suspended pipes versus bottom slabs, carpet, ceiling clearance, diagonal pinches, protruding shapes, boundary contact, and support across a smoothed run. The pathfinder suite also covered doors, climbs, water exits, landings, and protected break and bridge transitions.
+- Incremental search fixtures covered a fake monotonic clock, resumed neighbor work, a 128-node cap, advancing partial segments, a U-shaped detour, and an open and sealed hover passage. Partial results did not report arrival.
+- Additional fixtures checked follow hysteresis and the five-tick refresh limit, eye overlap and suffocation debounce, dry low air, actual submersion, low health without threats, imminent creepers, and placement outcome handling.
+- `python -I _tools/index.py milestones` and the full index refresh completed. `python -I _tools/links.py` found zero broken links. `git diff --check` passed.
+
+## Live NeoForge results
+
+Dedicated NeoForge 21.1.268 on Minecraft 1.21.1. Test commands ran in a loopback-only fixture under `build/m27-live`. The isolated server loaded Artifacts, Curios, Extreme Reactors, Sophisticated Backpacks, Sophisticated Core, and ZeroCore.
+
+| Scenario | Observed result |
+|---|---|
+| Ground travel | Walked around a glass barrier. A constrained corridor verified carpet, a bottom slab, and a hand-opened oak door. A separate run climbed a bottom stair. A water-to-shore move arrived at approximately (53.09, 81.14, 6.5). |
+| Creative hover | Crossed the offset elevated 1×2 opening and reached approximately (26.08, 84.02, 2.52). With the opening sealed, returned `path_unreachable` and both sealing blocks remained glass. Both runs used destruction disabled and reported zero recovery replans. Revoking creative flight in midair landed the companion on the test floor before the action returned a bounded `path_unreachable`. |
+| Follow and reflexes | Pursued a moving armor-stand target around the barrier. Settled 3.04 blocks from the target within the 2.5–5.0 block band. During the following 40 ticks of target oscillation, the companion stayed at (10.09, 80, 2.16) and emitted no survival or stuck alerts. Separate server fixtures emitted submersion, suffocation, and imminent-creeper alerts. |
+| Inspect | The double chest was 64 blocks away. A repeated request reused the action ID. With a glass block added at the first stance, the action used another stance and emitted one `container_inspected` event. Sealing the chest produced one `container_unreachable` terminal failure. |
+| Build and cancellation | A sealed placement at (26, 81, 2) paused with `path_unreachable`, zero placements, and its material count intact. Reopening the route resumed the same checkpoint, placed the block once, and consumed one cobblestone. Stopping during a 96-block approach left the observed position unchanged. Invalid arrival was injected in the placement decision fixture. |
+| Protection | A destructive route through a protected functional chest failed with trust off. The chest remained present. Foreign-claim behavior was covered by the automated safety tests. |
+
+The initial launch used the standard development run directory because the first Gradle override did not change the game directory. That process was stopped before any fixture commands ran. The isolated launch used NeoForge's run-directory setting. The standard configuration's parsed values matched its existing backup.
+
+## Work limits and server ticks
+
+- The isolated server used the 4,096-node default. The 128-node override was exercised in the deterministic fixture.
+- In the instrumented run immediately before the creative provider-loss retest, from 2,106 traced navigation ticks, 1,105 had nonzero planning time. Peak expansion count was 85 per tick, peak observed recovery count was two, planning p95 was 2.041 ms, and the maximum was 11.880 ms. The deadline is checked between work items. Individual server-thread work items ran beyond it.
+- The earlier 60-second comparison on the isolated server recorded 1,202 world ticks idle and 1,200 with navigation scenarios running. The mean of 60 rolling-average MSPT samples was 1.58 ms idle and 0.90 ms active. The largest sampled rolling means were 7.8 ms idle and 1.3 ms active. The idle window included startup activity, so the comparison establishes sustained tick rate and carries that warm-up difference.
+- Raw action output, per-tick planning traces, and the 60-second tick samples are under `build/m27-live`.
+
+## Unverified
+
+- The isolated installation had no real modded cable fixture or compatible hover jetpack. Cable geometry, open and sealed jetpack passage, low-energy behavior, and provider loss with a real pack remain unverified.
+- Live pursuit used a stand-in entity. Player-specific boat and portal paths and foreign FTB Chunks claims remain unverified live.

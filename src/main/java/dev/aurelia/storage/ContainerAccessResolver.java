@@ -140,12 +140,23 @@ public final class ContainerAccessResolver {
             @Nullable Face blockFacing,
             double maxReach
     ) {
+        return findDirectAccessFromEye(grid, primaryPos, secondaryPos, eye, preferredFace, blockFacing, maxReach, false);
+    }
+
+    @Nullable
+    public static AccessTarget findDirectAccessFromEye(
+            PathGrid grid, NodePos primaryPos, @Nullable NodePos secondaryPos, Point3 eye,
+            @Nullable Face preferredFace, @Nullable Face blockFacing, double maxReach, boolean requireFace
+    ) {
         List<NodePos> blocks = containerBlocks(primaryPos, secondaryPos);
         AccessTarget best = null;
         double bestScore = Double.POSITIVE_INFINITY;
 
         for (NodePos pos : blocks) {
             for (Face face : Face.values()) {
+                if (requireFace && preferredFace != null && face != preferredFace) {
+                    continue;
+                }
                 NodePos neighbor = pos.offset(face.dx(), face.dy(), face.dz());
                 if (isSameContainerBlock(neighbor, primaryPos, secondaryPos)) {
                     continue;
@@ -154,6 +165,9 @@ public final class ContainerAccessResolver {
                     continue;
                 }
                 Point3 hit = faceHitPoint(pos, face);
+                if (requireFace && !onFaceSide(eye, hit, face)) {
+                    continue;
+                }
                 double dist = eye.distanceTo(hit);
                 if (dist > maxReach) {
                     continue;
@@ -190,12 +204,97 @@ public final class ContainerAccessResolver {
             @Nullable Face blockFacing,
             double maxReach
     ) {
-        List<NodePos> blocks = containerBlocks(primaryPos, secondaryPos);
         List<Candidate> exposedStandable = new ArrayList<>();
         List<Candidate> exposedAny = new ArrayList<>();
+        collectCandidates(grid, primaryPos, secondaryPos, companionEye, companionFeet, preferredFace, blockFacing,
+                maxReach, EYE_HEIGHT, null, exposedStandable, exposedAny);
+        if (!exposedStandable.isEmpty()) {
+            return pickBest(exposedStandable);
+        }
+        if (!exposedAny.isEmpty()) {
+            return pickBest(exposedAny);
+        }
+        List<NodePos> blocks = containerBlocks(primaryPos, secondaryPos);
+
+        // Graceful fallback when completely enclosed: pick the face nearest to the companion's eye (never hardcoded UP).
+        Face nearestFace = Face.NORTH;
+        NodePos nearestBlock = primaryPos;
+        double nearestEyeDist = Double.POSITIVE_INFINITY;
+        for (NodePos pos : blocks) {
+            for (Face face : Face.values()) {
+                NodePos neighbor = pos.offset(face.dx(), face.dy(), face.dz());
+                if (isSameContainerBlock(neighbor, primaryPos, secondaryPos)) {
+                    continue;
+                }
+                Point3 hit = faceHitPoint(pos, face);
+                double d = companionEye.distanceTo(hit);
+                if (d < nearestEyeDist - 1e-6) {
+                    nearestEyeDist = d;
+                    nearestFace = face;
+                    nearestBlock = pos;
+                }
+            }
+        }
+        Point3 fallbackHit = faceHitPoint(nearestBlock, nearestFace);
+        NodePos fallbackStand = nearestBlock.offset(nearestFace.dx(), nearestFace.dy(), nearestFace.dz());
+        double standDist = companionFeet.distanceTo(new Point3(fallbackStand.x() + 0.5, fallbackStand.y(), fallbackStand.z() + 0.5));
+        return new AccessTarget(nearestBlock, nearestFace, fallbackHit, fallbackStand, false, false, nearestEyeDist, standDist);
+    }
+
+    /** Orders possible stances without doing a collision or ray query for each candidate. */
+    public static List<AccessTarget> candidateStances(PathGrid grid, NodePos primary, @Nullable NodePos secondary,
+                                                      Point3 feet, @Nullable Face requiredFace,
+                                                      @Nullable Face blockFacing, double maxReach, double eyeHeight) {
+        List<Candidate> candidates = new ArrayList<>();
+        for (NodePos target : containerBlocks(primary, secondary)) {
+            for (Face face : Face.values()) {
+                if (requiredFace != null && face != requiredFace) {
+                    continue;
+                }
+                NodePos outside = target.offset(face.dx(), face.dy(), face.dz());
+                if (isSameContainerBlock(outside, primary, secondary)
+                        || !isFaceExposed(grid.cellAt(outside.x(), outside.y(), outside.z()))) {
+                    continue;
+                }
+                Point3 hit = faceHitPoint(target, face);
+                double bonus = facePreferenceBonus(face, requiredFace, blockFacing);
+                for (int y = -SEARCH_VERT_RADIUS; y <= SEARCH_VERT_RADIUS; y++) {
+                    for (int x = -SEARCH_HORIZ_RADIUS; x <= SEARCH_HORIZ_RADIUS; x++) {
+                        for (int z = -SEARCH_HORIZ_RADIUS; z <= SEARCH_HORIZ_RADIUS; z++) {
+                            NodePos stance = outside.offset(x, y, z);
+                            if (isSameContainerBlock(stance, primary, secondary)) {
+                                continue;
+                            }
+                            Point3 center = new Point3(stance.x() + 0.5, stance.y(), stance.z() + 0.5);
+                            Point3 eye = new Point3(center.x(), center.y() + eyeHeight, center.z());
+                            double eyeToHit = eye.distanceTo(hit);
+                            if (!onFaceSide(eye, hit, face) || eyeToHit > maxReach + 0.6) {
+                                continue;
+                            }
+                            double distance = feet.distanceTo(center);
+                            candidates.add(new Candidate(new AccessTarget(target, face, hit, stance, true, false,
+                                    eyeToHit, distance), 0, distance - bonus, eyeToHit));
+                        }
+                    }
+                }
+            }
+        }
+        candidates.sort(CANDIDATE_ORDER);
+        return candidates.stream().map(Candidate::target).toList();
+    }
+
+    private static void collectCandidates(PathGrid grid, NodePos primaryPos, @Nullable NodePos secondaryPos,
+                                          Point3 companionEye, Point3 companionFeet, @Nullable Face preferredFace,
+                                          @Nullable Face blockFacing, double maxReach, double eyeHeight,
+                                          @Nullable Face requiredFace, List<Candidate> exposedStandable,
+                                          List<Candidate> exposedAny) {
+        List<NodePos> blocks = containerBlocks(primaryPos, secondaryPos);
 
         for (NodePos pos : blocks) {
             for (Face face : Face.values()) {
+                if (requiredFace != null && face != requiredFace) {
+                    continue;
+                }
                 NodePos neighbor = pos.offset(face.dx(), face.dy(), face.dz());
                 if (isSameContainerBlock(neighbor, primaryPos, secondaryPos)) {
                     continue;
@@ -234,7 +333,8 @@ public final class ContainerAccessResolver {
                             if (!isStandable(grid, stand)) {
                                 continue;
                             }
-                            Point3 standEye = new Point3(stand.x() + 0.5, stand.y() + EYE_HEIGHT, stand.z() + 0.5);
+                            var feet = grid.feet(stand, false);
+                            Point3 standEye = new Point3(feet.x(), feet.y() + eyeHeight, feet.z());
                             double eyeToFace = standEye.distanceTo(hit);
                             if (eyeToFace > maxReach) {
                                 continue;
@@ -242,7 +342,7 @@ public final class ContainerAccessResolver {
                             if (!hasLineOfSight(grid, standEye, hit, primaryPos, secondaryPos)) {
                                 continue;
                             }
-                            Point3 standCenter = new Point3(stand.x() + 0.5, stand.y(), stand.z() + 0.5);
+                            Point3 standCenter = new Point3(feet.x(), feet.y(), feet.z());
                             double standDist = companionFeet.distanceTo(standCenter);
                             exposedStandable.add(new Candidate(
                                     new AccessTarget(pos, face, hit, stand, true, true, eyeToFace, standDist),
@@ -265,36 +365,6 @@ public final class ContainerAccessResolver {
             }
         }
 
-        if (!exposedStandable.isEmpty()) {
-            return pickBest(exposedStandable);
-        }
-        if (!exposedAny.isEmpty()) {
-            return pickBest(exposedAny);
-        }
-
-        // Graceful fallback when completely enclosed: pick the face nearest to the companion's eye (never hardcoded UP).
-        Face nearestFace = Face.NORTH;
-        NodePos nearestBlock = primaryPos;
-        double nearestEyeDist = Double.POSITIVE_INFINITY;
-        for (NodePos pos : blocks) {
-            for (Face face : Face.values()) {
-                NodePos neighbor = pos.offset(face.dx(), face.dy(), face.dz());
-                if (isSameContainerBlock(neighbor, primaryPos, secondaryPos)) {
-                    continue;
-                }
-                Point3 hit = faceHitPoint(pos, face);
-                double d = companionEye.distanceTo(hit);
-                if (d < nearestEyeDist - 1e-6) {
-                    nearestEyeDist = d;
-                    nearestFace = face;
-                    nearestBlock = pos;
-                }
-            }
-        }
-        Point3 fallbackHit = faceHitPoint(nearestBlock, nearestFace);
-        NodePos fallbackStand = nearestBlock.offset(nearestFace.dx(), nearestFace.dy(), nearestFace.dz());
-        double standDist = companionFeet.distanceTo(new Point3(fallbackStand.x() + 0.5, fallbackStand.y(), fallbackStand.z() + 0.5));
-        return new AccessTarget(nearestBlock, nearestFace, fallbackHit, fallbackStand, false, false, nearestEyeDist, standDist);
     }
 
     /**
@@ -308,6 +378,10 @@ public final class ContainerAccessResolver {
             NodePos primaryPos,
             @Nullable NodePos secondaryPos
     ) {
+        Boolean exact = grid.interactionRay(from.x(), from.y(), from.z(), to.x(), to.y(), to.z(), primaryPos, secondaryPos);
+        if (exact != null) {
+            return exact;
+        }
         double dx = to.x() - from.x();
         double dy = to.y() - from.y();
         double dz = to.z() - from.z();
@@ -347,6 +421,11 @@ public final class ContainerAccessResolver {
         return true;
     }
 
+    public static boolean onFaceSide(Point3 eye, Point3 hit, Face face) {
+        return (eye.x() - hit.x()) * face.dx() + (eye.y() - hit.y()) * face.dy()
+                + (eye.z() - hit.z()) * face.dz() >= -1e-6;
+    }
+
     public static Point3 faceHitPoint(NodePos pos, Face face) {
         return new Point3(
                 pos.x() + 0.5 + face.dx() * FACE_SURFACE_OFFSET,
@@ -363,6 +442,10 @@ public final class ContainerAccessResolver {
     }
 
     static boolean isStandable(PathGrid grid, NodePos stand) {
+        Boolean exact = grid.isStandingPosition(stand);
+        if (exact != null) {
+            return exact;
+        }
         CellType feet = grid.cellAt(stand.x(), stand.y(), stand.z());
         if (feet != CellType.OPEN
                 && feet != CellType.PARTIAL_STEP
@@ -415,13 +498,15 @@ public final class ContainerAccessResolver {
         return candidate.equals(primaryPos) || (secondaryPos != null && candidate.equals(secondaryPos));
     }
 
+    private static final Comparator<Candidate> CANDIDATE_ORDER = Comparator
+            .comparingInt(Candidate::tier)
+            .thenComparingDouble(Candidate::score)
+            .thenComparingDouble(Candidate::eyeToFaceDistance)
+            .thenComparingInt(candidate -> candidate.target().face().ordinal());
+
     private static AccessTarget pickBest(List<Candidate> candidates) {
-        candidates.sort(Comparator
-                .comparingInt(Candidate::tier)
-                .thenComparingDouble(Candidate::score)
-                .thenComparingDouble(Candidate::eyeToFaceDistance)
-                .thenComparingInt(c -> c.target().face().ordinal()));
-        return candidates.get(0).target();
+        candidates.sort(CANDIDATE_ORDER);
+        return candidates.getFirst().target();
     }
 
     private record Candidate(AccessTarget target, int tier, double score, double eyeToFaceDistance) {

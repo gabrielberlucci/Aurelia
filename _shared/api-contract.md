@@ -34,12 +34,12 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `POST /vision/capture_player_view`
 * **Storage & Containers:**
   * `GET /storage/search` (unified search: inventory + backpack + network + base chest map)
-  * `POST /container/inspect` (returns slots + `mayPlace`/UpgradeSlots)
+  * `POST /container/inspect` (returns slots and `mayPlace`/UpgradeSlots, or starts an idempotent approach to a reachable face)
   * `POST /container/click_button` (guarded `AbstractContainerMenu.clickMenuButton` with `button_id` in `0..1024`)
   * `POST /container/transfer`
 * **Vanilla Actions, Magic & Locomotion:**
-  * `POST /action/move`
-  * `POST /action/follow`
+  * `POST /action/move` (tests live arrival within tolerance after collision-aware routing)
+  * `POST /action/follow` (starts beyond `max_distance` and settles at `min_distance`)
   * `POST /action/board_vehicle`
   * `POST /action/teleport` (via `TeleportProvider`)
   * `POST /action/mine`
@@ -76,7 +76,7 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `GET /build/schematic/list`
   * `POST /build/bom`
   * `POST /build/preview`
-  * `POST /build/execute`
+  * `POST /build/execute` (pauses an unreachable placement with the navigation cause and coordinates in the checkpoint)
   * `GET /build/checkpoint`
 * **Skills & Memory:**
   * `POST /skills/save`

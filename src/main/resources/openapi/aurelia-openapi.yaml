@@ -554,7 +554,9 @@ paths:
       operationId: actionMove
       summary: Move Muse to target coordinates via 3D A*, vehicle steering, or FlightProvider
       description: >
-        Starts an interruptible 20 TPS locomotion action toward `{x, y, z}`. Supports walking, jumping,
+        Starts an interruptible 20 TPS locomotion action toward `{x, y, z}`. Ground and hover planning
+        use swept player collision and verify arrival against the live tolerance. The per-search
+        cap is configured by `[locomotion].maxPathNodes` (default 4096). Supports walking, jumping,
         safe drops, swimming, ladders/vines, portals, boat/mount steering, SafetyGuard-gated destructive
         pathfinding, and the FlightProvider hierarchy (CREATIVE_FLIGHT -> Jetpack -> Elytra -> Scaffolding).
       requestBody:
@@ -584,7 +586,8 @@ paths:
       summary: Continuously follow a player or entity
       description: >
         Starts a continuous follow action tracking a player (by username or UUID) or entity ID.
-        Dynamically replans paths, pauses briefly on player chat (social interruption), auto-boards
+        Pursuit starts above max_distance and settles at or below min_distance. It coalesces ordinary
+        route refreshes, pauses briefly on player chat (social interruption), auto-boards
         a shared boat with an open seat, and follows into nearby Nether/End portals.
       requestBody:
         required: true
@@ -1347,8 +1350,9 @@ paths:
         `slot.mayPlace(ItemStack)` probes when `probe_item` or `probe_inventory_slot` is supplied,
         closes the menu cleanly, and refreshes the Base Chest Map. When out of reach (or occluded)
         with `move_if_needed=true` and `read_only=false`, launches an idempotent
-        `ContainerInspectAction` targeting an accessible exposed face (`target_face`, `stand_pos`)
-        that automatically inspects upon arrival and emits `container_inspected` and
+        `ContainerInspectAction` targeting an accessible exposed face (`target_face`, `stand_pos`).
+        The action retries up to three distinct legal stances and honors the requested side. It
+        automatically inspects upon arrival and emits `container_inspected` and
         `action_completed` (repeating the call for the same canonical container returns
         `already_navigating: true` and the existing `action_id` without cancelling movement).
       requestBody:
@@ -2185,7 +2189,8 @@ paths:
         Validates foreign claims, unloaded blocks, and preview confirmation (unless resuming
         an existing checkpoint, /aurelia trust is enabled, or requirePreviewConfirmation is false),
         then launches BuildBlueprintAction on ActionRunner with atomic checkpoint persistence.
-        Emits build_started, build_checkpoint_saved, build_paused, build_completed, build_failed,
+        An unreachable placement pauses the build and records the navigation cause and coordinates.
+        Resume starts a fresh approach to the pending placement. Emits build_started, build_checkpoint_saved, build_paused, build_completed, build_failed,
         and build_cancelled events.
       requestBody:
         required: true

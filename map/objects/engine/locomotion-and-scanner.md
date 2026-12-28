@@ -5,7 +5,7 @@ description: 20 TPS 3D movement controller, pure-Java bounded A* pathfinder, and
 cluster: engine
 universe: live
 status: verified
-verified: 2026-12-27 (commit 1dcffde on main)
+verified: 2026-12-28 (commit 2ec5d0f on main)
 entity: src/main/java/dev/aurelia/locomotion/LocomotionController.java
 ---
 
@@ -15,19 +15,18 @@ entity: src/main/java/dev/aurelia/locomotion/LocomotionController.java
 
 ## Why this shape
 
-Keeping `AStarPathfinder` and `PathGrid` pure Java allows deterministic unit tests (`AStarPathfinderTest`) without loading Minecraft worlds, while `SafetyPredicate` gates every destructive break/bridge transition before a step is ever chosen; `maxPathNodes` and `MAX_REPLANS = 5` cap tick CPU cost.
+The server thread adapts loaded collision shapes with player context. Pure Java swept-box queries and A* keep collision, support, and goal predicates testable. `SafetyPredicate` gates destructive transitions before selection, and `SafetyGuard` checks them again at execution.
 
 ## Shape
 
-- `LocomotionController` drives walking, jumping, swimming/water-ledge exits, doors and partial blocks (classified by pure-Java `BlockGeometryClassifier` for slabs, stairs, carpets, fences), ladders, portals, boats/mounts/minecarts, destructive mining/bridging, goal-progress stuck detection (`GroundProgressTracker` + `PartialPathGuard` partial-path caps and varied replanning), and flight delegation via `FlightHierarchy` with `FlightProgressTracker` stuck detection (`FLIGHT_STUCK_CHECK_TICKS = 40`, `flight_stuck`), `setTarget()` cleanup of active flight, and `isFlying()` returning `false` for `scaffolding` (`LocomotionController.java:43-220`).
-- `AStarPathfinder.findPath` expands at most `maxNodes` (config default 2,048) over `PathGrid` with `SafetyPredicate` gating destructive transitions (`safety.destructivePathfinding` defaults to `true`) (`AStarPathfinder.java:24-100`).
+- `LocomotionController` advances ground, vehicle, and flight routes. It sweeps the live player box against neighboring block shapes, checks fractional support and headroom, revalidates segments after world changes, and discards pending work on stop or superseding goals.
+- `AStarPathfinder.Search` resumes its frontier on subsequent ticks. Ground and hover share 256 expansions per tick and a 2 ms planning slice at work boundaries. `maxPathNodes` defaults to 4,096 per search, with at most eight advancing partial segments and three recovery replans for a stationary goal.
+- `NavigationGoal` scores distance to a near or reach region. Creative flight and hover jetpacks use clear swept segments or a three-dimensional route. Elytra, vehicles, and scaffolding retain their movement logic.
 - `WorldScanner` serves `POST /world/scan` (clamped by `maxScanRadius`, max 48) and batch-indexes discovered `IItemHandler` containers via `BaseChestIndexer.indexPositionNoSave`.
-
-Citations: `src/main/java/dev/aurelia/locomotion/LocomotionController.java:43-120`, `src/main/java/dev/aurelia/locomotion/AStarPathfinder.java:24-100`, `src/main/java/dev/aurelia/locomotion/BlockGeometryClassifier.java:9-40`, `src/main/java/dev/aurelia/locomotion/GroundProgressTracker.java:8-40`, `src/main/java/dev/aurelia/locomotion/PartialPathGuard.java:12-40`, `src/main/java/dev/aurelia/locomotion/WorldScanner.java:1-50`
 
 ## Connected to
 
-- **owns:** active path steps, replan/stuck counters, active `FlightProvider` selection
+- **owns:** pending frontier, active path steps, replan/stuck counters, active `FlightProvider` selection
 - **owned-by:** [CompanionSessionManager](../companion/session-manager.md)
 - **joins:** [SafetyGuard](safety-guard.md), [Category Providers](../providers-adapters/category-providers.md) (`FlightHierarchy`), [BaseChestIndexer](../storage-memory/base-chest-indexer.md) (via `WorldScanner`), [ActionRunner](action-runner-and-actions.md), [Survival Reflexes](survival-reflexes.md), [Combat Controller](combat-and-gear.md)
 - **looks-like-but-is-not:** `SafeSpotFinder` inside `CompanionSessionManager` (one-shot teleport/unstuck landing check, not pathfinding)
@@ -48,5 +47,6 @@ Citations: `src/main/java/dev/aurelia/locomotion/LocomotionController.java:43-12
 
 - Controller: [LocomotionController.java](../../../src/main/java/dev/aurelia/locomotion/LocomotionController.java)
 - Pathfinder & Guards: [AStarPathfinder.java](../../../src/main/java/dev/aurelia/locomotion/AStarPathfinder.java), [PathGrid.java](../../../src/main/java/dev/aurelia/locomotion/PathGrid.java), [BlockGeometryClassifier.java](../../../src/main/java/dev/aurelia/locomotion/BlockGeometryClassifier.java), [GroundProgressTracker.java](../../../src/main/java/dev/aurelia/locomotion/GroundProgressTracker.java), [PartialPathGuard.java](../../../src/main/java/dev/aurelia/locomotion/PartialPathGuard.java)
+- Geometry and goals: [TraversalGeometry.java](../../../src/main/java/dev/aurelia/locomotion/TraversalGeometry.java), [NavigationGoal.java](../../../src/main/java/dev/aurelia/locomotion/NavigationGoal.java)
 - Scanner: [WorldScanner.java](../../../src/main/java/dev/aurelia/locomotion/WorldScanner.java)
 - Tests: [AStarPathfinderTest.java](../../../src/test/java/dev/aurelia/locomotion/AStarPathfinderTest.java), [LocomotionFlightGuardTest.java](../../../src/test/java/dev/aurelia/locomotion/LocomotionFlightGuardTest.java)

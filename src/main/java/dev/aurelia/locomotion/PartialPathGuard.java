@@ -24,6 +24,7 @@ public final class PartialPathGuard {
     private final List<Endpoint> visitedEndpoints = new ArrayList<>();
     private int segmentCount = 0;
     private int stagnantSegments = 0;
+    private double bestAdvancingDistance = Double.POSITIVE_INFINITY;
     private double bestGoalDist = Double.POSITIVE_INFINITY;
 
     public PartialPathGuard() {
@@ -42,6 +43,7 @@ public final class PartialPathGuard {
         segmentCount = 0;
         stagnantSegments = 0;
         bestGoalDist = Double.POSITIVE_INFINITY;
+        bestAdvancingDistance = Double.POSITIVE_INFINITY;
     }
 
     public int segmentCount() {
@@ -94,6 +96,14 @@ public final class PartialPathGuard {
 
         visitedEndpoints.add(new Endpoint(endX, endY, endZ, endGoalDist));
         return PartialDecision.allow();
+    }
+
+    public PartialDecision recordAdvancingSegment(double x, double y, double z, double distance) {
+        if (distance >= bestAdvancingDistance - 1e-7) {
+            return PartialDecision.fail("partial_path_no_progress", "Partial route did not improve goal distance");
+        }
+        bestAdvancingDistance = distance;
+        return recordPartialSegment(x, y, z, distance);
     }
 
     private record Endpoint(double x, double y, double z, double goalDist) {

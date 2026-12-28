@@ -3,6 +3,8 @@ package dev.aurelia.survival;
 import dev.aurelia.action.ActionRunner;
 import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.locomotion.LocomotionController;
+import dev.aurelia.locomotion.TraversalGeometry.Box;
+import dev.aurelia.locomotion.TraversalGeometry.Point;
 import dev.aurelia.player.CompanionCoopHandler;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.safety.SafetyGuard;
@@ -27,6 +29,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.BooleanOp;
+import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.fml.ModList;
@@ -1205,8 +1208,21 @@ public final class SurvivalReflexController {
 
     private static boolean isEyeBlockSuffocating(SyntheticPlayer companion, ServerLevel level) {
         BlockPos eyePos = BlockPos.containing(companion.getX(), companion.getEyeY(), companion.getZ());
+        if (!level.isLoaded(eyePos)) {
+            return false;
+        }
         BlockState eyeState = level.getBlockState(eyePos);
-        return eyeState.isSuffocating(level, eyePos);
+        if (!eyeState.isSuffocating(level, eyePos)) {
+            return false;
+        }
+        Point eye = new Point(companion.getX() - eyePos.getX(), companion.getEyeY() - eyePos.getY(),
+                companion.getZ() - eyePos.getZ());
+        for (AABB box : eyeState.getCollisionShape(level, eyePos, CollisionContext.of(companion)).toAabbs()) {
+            if (new Box(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ).containsInterior(eye)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static List<FoodSelector.FoodCandidate> collectFoodCandidates(Inventory inv, SafetyGuard safetyGuard) {

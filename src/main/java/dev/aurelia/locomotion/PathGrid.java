@@ -47,6 +47,31 @@ public interface PathGrid {
         return true;
     }
 
+    default TraversalGeometry.Point feet(NodePos node, boolean hover) {
+        return TraversalGeometry.Point.center(node);
+    }
+
+    default boolean canTraverse(NodePos from, AStarPathfinder.PathStep step) {
+        return true;
+    }
+
+    default boolean canWalkAroundShape(NodePos from, NodePos to) {
+        return false;
+    }
+
+    default boolean canHover(NodePos from, NodePos to) {
+        return false;
+    }
+
+    default Boolean isStandingPosition(NodePos node) {
+        return null;
+    }
+
+    default Boolean interactionRay(double fromX, double fromY, double fromZ, double toX, double toY, double toZ,
+                                   NodePos primary, NodePos secondary) {
+        return null;
+    }
+
     enum CellType {
         OPEN,
         SOLID,

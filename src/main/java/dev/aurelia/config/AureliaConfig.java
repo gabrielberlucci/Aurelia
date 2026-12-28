@@ -197,8 +197,8 @@ public final class AureliaConfig {
         BUILDER.push("locomotion");
 
         LOCOMOTION_MAX_PATH_NODES = BUILDER
-                .comment("Maximum A* nodes expanded per pathfinding call to bound CPU and TPS cost.")
-                .defineInRange("maxPathNodes", 2048, 128, 16384);
+                .comment("Maximum nodes expanded per ground or hover A* search. Searches resume across server ticks.")
+                .defineInRange("maxPathNodes", 4096, 128, 16384);
 
         LOCOMOTION_MAX_SCAN_RADIUS = BUILDER
                 .comment("Maximum allowed block scan radius for POST /world/scan (clamped 1..maxScanRadius).")

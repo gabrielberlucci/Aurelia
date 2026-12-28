@@ -278,14 +278,14 @@ public final class FlightHierarchy {
             player.xxa = 0.0f;
             player.setJumping(false);
 
-            if (dist < 0.15) {
+            if (dist < 0.035) {
                 player.setDeltaMovement(Vec3.ZERO);
                 player.resetFallDistance();
                 return true;
             }
 
             double speed = dist < ARRIVAL_SLOW_RADIUS
-                    ? Math.max(0.12, CRUISE_SPEED * (dist / ARRIVAL_SLOW_RADIUS))
+                    ? Math.min(dist, Math.max(0.075, CRUISE_SPEED * (dist / ARRIVAL_SLOW_RADIUS)))
                     : CRUISE_SPEED;
             Vec3 velocity = delta.scale(speed / dist);
             // Compensate slightly for Player.travel()'s 0.6 vertical damping so climbing stays brisk

@@ -421,12 +421,17 @@ public final class ContainerInspector {
         boolean playerContextContainer = isLikelyPlayerContextContainer(primaryState, primaryBe, canonical.blockId());
         Direction side = parseSide(request.side());
         boolean sameDimension = targetDim.equals(companionDim);
+        boolean readOnly = request.readOnly();
+        boolean moveIfNeeded = allowNavigation && request.moveIfNeeded();
+        boolean validateApproach = !readOnly && (moveIfNeeded || preResolvedTarget != null);
 
         ContainerAccessResolver.AccessTarget directAccess = null;
         ContainerAccessResolver.AccessTarget accessTarget = preResolvedTarget;
         double distance = -1.0;
         if (sameDimension) {
-            PathGrid grid = LocomotionController.createPathGrid(level, safetyGuard, request.confirmationId());
+            PathGrid grid = validateApproach
+                    ? LocomotionController.createPathGrid(companion, safetyGuard, request.confirmationId())
+                    : LocomotionController.createPathGrid(level, safetyGuard, request.confirmationId());
             ContainerAccessResolver.Face preferredFace = ContainerAccessResolver.Face.fromName(request.side());
             ContainerAccessResolver.Face blockFacing = resolveBlockFacing(primaryState);
             Vec3 eyeVec = companion.getEyePosition();
@@ -436,27 +441,26 @@ public final class ContainerInspector {
             PathGrid.NodePos secondaryNode = canonical.secondaryPos() != null ? toNodePos(canonical.secondaryPos()) : null;
 
             directAccess = ContainerAccessResolver.findDirectAccessFromEye(
-                    grid, primaryNode, secondaryNode, eye, preferredFace, blockFacing, SURVIVAL_REACH
+                    grid, primaryNode, secondaryNode, eye, preferredFace, blockFacing, SURVIVAL_REACH, validateApproach
             );
             if (accessTarget == null) {
                 accessTarget = directAccess != null
                         ? directAccess
-                        : ContainerAccessResolver.resolve(grid, primaryNode, secondaryNode, eye, feet, preferredFace, blockFacing, SURVIVAL_REACH);
+                        : ContainerAccessResolver.resolve(LocomotionController.createPathGrid(level, safetyGuard,
+                                request.confirmationId()), primaryNode, secondaryNode, eye, feet, preferredFace,
+                                blockFacing, SURVIVAL_REACH);
             }
             distance = eye.distanceTo(accessTarget.hitPoint());
         }
 
         boolean inReach = sameDimension && (
                 directAccess != null
-                        || (accessTarget != null && !accessTarget.exposed() && distance <= SURVIVAL_REACH)
+                        || (!validateApproach && accessTarget != null && !accessTarget.exposed() && distance <= SURVIVAL_REACH)
         );
-
-        boolean readOnly = request.readOnly();
-        boolean moveIfNeeded = allowNavigation && request.moveIfNeeded();
 
         // If out of reach (or occluded behind a wall) and caller asks to navigate for authentic
         // menu inspection, reuse or start an idempotent ContainerInspectAction.
-        if (!readOnly && sameDimension && !inReach && moveIfNeeded && actionRunner != null && distance <= MAX_MOVE_IF_NEEDED_DISTANCE) {
+        if (!readOnly && sameDimension && moveIfNeeded && actionRunner != null && distance <= MAX_MOVE_IF_NEEDED_DISTANCE) {
             if (actionRunner.activeAction() instanceof ContainerInspectAction existing
                     && existing.matchesCanonicalTarget(targetDim, primaryPos)) {
                 existing.refreshRequest(request);
@@ -474,7 +478,9 @@ public final class ContainerInspector {
                 body.put("message", "Already navigating to container; inspection will complete automatically upon arrival.");
                 return body;
             }
+        }
 
+        if (!readOnly && sameDimension && !inReach && moveIfNeeded && actionRunner != null && distance <= MAX_MOVE_IF_NEEDED_DISTANCE) {
             ContainerInspectAction inspectAction = new ContainerInspectAction(
                     actionRunner.allocateActionId(),
                     targetDim,
