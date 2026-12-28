@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
     branches: [main]
 
@@ -52,3 +53,23 @@ jobs:
 
       - name: Validate workspace links
         run: python -I _tools/links.py
+
+  release:
+    name: Publish GitHub Release
+    needs: [build, links]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download mod JAR
+        uses: actions/download-artifact@v4
+        with:
+          name: aurelia-jar
+          path: dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.jar
+          generate_release_notes: true
