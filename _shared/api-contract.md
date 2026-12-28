@@ -7,7 +7,7 @@ status: active
 
 # REST & OpenAPI Contract - Muse ↔ Minecraft bridge surface
 
-HTTP server embedded in the mod listening on `127.0.0.1:<port>`, exposed at a fixed HTTPS URL via **Tailscale Serve** (tailnet-only, or **Tailscale Funnel** if reaching from outside the tailnet) and authenticated with `X-Muse-Api-Key`. All world mutations dispatch onto `server.execute(...)` via `CompletableFuture`. Canonical OpenAPI 3.1.0 schema: `src/main/resources/openapi/aurelia-openapi.yaml` (version `1.6.1`, 61 HTTP paths / 62 routes).
+HTTP server embedded in the mod listening on `127.0.0.1:<port>`, exposed at a fixed HTTPS URL via **Tailscale Serve** (tailnet-only, or **Tailscale Funnel** if reaching from outside the tailnet) and authenticated with `X-Muse-Api-Key`. All world mutations dispatch onto `server.execute(...)` via `CompletableFuture`. Canonical OpenAPI 3.1.0 schema: `src/main/resources/openapi/aurelia-openapi.yaml` (version `1.7.0`, 64 HTTP paths / 65 routes).
 
 See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md](subsystems-core.md) for event loop and autonomy rules.
 
@@ -29,6 +29,8 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `GET /world/state`
   * `POST /world/scan`
   * `POST /world/inspect_block` (adapter-free `BlockState`, per-face Energy/Fluid/Item capabilities, `ContainerData`, opt-in bounded read-only NBT)
+  * `POST /world/inspect_block_api` (governed anti-RCE mod `BlockEntity`/controller method discovery, 1-hop `Optional` unwrapping, optional `include_menu`)
+  * `POST /world/invoke_block_api` (governed mod method execution with safe 0-arg read-only getters, first-time clickable chat approval persisted in `approved_mod_methods.json`, cheat warnings, and automatic block/client sync)
   * `POST /vision/capture_player_view`
 * **Storage & Containers:**
   * `GET /storage/search` (unified search: inventory + backpack + network + base chest map)
@@ -81,6 +83,7 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `POST /skills/run`
   * `GET /skills/list`
   * `GET/POST /memory/world`
-* **Mod Adapters & Providers:**
+* **Mod Adapters, Providers & Dynamic Mod API:**
   * `GET /adapters/list`
   * `POST /adapters/call`
+  * `GET /mod_api/approvals` (lists permanently approved signatures and active pending `maN` requests)

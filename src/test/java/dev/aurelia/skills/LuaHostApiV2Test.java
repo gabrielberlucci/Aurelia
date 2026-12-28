@@ -112,6 +112,47 @@ class LuaHostApiV2Test {
     }
 
     @Test
+    void modApiHostBindingsValidateAndRecordStepTrace() throws Exception {
+        assertEquals(27, LuaStaticValidator.ALLOWED_HOST_METHODS.size());
+        assertTrue(LuaStaticValidator.ALLOWED_HOST_METHODS.contains("inspect_block_api"));
+        assertTrue(LuaStaticValidator.ALLOWED_HOST_METHODS.contains("invoke_block_api"));
+
+        String lua = """
+                function run(params)
+                    local info = host.inspect_block_api(10, 64, 20, { include_menu = true })
+                    local needs = host.invoke_block_api(10, 64, 20, "setActive", { true })
+                    local okCall = host.invoke_block_api(10, 64, 20, "setActive", { true }, { approval_id = "ma1" })
+                    return {
+                        ok = info.ok and (not needs.ok) and needs.requires_approval and okCall.ok,
+                        method_count = info.method_count,
+                        approval_id = needs.approval_id,
+                        synced = okCall.synced
+                    }
+                end
+                """;
+        var validation = LuaStaticValidator.validate(lua, "mod_api_test");
+        assertTrue(validation.ok(), () -> "Validation failed: " + validation.errors());
+
+        V2MockBridge bridge = new V2MockBridge();
+        var session = LuaSandboxEngine.createSession(
+                "m26-lua", "mod_api_test", lua, new JsonObject(),
+                bridge, SkillRecord.SkillRunConfig.defaults(), 50
+        );
+        var res = runToCompletion(session, 20);
+        assertEquals(LuaSandboxEngine.SessionStatus.COMPLETED, res.status());
+        assertEquals(Boolean.TRUE, res.returnValue().get("ok"));
+        assertEquals(2, res.returnValue().get("method_count"));
+        assertEquals("ma1", res.returnValue().get("approval_id"));
+        assertEquals(Boolean.TRUE, res.returnValue().get("synced"));
+
+        List<Map<String, Object>> trace = session.stepTrace().toResponseList();
+        assertEquals(3, trace.size());
+        assertEquals("host.inspect_block_api", trace.get(0).get("call"));
+        assertEquals("host.invoke_block_api", trace.get(1).get("call"));
+        assertEquals("host.invoke_block_api", trace.get(2).get("call"));
+    }
+
+    @Test
     void defaultSkillHostBridgeMethodsFailGracefullyWithoutBreakingV1Doubles() throws Exception {
         SkillHostBridge v1Only = new V1OnlyMinimalBridge();
         String lua = """
@@ -361,6 +402,28 @@ class LuaHostApiV2Test {
         @Override
         public Map<String, Object> collectEnvironmentDiagnostics(Map<String, Object> lastInspectedContainer) {
             return Map.of();
+        }
+
+        @Override
+        public Map<String, Object> inspectBlockApi(int x, int y, int z, String dimension, boolean includeMenu) {
+            return Map.of("ok", true, "method_count", 2, "include_menu", includeMenu, "methods", List.of());
+        }
+
+        @Override
+        public Map<String, Object> invokeBlockApi(
+                int x, int y, int z, String method, List<Object> args,
+                String hopPath, List<String> paramTypes, String target,
+                String dimension, String approvalId, String confirmationId
+        ) {
+            if (approvalId == null || approvalId.isBlank()) {
+                return Map.of("ok", false, "error", "approval_required", "requires_approval", true, "approval_id", "ma1");
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            out.put("method", method);
+            out.put("synced", true);
+            out.put("return_value", null);
+            return out;
         }
 
         @Override

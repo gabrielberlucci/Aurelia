@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 1.6.2
+  version: 1.7.0
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Serve (or Funnel),
@@ -43,7 +43,11 @@ info:
     3D block-model Ghost Preview rendering with chunk-local blockstate palettes,
     top-right Crosshair Ghost Block Inspector HUD, and per-player Y-layer slicing
     (/aurelia build preview layer|mode and optional unbound client keybinds), and v1.6.1
-    optional Jade Ghost Preview tooltip integration (ghostPreviewInspectorMode: auto|always|never).
+    optional Jade Ghost Preview tooltip integration (ghostPreviewInspectorMode: auto|always|never),
+    and Phase 5 (m26) Dynamic Mod API Bridge (/world/inspect_block_api, /world/invoke_block_api,
+    /mod_api/approvals) with anti-RCE reflection policy, 1-hop Optional unwrapping, clickable
+    first-time chat approval persisted in approved_mod_methods.json, safe read-only getters,
+    auto block-sync, mod_api_* events, /aurelia modapi commands, and 27 Lua host.* bindings.
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -436,6 +440,86 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "409":
           $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /world/inspect_block_api:
+    post:
+      operationId: inspectBlockApi
+      summary: Discover governed public methods on a loaded mod BlockEntity or controller
+      description: >
+        Runs anti-RCE ModApiPolicy discovery on a loaded modded BlockEntity (hop 0) plus up to 1 hop
+        of sub-objects returned by safe 0-arg getters (automatically unwrapping java.util.Optional),
+        and optionally includes an in-reach AbstractContainerMenu when `include_menu: true`.
+        Vanilla (net.minecraft.*), NeoForge, JDK, and Aurelia classes are strictly filtered out.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BlockApiInspectRequest"
+      responses:
+        "200":
+          description: Mod API discovery result (or structured error payload).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlockApiInspectResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /world/invoke_block_api:
+    post:
+      operationId: invokeBlockApi
+      summary: Invoke a governed, approved mod BlockEntity/controller method
+      description: >
+        Enforces ModApiPolicy anti-RCE blocklists, value-only arguments, alive companion, reach
+        (<= 4.5 for mutators, <= 64.0 for safe 0-arg read-only getters), SafetyGuard, and
+        first-time human chat approval for mutators (persisted in approved_mod_methods.json).
+        /aurelia trust does NOT bypass unapproved mutators. Mutators automatically run
+        setChanged(), sendBlockUpdated(), and blockUpdated(). Emits mod_api_approval_requested,
+        mod_api_approval_resolved, and mod_api_invoked events.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BlockApiInvokeRequest"
+      responses:
+        "200":
+          description: Invocation result, approval_required prompt metadata, or structured error.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlockApiInvokeResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /mod_api/approvals:
+    get:
+      operationId: listModApiApprovals
+      summary: List permanently approved mod API signatures and pending approval requests
+      description: >
+        Returns the current permanent approvals loaded from config/aurelia/approved_mod_methods.json
+        and active short-lived pending approval requests (ma1, ma2, ...).
+      responses:
+        "200":
+          description: Approval store snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModApiApprovalsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /safety/request_confirmation:
@@ -3476,6 +3560,167 @@ components:
           type: boolean
           default: true
           description: "Read AbstractContainerMenu DataSlot integers when within survival reach (<= 4.5 blocks)."
+    BlockApiInspectRequest:
+      type: object
+      properties:
+        pos:
+          $ref: "#/components/schemas/BlockPos"
+        x:
+          type: integer
+        y:
+          type: integer
+        z:
+          type: integer
+        dimension:
+          type: string
+        include_menu:
+          type: boolean
+          default: false
+          description: "Inspect the block's AbstractContainerMenu when within survival reach (<= 4.5 blocks); always closed in finally."
+    ModApiMethodEntry:
+      type: object
+      properties:
+        signature:
+          type: string
+        mod_id:
+          type: string
+        target_class:
+          type: string
+        hop_path:
+          type: string
+        method:
+          type: string
+        display_name:
+          type: string
+        target:
+          type: string
+          enum: [block_entity, menu]
+        param_types:
+          type: array
+          items:
+            type: string
+        enum_values:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        return_type:
+          type: string
+        read_only:
+          type: boolean
+        approved:
+          type: boolean
+        cheat_warning:
+          type: boolean
+    BlockApiInspectResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        error:
+          type: string
+        message:
+          type: string
+        dimension:
+          type: string
+        pos:
+          $ref: "#/components/schemas/BlockPos"
+        distance:
+          type: number
+        block_id:
+          type: string
+        mod_id:
+          type: string
+        block_entity_class:
+          type: string
+        method_count:
+          type: integer
+        methods:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModApiMethodEntry"
+        menu_inspected:
+          type: boolean
+        menu_skipped_reason:
+          type: string
+    BlockApiInvokeRequest:
+      type: object
+      required: [method]
+      properties:
+        pos:
+          $ref: "#/components/schemas/BlockPos"
+        x:
+          type: integer
+        y:
+          type: integer
+        z:
+          type: integer
+        dimension:
+          type: string
+        hop_path:
+          type: string
+        method:
+          type: string
+          description: "Method name (hop 0) or hopGetter.methodName (hop 1)."
+        args:
+          type: array
+          items: {}
+        param_types:
+          type: array
+          items:
+            type: string
+        target:
+          type: string
+          enum: [block_entity, menu]
+          default: block_entity
+        approval_id:
+          type: string
+        confirmation_id:
+          type: string
+    BlockApiInvokeResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        error:
+          type: string
+        message:
+          type: string
+        requires_approval:
+          type: boolean
+        approval_id:
+          type: string
+        signature:
+          type: string
+        method:
+          type: string
+        read_only:
+          type: boolean
+        cheat_warning:
+          type: boolean
+        expires_at:
+          type: string
+        return_value: {}
+        synced:
+          type: boolean
+    ModApiApprovalsResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        approved_count:
+          type: integer
+        pending_count:
+          type: integer
+        approved:
+          type: array
+          items:
+            type: object
+        pending:
+          type: array
+          items:
+            type: object
     BlockInspectResponse:
       type: object
       properties:

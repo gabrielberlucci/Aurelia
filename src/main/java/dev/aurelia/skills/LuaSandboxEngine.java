@@ -574,6 +574,9 @@ public final class LuaSandboxEngine {
             backing.rawset("interact_block", new HostInteractBlockFn());
             backing.rawset("use_item", new HostUseItemFn());
             backing.rawset("build_blueprint", new HostBuildBlueprintFn());
+            // Dynamic Mod API Bridge (m26)
+            backing.rawset("inspect_block_api", new HostInspectBlockApiFn());
+            backing.rawset("invoke_block_api", new HostInvokeBlockApiFn());
 
             LuaTable proxy = new LuaTable();
             LuaTable mt = new LuaTable();
@@ -1188,6 +1191,121 @@ public final class LuaSandboxEngine {
                 stepTrace.record(
                         elapsedTicks, line, "host.knowledge_recipe", traceArgs,
                         ok, 0, ok ? ("recipes=" + count) : ("failed: " + err), err
+                );
+                return LuaJsonCodec.javaToLua(state, result);
+            }
+        }
+
+        private final class HostInspectBlockApiFn extends VarArgFunction {
+            @Override
+            public Varargs invoke(LuaState state, Varargs args) throws LuaError {
+                int x = args.arg(1).checkInteger();
+                int y = args.arg(2).checkInteger();
+                int z = args.arg(3).checkInteger();
+                String dimension = null;
+                boolean includeMenu = false;
+
+                LuaValue optsVal = args.arg(4);
+                if (optsVal != null && !optsVal.isNil()) {
+                    LuaTable opts = optsVal.checkTable();
+                    dimension = optNonBlankString(opts.rawget("dimension"));
+                    LuaValue menuVal = opts.rawget("include_menu");
+                    if (!menuVal.isNil()) {
+                        includeMenu = menuVal.checkBoolean();
+                    }
+                }
+
+                int line = currentLuaLine(coroutine);
+                Map<String, Object> result = bridge.inspectBlockApi(x, y, z, dimension, includeMenu);
+                if (result == null) {
+                    result = Map.of("ok", false, "error", "inspect_block_api_failed");
+                }
+                boolean ok = Boolean.TRUE.equals(result.get("ok"));
+                String err = ok ? null : String.valueOf(result.getOrDefault("error", "inspect_block_api_failed"));
+                Map<String, Object> traceArgs = new LinkedHashMap<>();
+                traceArgs.put("x", x);
+                traceArgs.put("y", y);
+                traceArgs.put("z", z);
+                if (dimension != null) {
+                    traceArgs.put("dimension", dimension);
+                }
+                if (includeMenu) {
+                    traceArgs.put("include_menu", true);
+                }
+                Object methodCount = result.getOrDefault("method_count", 0);
+                stepTrace.record(
+                        elapsedTicks, line, "host.inspect_block_api", traceArgs,
+                        ok, 0, ok ? ("methods=" + methodCount) : ("failed: " + err), err
+                );
+                return LuaJsonCodec.javaToLua(state, result);
+            }
+        }
+
+        private final class HostInvokeBlockApiFn extends VarArgFunction {
+            @Override
+            public Varargs invoke(LuaState state, Varargs args) throws LuaError {
+                int x = args.arg(1).checkInteger();
+                int y = args.arg(2).checkInteger();
+                int z = args.arg(3).checkInteger();
+                String method = args.arg(4).checkString().trim();
+                if (method.isEmpty()) {
+                    throw new LuaError("invoke_block_api requires a non-empty method name");
+                }
+
+                List<Object> callArgs = List.of();
+                LuaValue argsVal = args.arg(5);
+                if (argsVal != null && !argsVal.isNil()) {
+                    Object decoded = LuaJsonCodec.jsonElementToJava(LuaJsonCodec.luaToJson(state, argsVal));
+                    if (decoded instanceof List<?> list) {
+                        callArgs = new ArrayList<>(list);
+                    } else {
+                        throw new LuaError("invoke_block_api args must be an array");
+                    }
+                }
+
+                String hopPath = null;
+                List<String> paramTypes = List.of();
+                String target = "block_entity";
+                String dimension = null;
+                String approvalId = null;
+                String confirmationId = null;
+                LuaValue optsVal = args.arg(6);
+                if (optsVal != null && !optsVal.isNil()) {
+                    LuaTable opts = optsVal.checkTable();
+                    hopPath = optNonBlankString(opts.rawget("hop_path"));
+                    paramTypes = parseOptionalStringList(opts.rawget("param_types"));
+                    String reqTarget = optNonBlankString(opts.rawget("target"));
+                    if (reqTarget != null) {
+                        target = reqTarget;
+                    }
+                    dimension = optNonBlankString(opts.rawget("dimension"));
+                    approvalId = optNonBlankString(opts.rawget("approval_id"));
+                    confirmationId = optNonBlankString(opts.rawget("confirmation_id"));
+                }
+
+                int line = currentLuaLine(coroutine);
+                Map<String, Object> result = bridge.invokeBlockApi(
+                        x, y, z, method, callArgs, hopPath, paramTypes, target, dimension, approvalId, confirmationId
+                );
+                if (result == null) {
+                    result = Map.of("ok", false, "error", "invoke_block_api_failed");
+                }
+                boolean ok = Boolean.TRUE.equals(result.get("ok"));
+                String err = ok ? null : String.valueOf(result.getOrDefault("error", "invoke_block_api_failed"));
+                Map<String, Object> traceArgs = new LinkedHashMap<>();
+                traceArgs.put("x", x);
+                traceArgs.put("y", y);
+                traceArgs.put("z", z);
+                traceArgs.put("method", method);
+                if (hopPath != null) {
+                    traceArgs.put("hop_path", hopPath);
+                }
+                if (approvalId != null) {
+                    traceArgs.put("approval_id", approvalId);
+                }
+                stepTrace.record(
+                        elapsedTicks, line, "host.invoke_block_api", traceArgs,
+                        ok, 0, ok ? "invoked" : ("failed: " + err), err
                 );
                 return LuaJsonCodec.javaToLua(state, result);
             }

@@ -36,6 +36,8 @@ import dev.aurelia.knowledge.ModpackKnowledgeService;
 import dev.aurelia.locomotion.LocomotionController;
 import dev.aurelia.locomotion.WorldScanner;
 import dev.aurelia.memory.WorldMemoryStore;
+import dev.aurelia.modapi.ModApiApprovalStore;
+import dev.aurelia.modapi.ModApiBridge;
 import dev.aurelia.network.AureliaPayloads;
 import dev.aurelia.network.IdentitySyncPayload;
 import dev.aurelia.network.VisionCaptureRequestPayload;
@@ -176,6 +178,10 @@ public final class CompanionSessionManager {
     private final IntSupplier skillsMaxChatMessagesSupplier;
     private final Supplier<ModpackKnowledgeService> knowledgeServiceSupplier;
     private volatile IntSupplier skillsDirectBlueprintMaxBlocksSupplier = () -> 64;
+    @Nullable
+    private volatile ModApiApprovalStore modApiApprovalStore;
+    @Nullable
+    private volatile ModApiBridge modApiBridge;
     private final AtomicInteger nextSkillRunId = new AtomicInteger(0);
     private final BlueprintManager blueprintManager;
     private final IntSupplier storageNetworkScanRadiusSupplier;
@@ -689,6 +695,111 @@ public final class CompanionSessionManager {
         this.skillsDirectBlueprintMaxBlocksSupplier = supplier != null ? supplier : () -> 64;
     }
 
+    public void configureModApi(
+            Path approvalsFile,
+            BooleanSupplier enabledSupplier,
+            BooleanSupplier requireApprovalSupplier,
+            BooleanSupplier allowReadOnlyGettersSupplier,
+            BooleanSupplier blockSuspectedCheatMethodsSupplier,
+            IntSupplier maxDiscoverMethodsSupplier
+    ) {
+        ModApiApprovalStore store = new ModApiApprovalStore(approvalsFile);
+        store.load();
+        this.modApiApprovalStore = store;
+        this.modApiBridge = new ModApiBridge(
+                this.server,
+                store,
+                this.safetyGuard,
+                this.bridgeState.eventQueue(),
+                enabledSupplier,
+                requireApprovalSupplier,
+                allowReadOnlyGettersSupplier,
+                blockSuspectedCheatMethodsSupplier,
+                maxDiscoverMethodsSupplier
+        );
+    }
+
+    public Map<String, Object> inspectBlockApi(BridgeState.BlockApiInspectRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        ModApiBridge bridge = this.modApiBridge;
+        if (bridge == null) {
+            return Map.of("ok", false, "error", "mod_api_unavailable", "message", "Mod API Bridge is not initialized");
+        }
+        return bridge.inspectBlockApi(companion, request);
+    }
+
+    public Map<String, Object> invokeBlockApi(BridgeState.BlockApiInvokeRequest request) {
+        SyntheticPlayer companion = requireAliveCompanion();
+        ModApiBridge bridge = this.modApiBridge;
+        if (bridge == null) {
+            return Map.of("ok", false, "error", "mod_api_unavailable", "message", "Mod API Bridge is not initialized");
+        }
+        return bridge.invokeBlockApi(companion, request);
+    }
+
+    public Map<String, Object> listModApiApprovals() {
+        ModApiApprovalStore store = this.modApiApprovalStore;
+        if (store == null) {
+            return Map.of("ok", true, "approved_count", 0, "pending_count", 0, "approved", List.of(), "pending", List.of());
+        }
+        return store.snapshotPublicMap();
+    }
+
+    public Map<String, Object> approveModApiOnce(String id, String actor) {
+        return resolveModApi(id, actor, "once");
+    }
+
+    public Map<String, Object> approveModApiAlways(String id, String actor) {
+        return resolveModApi(id, actor, "always");
+    }
+
+    public Map<String, Object> denyModApi(String id, String actor) {
+        return resolveModApi(id, actor, "deny");
+    }
+
+    private Map<String, Object> resolveModApi(String id, String actor, String mode) {
+        ModApiApprovalStore store = this.modApiApprovalStore;
+        ModApiBridge bridge = this.modApiBridge;
+        if (store == null || bridge == null) {
+            return Map.of("ok", false, "error", "mod_api_unavailable");
+        }
+        ModApiApprovalStore.ResolutionResult res = switch (mode) {
+            case "once" -> store.approveOnce(id, actor);
+            case "always" -> store.approveAlways(id, actor);
+            default -> store.deny(id, actor);
+        };
+        if (!res.ok()) {
+            return Map.of("ok", false, "error", res.errorCode());
+        }
+        bridge.publishApprovalResolved(
+                res.request().id(),
+                res.request().signature(),
+                res.status(),
+                res.approved(),
+                res.permanent(),
+                res.resolvedBy()
+        );
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("approval_id", res.request().id());
+        body.put("signature", res.request().signature());
+        body.put("method", res.request().method());
+        body.put("status", res.status());
+        body.put("approved", res.approved());
+        body.put("permanent", res.permanent());
+        return body;
+    }
+
+    public boolean revokeModApi(String signature) {
+        ModApiApprovalStore store = this.modApiApprovalStore;
+        return store != null && store.revoke(signature);
+    }
+
+    public int clearModApiApprovals() {
+        ModApiApprovalStore store = this.modApiApprovalStore;
+        return store != null ? store.clearAll() : 0;
+    }
+
     public SkillTreeRegistry skillTreeRegistry() {
         return skillTreeRegistry;
     }
@@ -899,6 +1010,13 @@ public final class CompanionSessionManager {
         confirmationManager.tickExpiry();
         if (server.getTickCount() % 20 == 0) {
             visionCaptureCoordinator.pruneExpired();
+            ModApiApprovalStore store = this.modApiApprovalStore;
+            ModApiBridge bridge = this.modApiBridge;
+            if (store != null && bridge != null) {
+                for (ModApiApprovalStore.PendingApprovalRecord expired : store.tickExpiry()) {
+                    bridge.publishApprovalResolved(expired.id(), expired.signature(), "expired", false, false, "timeout");
+                }
+            }
         }
         SyntheticPlayer player = activePlayer;
         if (player == null) {
@@ -2332,7 +2450,8 @@ public final class CompanionSessionManager {
                 blueprintManager,
                 knowledgeServiceSupplier,
                 skillsDirectBlueprintMaxBlocksSupplier,
-                bridgeState::isTrustedMode
+                bridgeState::isTrustedMode,
+                modApiBridge
         );
 
         LuaSandboxEngine.SkillExecutionSession session;

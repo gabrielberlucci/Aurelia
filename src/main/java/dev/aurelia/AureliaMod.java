@@ -190,6 +190,15 @@ public final class AureliaMod {
                 AureliaConfig::resolvedRescueCombatLockSeconds
         );
         sessionManager.setSkillsDirectBlueprintMaxBlocksSupplier(AureliaConfig::resolvedSkillsDirectBlueprintMaxBlocks);
+        Path modApiApprovalsPath = FMLPaths.CONFIGDIR.get().resolve(MOD_ID).resolve("approved_mod_methods.json");
+        sessionManager.configureModApi(
+                modApiApprovalsPath,
+                AureliaConfig::resolvedModApiEnabled,
+                AureliaConfig::resolvedModApiRequireApproval,
+                AureliaConfig::resolvedModApiAllowReadOnlyGetters,
+                AureliaConfig::resolvedModApiBlockSuspectedCheatMethods,
+                AureliaConfig::resolvedModApiMaxDiscoverMethods
+        );
         adapterRegistry.bindProviders(sessionManager.providerContext());
         AureliaPayloads.registerVisionServerHandler(sessionManager::onVisionResponsePayload);
 
@@ -394,6 +403,21 @@ public final class AureliaMod {
         @Override
         public Map<String, Object> inspectBlock(BridgeState.BlockInspectRequest request) {
             return sessionManager.inspectBlock(request);
+        }
+
+        @Override
+        public Map<String, Object> inspectBlockApi(BridgeState.BlockApiInspectRequest request) {
+            return sessionManager.inspectBlockApi(request);
+        }
+
+        @Override
+        public Map<String, Object> invokeBlockApi(BridgeState.BlockApiInvokeRequest request) {
+            return sessionManager.invokeBlockApi(request);
+        }
+
+        @Override
+        public Map<String, Object> listModApiApprovals() {
+            return sessionManager.listModApiApprovals();
         }
 
         @Override

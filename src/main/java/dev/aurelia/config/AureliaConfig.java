@@ -97,6 +97,12 @@ public final class AureliaConfig {
     public static final ModConfigSpec.IntValue VISION_CAPTURE_TIMEOUT_MS;
     public static final ModConfigSpec.IntValue VISION_MIN_COOLDOWN_MS;
 
+    public static final ModConfigSpec.BooleanValue MOD_API_ENABLED;
+    public static final ModConfigSpec.BooleanValue MOD_API_REQUIRE_APPROVAL;
+    public static final ModConfigSpec.BooleanValue MOD_API_ALLOW_READ_ONLY_GETTERS;
+    public static final ModConfigSpec.BooleanValue MOD_API_BLOCK_SUSPECTED_CHEAT_METHODS;
+    public static final ModConfigSpec.IntValue MOD_API_MAX_DISCOVER_METHODS;
+
     public static final ModConfigSpec SPEC;
 
     static {
@@ -372,6 +378,30 @@ public final class AureliaConfig {
 
         BUILDER.pop();
 
+        BUILDER.push("mod_api");
+
+        MOD_API_ENABLED = BUILDER
+                .comment("Enable the governed Dynamic Mod API Bridge (/world/inspect_block_api, /world/invoke_block_api, /mod_api/approvals).")
+                .define("enabled", true);
+
+        MOD_API_REQUIRE_APPROVAL = BUILDER
+                .comment("Require first-time human chat approval before invoking modded mutator methods.")
+                .define("requireApproval", true);
+
+        MOD_API_ALLOW_READ_ONLY_GETTERS = BUILDER
+                .comment("Allow safe 0-arg read-only mod getters (get*/is*/has*/can*) to execute without approval.")
+                .define("allowReadOnlyGetters", true);
+
+        MOD_API_BLOCK_SUSPECTED_CHEAT_METHODS = BUILDER
+                .comment("Hard-deny mutator methods flagged as suspected resource/cheat setters instead of prompting for approval.")
+                .define("blockSuspectedCheatMethods", false);
+
+        MOD_API_MAX_DISCOVER_METHODS = BUILDER
+                .comment("Maximum eligible methods returned by POST /world/inspect_block_api (16 to 256).")
+                .defineInRange("maxDiscoverMethods", 64, 16, 256);
+
+        BUILDER.pop();
+
         SPEC = BUILDER.build();
     }
 
@@ -607,5 +637,25 @@ public final class AureliaConfig {
 
     public static int resolvedVisionMinCooldownMs() {
         return Math.clamp(VISION_MIN_COOLDOWN_MS.get(), 250, 30000);
+    }
+
+    public static boolean resolvedModApiEnabled() {
+        return Boolean.TRUE.equals(MOD_API_ENABLED.get());
+    }
+
+    public static boolean resolvedModApiRequireApproval() {
+        return Boolean.TRUE.equals(MOD_API_REQUIRE_APPROVAL.get());
+    }
+
+    public static boolean resolvedModApiAllowReadOnlyGetters() {
+        return Boolean.TRUE.equals(MOD_API_ALLOW_READ_ONLY_GETTERS.get());
+    }
+
+    public static boolean resolvedModApiBlockSuspectedCheatMethods() {
+        return Boolean.TRUE.equals(MOD_API_BLOCK_SUSPECTED_CHEAT_METHODS.get());
+    }
+
+    public static int resolvedModApiMaxDiscoverMethods() {
+        return Math.clamp(MOD_API_MAX_DISCOVER_METHODS.get(), 16, 256);
     }
 }

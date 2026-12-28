@@ -604,6 +604,39 @@ class BrainBridgeServerTest {
             }
 
             @Override
+            public Map<String, Object> inspectBlockApi(BridgeState.BlockApiInspectRequest request) {
+                Map<String, Object> map = new java.util.LinkedHashMap<>();
+                map.put("ok", true);
+                map.put("pos", Map.of("x", request.pos().x(), "y", request.pos().y(), "z", request.pos().z()));
+                map.put("include_menu", request.includeMenu());
+                map.put("method_count", 0);
+                map.put("methods", List.of());
+                return map;
+            }
+
+            @Override
+            public Map<String, Object> invokeBlockApi(BridgeState.BlockApiInvokeRequest request) {
+                Map<String, Object> map = new java.util.LinkedHashMap<>();
+                if (request.approvalId() == null) {
+                    map.put("ok", false);
+                    map.put("error", "approval_required");
+                    map.put("requires_approval", true);
+                    map.put("approval_id", "ma1");
+                    return map;
+                }
+                map.put("ok", true);
+                map.put("method", request.method());
+                map.put("approval_id", request.approvalId());
+                map.put("synced", true);
+                return map;
+            }
+
+            @Override
+            public Map<String, Object> listModApiApprovals() {
+                return Map.of("ok", true, "approved_count", 0, "pending_count", 0, "approved", List.of(), "pending", List.of());
+            }
+
+            @Override
             public Map<String, Object> clickContainerButton(BridgeState.ContainerClickButtonRequest request) {
                 Map<String, Object> map = new java.util.LinkedHashMap<>();
                 map.put("ok", true);
@@ -2796,5 +2829,71 @@ class BrainBridgeServerTest {
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(400, interactOffsetBad.statusCode());
+    }
+
+    @Test
+    void m26DynamicModApiBridgeRoutesValidateAndWork() throws Exception {
+        HttpResponse<String> inspectOk = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/inspect_block_api"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"pos\":{\"x\":1,\"y\":64,\"z\":2},\"include_menu\":true}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, inspectOk.statusCode());
+        JsonObject inspectJson = JsonParser.parseString(inspectOk.body()).getAsJsonObject();
+        assertTrue(inspectJson.get("ok").getAsBoolean());
+        assertTrue(inspectJson.get("include_menu").getAsBoolean());
+
+        HttpResponse<String> invokeBadMethod = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/invoke_block_api"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"pos\":{\"x\":1,\"y\":64,\"z\":2},\"method\":\"  \"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, invokeBadMethod.statusCode());
+
+        HttpResponse<String> invokeBadTarget = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/invoke_block_api"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"pos\":{\"x\":1,\"y\":64,\"z\":2},\"method\":\"setActive\",\"target\":\"entity\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, invokeBadTarget.statusCode());
+
+        HttpResponse<String> invokePrompt = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/invoke_block_api"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"pos\":{\"x\":1,\"y\":64,\"z\":2},\"method\":\"setActive\",\"args\":[true]}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, invokePrompt.statusCode());
+        JsonObject promptJson = JsonParser.parseString(invokePrompt.body()).getAsJsonObject();
+        assertFalse(promptJson.get("ok").getAsBoolean());
+        assertEquals("approval_required", promptJson.get("error").getAsString());
+        assertEquals("ma1", promptJson.get("approval_id").getAsString());
+
+        HttpResponse<String> invokeApproved = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/invoke_block_api"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"pos\":{\"x\":1,\"y\":64,\"z\":2},\"method\":\"setActive\",\"args\":[true],\"approval_id\":\"ma1\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, invokeApproved.statusCode());
+        assertTrue(JsonParser.parseString(invokeApproved.body()).getAsJsonObject().get("ok").getAsBoolean());
+
+        HttpResponse<String> approvals = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/mod_api/approvals"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, approvals.statusCode());
+        assertTrue(JsonParser.parseString(approvals.body()).getAsJsonObject().get("ok").getAsBoolean());
     }
 }

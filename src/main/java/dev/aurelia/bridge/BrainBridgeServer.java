@@ -277,6 +277,27 @@ public final class BrainBridgeServer implements AutoCloseable {
                     }
                     handleWorldInspectBlock(exchange);
                 }
+                case "/world/inspect_block_api" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleWorldInspectBlockApi(exchange);
+                }
+                case "/world/invoke_block_api" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleWorldInvokeBlockApi(exchange);
+                }
+                case "/mod_api/approvals" -> {
+                    if (!"GET".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleModApiApprovals(exchange);
+                }
                 case "/vision/capture_player_view" -> {
                     if (!"POST".equals(method)) {
                         sendError(exchange, 405, "Method not allowed", "method_not_allowed");
@@ -1040,6 +1061,75 @@ public final class BrainBridgeServer implements AutoCloseable {
                 pos, dimension, includeNbt, includeContainerData
         );
         Map<String, Object> result = executeOnServer(() -> worldOperations.inspectBlock(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleWorldInspectBlockApi(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        BridgeState.BlockPosInput pos = parseBlockPosFlexible(json);
+        String dimension = getOptionalString(json, "dimension")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        boolean includeMenu = getOptionalBoolean(json, "include_menu").orElse(false);
+
+        BridgeState.BlockApiInspectRequest req = new BridgeState.BlockApiInspectRequest(
+                pos, dimension, includeMenu
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.inspectBlockApi(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleWorldInvokeBlockApi(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        BridgeState.BlockPosInput pos = parseBlockPosFlexible(json);
+        String dimension = getOptionalString(json, "dimension")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        String method = getOptionalString(json, "method").map(String::trim).orElse("");
+        if (method.isEmpty()) {
+            throw new BadRequestException("method must be a non-empty string");
+        }
+        String hopPath = getOptionalString(json, "hop_path")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        String target = getOptionalString(json, "target")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse("block_entity");
+        if (!"block_entity".equals(target) && !"menu".equals(target)) {
+            throw new BadRequestException("target must be 'block_entity' or 'menu'");
+        }
+        List<Object> args = new ArrayList<>();
+        if (json.has("args") && !json.get("args").isJsonNull()) {
+            if (!json.get("args").isJsonArray()) {
+                throw new BadRequestException("args must be a JSON array");
+            }
+            for (JsonElement elem : json.getAsJsonArray("args")) {
+                args.add(jsonToJava(elem));
+            }
+        }
+        List<String> paramTypes = getOptionalStringList(json, "param_types");
+        String approvalId = getOptionalString(json, "approval_id")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        String confirmationId = getOptionalString(json, "confirmation_id")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+
+        BridgeState.BlockApiInvokeRequest req = new BridgeState.BlockApiInvokeRequest(
+                pos, dimension, hopPath, method, args, paramTypes, target, approvalId, confirmationId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.invokeBlockApi(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleModApiApprovals(HttpExchange exchange) throws IOException {
+        Map<String, Object> result = executeOnServer(worldOperations::listModApiApprovals);
         sendJson(exchange, 200, result);
     }
 

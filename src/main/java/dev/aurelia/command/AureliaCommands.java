@@ -189,6 +189,43 @@ public final class AureliaCommands {
                                                 StringArgumentType.getString(context, "id"),
                                                 false
                                         ))))
+                        .then(Commands.literal("modapi")
+                                .executes(context -> executeModApiList(context.getSource(), sessionSupplier.get()))
+                                .then(Commands.literal("list")
+                                        .executes(context -> executeModApiList(context.getSource(), sessionSupplier.get())))
+                                .then(Commands.literal("approve")
+                                        .then(Commands.argument("id", StringArgumentType.word())
+                                                .executes(context -> executeModApiResolve(
+                                                        context.getSource(),
+                                                        sessionSupplier.get(),
+                                                        StringArgumentType.getString(context, "id"),
+                                                        "once"
+                                                ))))
+                                .then(Commands.literal("approve-always")
+                                        .then(Commands.argument("id", StringArgumentType.word())
+                                                .executes(context -> executeModApiResolve(
+                                                        context.getSource(),
+                                                        sessionSupplier.get(),
+                                                        StringArgumentType.getString(context, "id"),
+                                                        "always"
+                                                ))))
+                                .then(Commands.literal("deny")
+                                        .then(Commands.argument("id", StringArgumentType.word())
+                                                .executes(context -> executeModApiResolve(
+                                                        context.getSource(),
+                                                        sessionSupplier.get(),
+                                                        StringArgumentType.getString(context, "id"),
+                                                        "deny"
+                                                ))))
+                                .then(Commands.literal("revoke")
+                                        .then(Commands.argument("signature", StringArgumentType.greedyString())
+                                                .executes(context -> executeModApiRevoke(
+                                                        context.getSource(),
+                                                        sessionSupplier.get(),
+                                                        StringArgumentType.getString(context, "signature")
+                                                ))))
+                                .then(Commands.literal("clear")
+                                        .executes(context -> executeModApiClear(context.getSource(), sessionSupplier.get()))))
                         .then(Commands.literal("join")
                                 .executes(context -> executeJoin(context.getSource(), sessionSupplier.get())))
                         .then(Commands.literal("leave")
@@ -800,6 +837,96 @@ public final class AureliaCommands {
                                 ((Number) pos.get("y")).doubleValue(),
                                 ((Number) pos.get("z")).doubleValue())).withStyle(ChatFormatting.GRAY)
                         : Component.literal("."));
+        source.sendSuccess(() -> msg, true);
+        return 1;
+    }
+
+    private static int executeModApiList(CommandSourceStack source, CompanionSessionManager session) {
+        if (session == null) {
+            fail(source, "Companion session manager is not ready.");
+            return 0;
+        }
+        Map<String, Object> snap = session.listModApiApprovals();
+        int approvedCount = snap.get("approved_count") instanceof Number n ? n.intValue() : 0;
+        int pendingCount = snap.get("pending_count") instanceof Number n ? n.intValue() : 0;
+        MutableComponent msg = prefix()
+                .append(Component.literal("Mod API Approvals").withStyle(ChatFormatting.WHITE, ChatFormatting.BOLD))
+                .append(kv(" | approved=", approvedCount))
+                .append(kv(" | pending=", pendingCount));
+        if (snap.get("approved") instanceof List<?> approved && !approved.isEmpty()) {
+            for (Object obj : approved) {
+                if (obj instanceof Map<?, ?> m) {
+                    msg.append(Component.literal("\n  [approved] ").withStyle(ChatFormatting.GREEN))
+                            .append(Component.literal(String.valueOf(m.get("signature"))).withStyle(ChatFormatting.GRAY));
+                }
+            }
+        }
+        if (snap.get("pending") instanceof List<?> pending && !pending.isEmpty()) {
+            for (Object obj : pending) {
+                if (obj instanceof Map<?, ?> m) {
+                    boolean cheat = Boolean.TRUE.equals(m.get("cheat_warning"));
+                    msg.append(Component.literal("\n  [pending " + m.get("approval_id") + "] ").withStyle(cheat ? ChatFormatting.RED : ChatFormatting.YELLOW))
+                            .append(Component.literal(String.valueOf(m.get("method"))).withStyle(ChatFormatting.WHITE))
+                            .append(Component.literal(" (" + m.get("block_id") + ")").withStyle(ChatFormatting.DARK_GRAY));
+                }
+            }
+        }
+        source.sendSuccess(() -> msg, false);
+        return 1;
+    }
+
+    private static int executeModApiResolve(CommandSourceStack source, CompanionSessionManager session, String id, String mode) {
+        if (session == null) {
+            fail(source, "Companion session manager is not ready.");
+            return 0;
+        }
+        String actor = source.getTextName();
+        Map<String, Object> res = switch (mode) {
+            case "once" -> session.approveModApiOnce(id, actor);
+            case "always" -> session.approveModApiAlways(id, actor);
+            default -> session.denyModApi(id, actor);
+        };
+        if (!Boolean.TRUE.equals(res.get("ok"))) {
+            fail(source, "Mod API request '" + id + "' not found or already expired.");
+            return 0;
+        }
+        String status = String.valueOf(res.get("status"));
+        ChatFormatting color = "denied".equals(status) ? ChatFormatting.YELLOW : ChatFormatting.GREEN;
+        MutableComponent msg = prefix()
+                .append(Component.literal("Mod API ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(id).withStyle(ChatFormatting.AQUA))
+                .append(Component.literal(" -> ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(status).withStyle(color))
+                .append(Component.literal(" (" + res.get("method") + ")").withStyle(ChatFormatting.DARK_GRAY));
+        source.sendSuccess(() -> msg, true);
+        return 1;
+    }
+
+    private static int executeModApiRevoke(CommandSourceStack source, CompanionSessionManager session, String signature) {
+        if (session == null) {
+            fail(source, "Companion session manager is not ready.");
+            return 0;
+        }
+        boolean removed = session.revokeModApi(signature);
+        if (!removed) {
+            fail(source, "No approved mod API signature matched: " + signature);
+            return 0;
+        }
+        MutableComponent msg = prefix()
+                .append(Component.literal("Revoked mod API approval: ").withStyle(ChatFormatting.YELLOW))
+                .append(Component.literal(signature).withStyle(ChatFormatting.GRAY));
+        source.sendSuccess(() -> msg, true);
+        return 1;
+    }
+
+    private static int executeModApiClear(CommandSourceStack source, CompanionSessionManager session) {
+        if (session == null) {
+            fail(source, "Companion session manager is not ready.");
+            return 0;
+        }
+        int count = session.clearModApiApprovals();
+        MutableComponent msg = prefix()
+                .append(Component.literal("Cleared " + count + " permanent mod API approval(s).").withStyle(ChatFormatting.YELLOW));
         source.sendSuccess(() -> msg, true);
         return 1;
     }

@@ -64,7 +64,10 @@ public final class LuaStaticValidator {
             "mine_block",
             "interact_block",
             "use_item",
-            "build_blueprint"
+            "build_blueprint",
+            // Dynamic Mod API Bridge (m26)
+            "inspect_block_api",
+            "invoke_block_api"
     );
 
     private static final Pattern COMPILE_LINE_PATTERN = Pattern.compile(":(\\d+):");

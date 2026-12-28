@@ -86,8 +86,8 @@ class LuaStaticValidatorTest {
     }
 
     @Test
-    void allowsAll25HostApiV2Methods() {
-        assertEquals(25, LuaStaticValidator.ALLOWED_HOST_METHODS.size());
+    void allowsAll27HostApiV2AndModApiMethods() {
+        assertEquals(27, LuaStaticValidator.ALLOWED_HOST_METHODS.size());
         String lua = """
                 function run(params)
                     host.inspect_block(0, 64, 0, { include_nbt = false })
@@ -100,6 +100,8 @@ class LuaStaticValidatorTest {
                     host.interact_block({ x = 1, y = 64, z = 0, face = "north", sneak = true, hit_offset = { x = 0.5, y = 0.5, z = 0.1 } })
                     host.use_item({ hand = "main", hold_ticks = 0 })
                     host.build_blueprint({ inline_blueprint = { primitives = {} }, origin = { x = 0, y = 64, z = 0 } })
+                    host.inspect_block_api(0, 64, 0, { include_menu = true })
+                    host.invoke_block_api(0, 64, 0, "setActive", { true })
                     return { ok = true }
                 end
                 """;

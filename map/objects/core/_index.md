@@ -2,7 +2,7 @@
 # Core
 
 - [AureliaMod](aurelia-mod.md) - Server-safe NeoForge entrypoint wiring events, config, session manager, and BrainBridge (verified)
-- [BrainBridgeServer](brain-bridge-server.md) - Embedded JDK 21 virtual-thread HTTP/OpenAPI server exposing 61 paths / 62 routes (OpenAPI 1.6.1) to Muse (verified)
+- [BrainBridgeServer](brain-bridge-server.md) - Embedded JDK 21 virtual-thread HTTP/OpenAPI server exposing 64 paths / 65 routes (OpenAPI 1.7.0) to Muse (verified)
 - [BridgeState and EventQueue](bridge-state-and-events.md) - Pure-Java shared runtime state, WorldOperations contract, and long-poll event ring buffer (verified)
 - [Config and Commands](config-and-commands.md) - NeoForge common/client TOML configs and the /aurelia Brigadier command tree (verified)
 - [ModpackKnowledgeService](modpack-knowledge.md) - Async background modpack indexer with SHA-256 disk cache, recipes/trees, guidebooks, and RGB/HSL block palette (verified)

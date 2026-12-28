@@ -87,6 +87,34 @@ public interface SkillHostBridge {
         );
     }
 
+    // --- Dynamic Mod API Bridge synchronous methods (m26) ---
+
+    default Map<String, Object> inspectBlockApi(
+            int x,
+            int y,
+            int z,
+            String dimension,
+            boolean includeMenu
+    ) {
+        return Map.of("ok", false, "error", "inspect_block_api_unavailable");
+    }
+
+    default Map<String, Object> invokeBlockApi(
+            int x,
+            int y,
+            int z,
+            String method,
+            List<Object> args,
+            String hopPath,
+            List<String> paramTypes,
+            String target,
+            String dimension,
+            String approvalId,
+            String confirmationId
+    ) {
+        return Map.of("ok", false, "error", "invoke_block_api_unavailable");
+    }
+
     // --- Host API v2 yielding multi-tick operations ---
 
     default PendingHostOperation startPlaceBlock(PlaceSpec spec) {

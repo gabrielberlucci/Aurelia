@@ -23,10 +23,11 @@ Detailed design for subsystems 5–7. See [decisions.md](decisions.md) for const
 * **Sandboxed script runtime** (**Lua 5.2 / Cobalt**, locked in Phase 0 `m00-bridge-poc`) with:
   * per-tick cycle budgets and hard total instruction/tick caps
   * static validation before execution (permanently blocking `os`, `io`, `package`, `require`, `dofile`, `loadfile`, `load`, `loadstring`, `debug`, `collectgarbage`, `luajava`, `setfenv`, `getfenv`, `coroutine`, and `string.dump`)
-  * **Host API v2 (25 `host.*` bindings):**
+  * **Host API v2+ (27 `host.*` bindings):**
     * **Host API v1 (15):** `log`, `chat`, `inventory_count`, `storage_search`, `find_blocks`, `move_to`, `container_inspect`, `container_transfer`, `craft`, `adapter_call`, `sleep_ticks`, `state_get`, `state_set`, `empty_array`, `abort`
     * **Host API v2 synchronous (5):** `inspect_block` (defaults `include_nbt = false`, `include_container_data = true`), `click_menu_button` (`0..1024`), `select_slot` (`0..8`), `drop_item`, `knowledge_recipe` (limit clamped `1..25`)
     * **Host API v2 yielding multi-tick (5):** `place_block`, `mine_block` (max `64` targets), `interact_block` (`face`, `hand`, `sneak`, `hit_offset` in `[0.0, 1.0]`, `entity_id`, optional FTB Ultimine), `use_item` (`hold_ticks` `0..200`), and `build_blueprint` (saved `blueprint_id` or `inline_blueprint` compiled via `BlueprintPrimitiveCompiler`)
+    * **Dynamic Mod API Bridge synchronous (2, m26):** `inspect_block_api(x, y, z, opts?)` and `invoke_block_api(x, y, z, method, args?, opts?)` routed through `ModApiBridge` with anti-RCE `ModApiPolicy`, safe 0-arg read-only getters, first-time human chat approval persisted in `config/aurelia/approved_mod_methods.json`, cheat-setter warnings, and automatic block sync
   * **Direct blueprint threshold (`[skills].directBlueprintMaxBlocks`, default `64`, range `0..1024`):** skill-initiated builds with `blockCount <= directBlueprintMaxBlocks` run directly inside the skill when `SafetyGuard` permits (never replacing `SkillRunAction` in `ActionRunner`); larger blueprints require `/aurelia trust` or an approved `confirmation_id` and broadcast a Ghost Preview returning `confirmation_required`.
   * **step-trace with structured diagnostics** on error (error line + source snippet + recent `host.*` trace + state of surrounding blocks/capabilities/slots)
 * **Scoping:**

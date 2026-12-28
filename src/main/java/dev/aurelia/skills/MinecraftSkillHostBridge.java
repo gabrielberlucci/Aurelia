@@ -20,6 +20,7 @@ import dev.aurelia.knowledge.ModpackKnowledgeService;
 import dev.aurelia.locomotion.LocomotionController;
 import dev.aurelia.locomotion.WorldScanner;
 import dev.aurelia.memory.WorldMemoryStore;
+import dev.aurelia.modapi.ModApiBridge;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.provider.FlightHierarchy;
 import dev.aurelia.provider.UpgradeUiProvider;
@@ -83,6 +84,8 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
     private final Supplier<ModpackKnowledgeService> knowledgeServiceSupplier;
     private final IntSupplier directBlueprintMaxBlocksSupplier;
     private final BooleanSupplier trustedModeSupplier;
+    @Nullable
+    private final ModApiBridge modApiBridge;
 
     public MinecraftSkillHostBridge(
             SyntheticPlayer companion,
@@ -129,6 +132,37 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
             @Nullable IntSupplier directBlueprintMaxBlocksSupplier,
             @Nullable BooleanSupplier trustedModeSupplier
     ) {
+        this(
+                companion, server, safetyGuard, locomotion, flightHierarchy,
+                worldMemoryStore, unifiedStorageService, upgradeUiRegistry,
+                adapterRegistry, actionRunner, eventQueue,
+                maxScanRadiusSupplier, destructiveDefaultSupplier, chatSender,
+                blueprintManager, knowledgeServiceSupplier,
+                directBlueprintMaxBlocksSupplier, trustedModeSupplier, null
+        );
+    }
+
+    public MinecraftSkillHostBridge(
+            SyntheticPlayer companion,
+            MinecraftServer server,
+            SafetyGuard safetyGuard,
+            LocomotionController locomotion,
+            FlightHierarchy flightHierarchy,
+            WorldMemoryStore worldMemoryStore,
+            UnifiedStorageService unifiedStorageService,
+            UpgradeUiProvider.Registry upgradeUiRegistry,
+            AdapterRegistry adapterRegistry,
+            ActionRunner actionRunner,
+            EventQueue eventQueue,
+            IntSupplier maxScanRadiusSupplier,
+            BooleanSupplier destructiveDefaultSupplier,
+            Consumer<String> chatSender,
+            @Nullable BlueprintManager blueprintManager,
+            @Nullable Supplier<ModpackKnowledgeService> knowledgeServiceSupplier,
+            @Nullable IntSupplier directBlueprintMaxBlocksSupplier,
+            @Nullable BooleanSupplier trustedModeSupplier,
+            @Nullable ModApiBridge modApiBridge
+    ) {
         this.companion = Objects.requireNonNull(companion, "companion");
         this.server = Objects.requireNonNull(server, "server");
         this.safetyGuard = Objects.requireNonNull(safetyGuard, "safetyGuard");
@@ -147,6 +181,7 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
         this.knowledgeServiceSupplier = knowledgeServiceSupplier;
         this.directBlueprintMaxBlocksSupplier = directBlueprintMaxBlocksSupplier != null ? directBlueprintMaxBlocksSupplier : () -> 64;
         this.trustedModeSupplier = trustedModeSupplier != null ? trustedModeSupplier : () -> false;
+        this.modApiBridge = modApiBridge;
     }
 
     @Override
@@ -566,6 +601,56 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
         out.put("truncated", raw.getOrDefault("truncated", false));
         out.put("recipes", recipes);
         return out;
+    }
+
+    @Override
+    public Map<String, Object> inspectBlockApi(
+            int x,
+            int y,
+            int z,
+            @Nullable String dimension,
+            boolean includeMenu
+    ) {
+        if (modApiBridge == null) {
+            return Map.of("ok", false, "error", "inspect_block_api_unavailable");
+        }
+        return modApiBridge.inspectBlockApi(
+                companion,
+                new BridgeState.BlockApiInspectRequest(new BridgeState.BlockPosInput(x, y, z), dimension, includeMenu)
+        );
+    }
+
+    @Override
+    public Map<String, Object> invokeBlockApi(
+            int x,
+            int y,
+            int z,
+            String method,
+            List<Object> args,
+            @Nullable String hopPath,
+            List<String> paramTypes,
+            @Nullable String target,
+            @Nullable String dimension,
+            @Nullable String approvalId,
+            @Nullable String confirmationId
+    ) {
+        if (modApiBridge == null) {
+            return Map.of("ok", false, "error", "invoke_block_api_unavailable");
+        }
+        return modApiBridge.invokeBlockApi(
+                companion,
+                new BridgeState.BlockApiInvokeRequest(
+                        new BridgeState.BlockPosInput(x, y, z),
+                        dimension,
+                        hopPath,
+                        method,
+                        args != null ? args : List.of(),
+                        paramTypes != null ? paramTypes : List.of(),
+                        target,
+                        approvalId,
+                        confirmationId
+                )
+        );
     }
 
     // --- Host API v2 yielding multi-tick operations ---

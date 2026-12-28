@@ -673,6 +673,26 @@ public final class BridgeState {
     ) {
     }
 
+    public record BlockApiInspectRequest(
+            BlockPosInput pos,
+            String dimension,
+            boolean includeMenu
+    ) {
+    }
+
+    public record BlockApiInvokeRequest(
+            BlockPosInput pos,
+            String dimension,
+            String hopPath,
+            String method,
+            List<Object> args,
+            List<String> paramTypes,
+            String target,
+            String approvalId,
+            String confirmationId
+    ) {
+    }
+
     public record ContainerClickButtonRequest(
             BlockPosInput pos,
             String dimension,
@@ -849,6 +869,18 @@ public final class BridgeState {
         Map<String, Object> scanWorld(WorldScanRequest request);
 
         Map<String, Object> inspectBlock(BlockInspectRequest request);
+
+        default Map<String, Object> inspectBlockApi(BlockApiInspectRequest request) {
+            throw new IllegalStateException("companion_offline: Mod API inspection is unavailable.");
+        }
+
+        default Map<String, Object> invokeBlockApi(BlockApiInvokeRequest request) {
+            throw new IllegalStateException("companion_offline: Mod API invocation is unavailable.");
+        }
+
+        default Map<String, Object> listModApiApprovals() {
+            return Map.of("ok", true, "approved_count", 0, "pending_count", 0, "approved", List.of(), "pending", List.of());
+        }
 
         Map<String, Object> requestConfirmation(ConfirmationRequestInput request);
 
