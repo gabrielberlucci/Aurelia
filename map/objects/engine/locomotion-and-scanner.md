@@ -19,6 +19,7 @@ The server thread adapts loaded collision shapes with player context. Pure Java 
 
 ## Shape
 
+- `FollowAction` calls `tickPursuit` locally each server tick. A clear, fully supported walk can start with four blocks of lookahead. For obstructed routes, an unfinished search can yield an advancing prefix after six planning ticks. An 80-tick wait with no route enters the existing failure and retry flow. These pursuit limits do not apply to independent move, inspect or build requests.
 - `LocomotionController` advances ground, vehicle, and flight routes. It sweeps the live player box against neighboring block shapes, checks fractional support and headroom, revalidates segments after world changes, and discards pending work on stop or superseding goals.
 - `AStarPathfinder.Search` resumes its frontier on subsequent ticks. Ground and hover share 256 expansions per tick and a 2 ms planning slice at work boundaries. `maxPathNodes` defaults to 4,096 per search, with at most eight advancing partial segments and three recovery replans for a stationary goal.
 - `NavigationGoal` scores distance to a near or reach region. Creative flight and hover jetpacks use clear swept segments or a three-dimensional route. Elytra, vehicles, and scaffolding retain their movement logic.

@@ -102,6 +102,14 @@ public final class AStarPathfinder {
             return expanded;
         }
 
+        /** Only hand off a useful prefix. A detour with no gain still needs its frontier. */
+        PathResult pursuitPrefix() {
+            if (closest.parent == null || goal.distance(grid.feet(start, hover)) - closestDistance < 3.0) {
+                return null;
+            }
+            return new PathResult(false, true, reconstructPath(closest), expanded, "pursuit_prefix");
+        }
+
         public PathResult advance(int expansionAllowance, long deadline, LongSupplier clock) {
             int initialExpanded = expanded;
             while (clock.getAsLong() - deadline < 0) {
@@ -571,6 +579,10 @@ public final class AStarPathfinder {
             NodePos doorToOpen,
             Point waypoint
     ) {
+        boolean plainWalk() {
+            return action == StepAction.WALK && doorToOpen == null && blocksToBreak.isEmpty() && blockToPlace == null;
+        }
+
         public PathStep(NodePos pos, StepAction action, List<NodePos> blocksToBreak, NodePos blockToPlace,
                         NodePos doorToOpen) {
             this(pos, action, blocksToBreak, blockToPlace, doorToOpen, null);

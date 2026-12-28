@@ -3,6 +3,8 @@ package dev.aurelia.locomotion;
 import dev.aurelia.locomotion.AStarPathfinder.PathOptions;
 import dev.aurelia.locomotion.AStarPathfinder.PathResult;
 import dev.aurelia.locomotion.AStarPathfinder.Search;
+import dev.aurelia.locomotion.AStarPathfinder.PathStep;
+import dev.aurelia.locomotion.AStarPathfinder.StepAction;
 import dev.aurelia.locomotion.PathGrid.CellType;
 import dev.aurelia.locomotion.PathGrid.InMemoryGrid;
 import dev.aurelia.locomotion.PathGrid.NodePos;
@@ -17,6 +19,33 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.junit.jupiter.api.Assertions.*;
 
 class IncrementalNavigationTest {
+    @Test
+    void pursuitLooksAheadFromActualFeetAndNeverAimsThroughTheFloor() {
+        Point start = new Point(15.48, -60, 75.12);
+        Point ahead = PursuitPolicy.lookAhead(start, new Point(53.07, -60, 75.12));
+        assertEquals(4.0, start.distance(ahead), 1e-8);
+        assertEquals(start.y(), ahead.y());
+        assertEquals(start.z(), ahead.z());
+        assertNull(PursuitPolicy.lookAhead(start, start.atHeight(-56)));
+        assertNull(PursuitPolicy.lookAhead(start, new Point(53, -64, 75)));
+        Box body = new Box(-0.3, 0, -0.3, 0.3, 1.8, 0.3);
+        assertFalse(TraversalGeometry.clear(bounds -> List.of(block(17, -60, 75)), body, start, ahead));
+        assertFalse(TraversalGeometry.supportedRun(bounds -> List.of(block(15, -61, 75)), body, start, ahead));
+    }
+
+    @Test
+    void pursuitCanStartWalkingBeforeAFullLongRouteIsAvailable() {
+        Search search = groundSearch(new InMemoryGrid(-1), new NodePos(0, 0, 0), new NodePos(38, 0, 0), 2048);
+        assertNull(search.advance(2, Long.MAX_VALUE, () -> 0));
+        assertNull(search.pursuitPrefix());
+        assertNull(search.advance(5, Long.MAX_VALUE, () -> 0));
+        PathResult prefix = search.pursuitPrefix();
+        assertNotNull(prefix);
+        assertTrue(prefix.partial());
+        assertFalse(prefix.found());
+        assertEquals(new NodePos(6, 0, 0), prefix.steps().getLast().pos());
+    }
+
     @Test
     void clockYieldPreservesNeighborWorkAndSharesAnExplicitExpansionAllowance() {
         NodePos target = new NodePos(48, 0, 0);
@@ -127,13 +156,44 @@ class IncrementalNavigationTest {
         long lastRefresh = -5;
         int refreshes = 0;
         for (long tick = 0; tick < 100; tick++) {
-            if (PursuitPolicy.shouldRefresh(4.0, tick, lastRefresh)) {
+            if (PursuitPolicy.shouldRefresh(4.0, tick, lastRefresh, false)) {
                 lastRefresh = tick;
                 refreshes++;
             }
         }
         assertEquals(20, refreshes);
-        assertFalse(PursuitPolicy.shouldRefresh(0.25, 120, lastRefresh));
+        assertFalse(PursuitPolicy.shouldRefresh(0.25, 120, lastRefresh, false));
+    }
+
+    @Test
+    void movingOwnerCannotRestartAnUnfinishedSearchEveryFiveTicks() {
+        NodePos start = new NodePos(0, 0, 0);
+        NodePos anchor = new NodePos(32, 0, 0);
+        Search search = groundSearch(new InMemoryGrid(-1), start, anchor, 128);
+        PathResult result = null;
+        int tick = 0;
+        while (result == null && tick < 100) {
+            tick++;
+            double shift = tick * 0.25;
+            assertFalse(PursuitPolicy.shouldRefresh(shift * shift, tick, 0, true));
+            result = search.advance(1, Long.MAX_VALUE, () -> 0);
+        }
+        assertTrue(tick > 5);
+        assertNotNull(result);
+        assertTrue(result.found());
+        assertTrue(PursuitPolicy.shouldRefresh(Math.pow(tick * 0.25, 2), tick, 0, false));
+    }
+
+    @Test
+    void smoothingOnlySkipsUnconditionalWalkingSteps() {
+        NodePos pos = new NodePos(1, 0, 0);
+        for (StepAction action : StepAction.values()) {
+            assertEquals(action == StepAction.WALK,
+                    new PathStep(pos, action, List.of(), null).plainWalk());
+        }
+        assertFalse(new PathStep(pos, StepAction.WALK, List.of(pos), null).plainWalk());
+        assertFalse(new PathStep(pos, StepAction.WALK, List.of(), pos).plainWalk());
+        assertFalse(new PathStep(pos, StepAction.WALK, List.of(), null, pos).plainWalk());
     }
 
     private static Search groundSearch(PathGrid grid, NodePos start, NodePos target, int cap) {

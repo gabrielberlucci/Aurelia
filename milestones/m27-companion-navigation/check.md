@@ -30,6 +30,26 @@ The initial launch used the standard development run directory because the first
 - The earlier 60-second comparison on the isolated server recorded 1,202 world ticks idle and 1,200 with navigation scenarios running. The mean of 60 rolling-average MSPT samples was 1.58 ms idle and 0.90 ms active. The largest sampled rolling means were 7.8 ms idle and 1.3 ms active. The idle window included startup activity, so the comparison establishes sustained tick rate and carries that warm-up difference.
 - Raw action output, per-tick planning traces, and the 60-second tick samples are under `build/m27-live`.
 
+## Follow regression retest
+
+On the isolated server, start Muse at (1.5, 80, 21.5) and follow a stationary armor stand on a block at (9.5, 81, 21.5) with the default request settings. After three seconds move the stand down to Y 80 and forward 1.25 blocks every five ticks for 32 increments. Sample again four seconds after the movement window. The same follow action remained active through both phases.
+
+| Observation | Released behavior | Local fix |
+|---|---:|---:|
+| Final X (target X 49.5) | 35.03 | 47.03 |
+| Search expansions after target moved | 283 | 37 |
+| Consecutive navigation tick pairs with less than 0.01 block X movement | 49 of 225 | 10 of 166 |
+
+Both runs resumed pursuit. The original run reproduced slow, intermittent progress, but did not reproduce a permanent stop. The fixture uses a stand-in target and local HTTP calls without Muse model inference. The results do not establish model latency. Local traces are in build/m27-live/follow-before.log and follow-after.log.
+
+## Local pursuit after arrival
+
+Two read-only ATM10 snapshots 90 ticks apart showed the same active follow action 37.59 blocks from the target. Position, empty path and zero replans were unchanged. Neither suspension nor social pause was active. These snapshots do not identify the exact search state.
+
+With the local pursuit fix, 303 automated tests passed. The dedicated fixture used maxPathNodes 2048, Y -60 and a single follow request against a nearby armor stand. Move the target 37.59 blocks away, wait for arrival, reverse behind a glass wall, then remove the wall and reverse again. The same action moved within 2, 2 and 3 ticks respectively, settling at distances 2.29, 2.24 and 2.43 with zero recovery replans. No model or additional follow requests were used. The moving-target retest also finished within 2.5 blocks. Local evidence is in build/m27-live/resume-results.txt and follow-resume.log.
+
+The fixed build has not been verified against the original ATM10 player session.
+
 ## Unverified
 
 - The isolated installation had no real modded cable fixture or compatible hover jetpack. Cable geometry, open and sealed jetpack passage, low-energy behavior, and provider loss with a real pack remain unverified.

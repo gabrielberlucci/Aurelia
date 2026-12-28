@@ -202,7 +202,7 @@ public final class FollowAction implements CompanionAction {
         } else {
             ctx.locomotion().updateGoal(dest);
         }
-        LocomotionController.TickOutcome outcome = ctx.locomotion().tick(ctx.companion());
+        LocomotionController.TickOutcome outcome = ctx.locomotion().tickPursuit(ctx.companion());
         double distToDest = round2(ctx.companion().position().distanceTo(dest));
         if (outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED) {
             moving = false;

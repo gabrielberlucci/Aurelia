@@ -81,6 +81,9 @@ public final class LocomotionController {
     private Vec3 plannedGoal;
     private Predicate<Vec3> goalAccess = feet -> true;
     private AStarPathfinder.Search pendingSearch;
+    private int pursuitSearchTicks;
+    private int pursuitWaitTicks;
+    private boolean directWalk;
     private MinecraftPathGrid searchGrid;
     private ServerLevel movementLevel;
     private Box movementBody;
@@ -174,6 +177,8 @@ public final class LocomotionController {
         this.goalAccess = Objects.requireNonNull(access, "access");
         this.plannedGoal = goal;
         this.pendingSearch = null;
+        this.pursuitWaitTicks = 0;
+        this.directWalk = false;
         this.searchGrid = null;
         this.movementLevel = null;
         this.movementBody = null;
@@ -225,7 +230,8 @@ public final class LocomotionController {
         }
         double shift = plannedGoal.distanceToSqr(goal);
         long tick = player.serverLevel().getGameTime();
-        if (!PursuitPolicy.shouldRefresh(shift, tick, lastGoalRefresh)) {
+        // A moving target can otherwise starve every search lasting more than five ticks.
+        if (!PursuitPolicy.shouldRefresh(shift, tick, lastGoalRefresh, pendingSearch != null)) {
             return;
         }
         if (shift > REPLAN_RESET_DISTANCE_SQ) {
@@ -237,20 +243,17 @@ public final class LocomotionController {
         lastGoalRefresh = tick;
         plannedGoal = goal;
         needsContinuation = true;
-        pendingSearch = null;
-        searchGrid = null;
-        triedHover = false;
-        triedWalk = false;
-        smoothingStep = null;
-        // Preserve a safe prefix unless its next waypoint would lead away from the updated owner.
+        // Keep the validated route while the owner continues in the same direction.
+        // A detour may initially point away, so compare the destination, not the next step.
         if (currentPath != null && stepIndex < currentPath.size()) {
-            Point next = Point.center(currentPath.get(stepIndex).pos());
-            Vec3 towardStep = vec(next).subtract(player.position());
-            if (towardStep.dot(goal.subtract(player.position())) <= 0) {
-                currentPath = null;
-            } else {
-                currentPath = currentPath.subList(0, stepIndex + 1);
+            Vec3 endpoint = vec(Point.center(currentPath.getLast().pos()));
+            Vec3 route = endpoint.subtract(player.position());
+            Vec3 pursuit = goal.subtract(player.position());
+            if (route.dot(pursuit) < 0.75 * route.length() * pursuit.length()) {
+                discardRoute();
             }
+        } else {
+            discardRoute();
         }
     }
 
@@ -361,6 +364,14 @@ public final class LocomotionController {
      * Advances locomotion by one 20 TPS server tick.
      */
     public TickOutcome tick(SyntheticPlayer player) {
+        return tick(player, false);
+    }
+
+    public TickOutcome tickPursuit(SyntheticPlayer player) {
+        return tick(player, true);
+    }
+
+    private TickOutcome tick(SyntheticPlayer player, boolean pursuit) {
         if (player == null || goal == null) {
             return TickOutcome.failed("invalid_state", "Locomotion target is not set");
         }
@@ -371,7 +382,18 @@ public final class LocomotionController {
             tickExpansions = 0;
             tickPlanningNanos = 0;
         }
-        TickOutcome outcome = tickRoute(player);
+        TickOutcome outcome = tickRoute(player, pursuit);
+        if (pursuit && outcome.status() == TickOutcome.Status.MOVING && currentPath == null
+                && !player.isPassenger() && landingTicks == 0
+                && (activeFlightProvider == null || pendingSearch != null)) {
+            if (++pursuitWaitTicks >= 80) {
+                int expanded = pendingSearch == null ? 0 : pendingSearch.expanded();
+                stop(player);
+                return TickOutcome.failed("path_unreachable", "Follow produced no route in 80 ticks (" + expanded + " nodes)");
+            }
+        } else {
+            pursuitWaitTicks = 0;
+        }
         if (TRACE_NAVIGATION) {
             NAVIGATION_LOG.info(() -> "tick=" + serverTick + " expanded=" + tickExpansions
                     + " planning_ns=" + tickPlanningNanos + " status=" + outcome.status()
@@ -382,7 +404,7 @@ public final class LocomotionController {
         return outcome;
     }
 
-    private TickOutcome tickRoute(SyntheticPlayer player) {
+    private TickOutcome tickRoute(SyntheticPlayer player, boolean pursuit) {
         if (pendingFlightStop != null) {
             pendingFlightStop.stop(player);
             pendingFlightStop = null;
@@ -432,6 +454,11 @@ public final class LocomotionController {
             }
         }
 
+        if (pursuit && player.onGround() && !player.isInWater() && activeFlightProvider == null
+                && pendingSearch == null && !triedWalk && !triedHover && replans == 0
+                && (currentPath == null || directWalk)) {
+            tryDirectPursuit(player, live);
+        }
         if (currentPath == null || stepIndex >= currentPath.size()) {
             if (currentPath != null) {
                 if (!needsContinuation && plannedGoal.equals(goal)) {
@@ -440,7 +467,7 @@ public final class LocomotionController {
                 discardRoute();
                 plannedGoal = goal;
             }
-            TickOutcome pending = planRoute(player, live);
+            TickOutcome pending = planRoute(player, live, pursuit);
             if (pending != null) {
                 return pending;
             }
@@ -791,7 +818,7 @@ public final class LocomotionController {
     }
 
     private void steerDirectly(SyntheticPlayer player, Vec3 waypoint, boolean wantJump, boolean isClimb) {
-        facePoint(player, new Vec3(waypoint.x, waypoint.y + player.getEyeHeight() * 0.75, waypoint.z));
+        facePoint(player, new Vec3(waypoint.x, waypoint.y + player.getEyeHeight(), waypoint.z));
 
         boolean canSprint = sprint
                 && !player.isInWater()
@@ -844,6 +871,7 @@ public final class LocomotionController {
     }
 
     private void discardRoute() {
+        directWalk = false;
         currentPath = null;
         directHoverTarget = null;
         needsContinuation = false;
@@ -860,7 +888,36 @@ public final class LocomotionController {
         return feet.distanceTo(goal) <= tolerance && goalAccess.test(feet);
     }
 
-    private @Nullable TickOutcome planRoute(SyntheticPlayer player, MinecraftPathGrid live) {
+    private void tryDirectPursuit(SyntheticPlayer player, MinecraftPathGrid live) {
+        Point from = point(player.position());
+        if (directWalk && stepIndex < currentPath.size()
+                && from.distance(currentPath.getFirst().waypoint()) > 1.6) {
+            return;
+        }
+        long start = System.nanoTime();
+        try {
+            Point next = PursuitPolicy.lookAhead(from, point(goal));
+            if (next == null || !live.flatWalk(from, next)) {
+                if (directWalk) {
+                    discardRoute();
+                }
+                return;
+            }
+            if (!directWalk || next.distance(currentPath.getFirst().waypoint()) > 0.5) {
+                ticksOnCurrentStep = 0;
+                groundProgress.reset();
+            }
+            currentPath = List.of(new PathStep(node(vec(next)), StepAction.WALK, List.of(), null, null, next));
+            plannedGoal = goal;
+            stepIndex = 0;
+            directWalk = true;
+            needsContinuation = true;
+        } finally {
+            tickPlanningNanos += System.nanoTime() - start;
+        }
+    }
+
+    private @Nullable TickOutcome planRoute(SyntheticPlayer player, MinecraftPathGrid live, boolean pursuit) {
         long start = System.nanoTime();
         long deadline = start + Math.max(0, PLANNING_NANOS_PER_TICK - tickPlanningNanos);
         try {
@@ -893,11 +950,16 @@ public final class LocomotionController {
                 directHoverTarget = null;
                 searchGrid = live;
                 pendingSearch = startSearch(player, searchGrid, hoverRoute);
+                pursuitSearchTicks = 0;
             }
 
             searchGrid.refreshContext(player);
             int before = pendingSearch.expanded();
-            PathResult plan = pendingSearch.advance(EXPANSIONS_PER_TICK - tickExpansions, deadline, System::nanoTime);
+            PathResult plan = pursuit && ++pursuitSearchTicks > 6 && System.nanoTime() < deadline
+                    ? pendingSearch.pursuitPrefix() : null;
+            if (plan == null) {
+                plan = pendingSearch.advance(EXPANSIONS_PER_TICK - tickExpansions, deadline, System::nanoTime);
+            }
             tickExpansions += pendingSearch.expanded() - before;
             if (plan == null) {
                 holdForPlanning(player);
@@ -1021,17 +1083,25 @@ public final class LocomotionController {
 
     private PathStep nextGroundStep(SyntheticPlayer player, MinecraftPathGrid live) {
         PathStep first = currentPath.get(stepIndex);
-        if (smoothingStep != null || first.action() != StepAction.WALK || destructive) {
-            return smoothingStep != null ? smoothingStep : first;
+        if (!first.plainWalk()) {
+            return first;
+        }
+        Point from = point(player.position());
+        int base = smoothingStep == null ? stepIndex : smoothingEnd;
+        if (smoothingStep != null && from.distance(live.destination(smoothingStep)) > 1.6) {
+            return smoothingStep;
         }
         long start = System.nanoTime();
-        Point from = point(player.position());
-        for (int i = stepIndex + 1; i < Math.min(stepIndex + 4, currentPath.size())
+        for (int i = base + 1; i < Math.min(base + 4, currentPath.size())
                 && System.nanoTime() - start + tickPlanningNanos < PLANNING_NANOS_PER_TICK; i++) {
             PathStep candidate = currentPath.get(i);
-            Point end = live.destination(candidate);
-            if (candidate.action() != StepAction.WALK || !live.flatWalk(from, end)) {
+            if (!candidate.plainWalk() || !live.flatWalk(from, live.destination(candidate))) {
                 break;
+            }
+            if (stepIndex < base) {
+                stepIndex = base;
+                ticksOnCurrentStep = 0;
+                groundProgress.reset();
             }
             smoothingStep = candidate;
             smoothingEnd = i;
