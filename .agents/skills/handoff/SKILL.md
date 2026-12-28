@@ -1,9 +1,9 @@
 ---
 name: handoff
 description: >-
-  Generate a quota-optimized Antigravity handoff (recommended model, thinking
-  level, optional Antigravity mode/command, and a ready-to-copy English prompt)
-  in chat after approving a milestone spec, splitting a phase into multiple
+  Generate a handoff for GPT (Codex/ChatGPT) or Gemini (Antigravity)
+  with a model, reasoning effort and copy-ready English prompt in chat
+  after approving a milestone spec, splitting a phase into multiple
   milestones, or handing off a bugfix/refactor in the Aurelia workspace.
   Activate whenever the user asks for a handoff, asks which model/thinking
   level to open in the next chat, or approves spec.md and wants to transition
@@ -12,7 +12,7 @@ description: >-
 
 # Aurelia Handoff Skill
 
-Produce a chat-only, token-optimized handoff that transfers the current spec/planning chat's distilled knowledge into a cheaper execution chat on **Google AI Pro** (5-hour rolling + weekly shared Gemini quota).
+Transfer planning decisions into a focused execution chat. Recommend the lightest available model and effort suited to the task.
 
 **Hard rules:**
 - **Chat-only output:** Never create handoff files on disk or modify git state.
@@ -44,7 +44,28 @@ Score the task across 5 concrete dimensions (0, 1, or 2 points each) derived fro
 
 ---
 
-## Step 3 — Map Score to Optimal Model, Thinking Level & Mode
+## Step 3 - Choose the destination, model and reasoning effort
+
+Honor the requested destination, model and effort first. Otherwise use the current environment (Codex/ChatGPT for GPT, Antigravity for Gemini). If unknown or the user wants both, give two labeled recommendations with one shared score and one English prompt per task. Keep the prompt independent of the provider.
+
+### GPT (Codex or ChatGPT)
+
+Use the following starting points for a single coding chat. These are project heuristics. Check the destination selector if available. If only a session catalog is known, label the recommendation as conditional on availability. Use the closest available equivalent and omit effort when the UI does not expose it. Never assume that agent IDs are ChatGPT menu labels.
+
+| Score | Model | Effort | Typical task |
+|---|---|---|---|
+| 0-2 | `gpt-6-luna` | low | Mechanical changes and isolated tests |
+| 3-4 | `gpt-6.2-sol` | low | Familiar wiring with clear checks |
+| 5-6 | `gpt-6.2-sol` | medium | Multi-file delivery following known patterns |
+| 7-8 | `gpt-6.3-astra` | medium | Cross-module changes with runtime discovery |
+| 9-10 | `gpt-6.3-astra` | high | Concurrency, classloading or recovery across multiple systems |
+
+- When Hazard and Discovery both score 2, start at least at Astra medium. For primarily visual UI inspection, consider `gpt-6.1-terra` at the same effort. Keep critical code analysis on Astra.
+- If Luna is unavailable, use Sol. If the latest Astra is unavailable, try `gpt-6.2-astra`. Respect explicit model choices and use only supported efforts.
+- After two distinct fixes fail the same check, preserve the failing command and shortest useful trace. Move from Luna to Sol medium, Sol to Astra medium, or raise Astra one supported effort level. For missing dependencies or permissions, report the blocker instead.
+- Keep Antigravity commands, modes and quota estimates out of GPT recommendations.
+
+### Gemini (Antigravity)
 
 Apply the cost-benefit routing table calibrated for **Google AI Pro** (shared Gemini pool: `Helium` = 1.0x rate, `Neon` = 2.0x, `Carbon` = 2.67x; thinking tokens billed at output rate):
 
@@ -56,7 +77,7 @@ Apply the cost-benefit routing table calibrated for **Google AI Pro** (shared Ge
 | **7–8** | **`Orchestrator (Neon)`** *(when Footprint = 2 AND Discovery >= 1)* **OR** **`Gemini Neon (Medium)`** *(when Discovery = 0, crisp spec)* | `Orchestrator (Neon)` saves ~24% quota vs standalone frontier when mid-run replanning is likely; otherwise single-model chat preserves 95% prompt caching. Mention `/compact` if logs grow large. | Use **`Gemini Helium (XHigh)`** instead if Footprint = 2 but Hazard <= 1 and task is pure high-volume execution. |
 | **9–10** | **`Gemini Neon (High)`** *(or `Orchestrator (Neon)` for 20+ files)* | Standard chat + `/compact` mid-run. Suggest **`/boost`** *only* for gnarly root-cause debugging (race conditions, render/classloading crashes, opaque mod failures) — never routine spec coding. | Escalate to **`Gemini Carbon (Medium/High)`** *only* after `Neon` fails. |
 
-### Non-Negotiable Quota Guardrails
+#### Gemini quota guardrails
 - **Never recommend `Gemini Hydrogen`**: strictly dominated by `Gemini Helium` at identical rates (`$1.50/$7.50`), where Helium uses ~40% fewer output tokens and scores higher across benchmarks.
 - **Never recommend `Gemini Neon (XHigh)` or `Gemini Carbon`** as a first choice for executing an approved `spec.md`.
 - **Never recommend `/teamwork`** for Aurelia milestones (excessive quota overhead; redundant with Aurelia's ICM pipeline).
@@ -71,16 +92,18 @@ Emit **two parts** per handoff (or repeat for each milestone in a batch, precede
 
 ### Part A — Recommendation Card (in user's chat language)
 
-Keep it tight (5–7 lines max):
-- **Model & Thinking:** exact Antigravity selector name (e.g., `Gemini Helium (Medium)`). When recommending `Orchestrator`, always list **both** tiers explicitly: `Orchestrator: Neon (Medium)` (or `High`) and `Submodel: Helium (Medium)` (or `High`).
-- **Mode / Command:** `Single-model chat` (or `Orchestrator (Neon)`, `/goal`, `/boost`, `/compact` tip + 1-line justification)
-- **Score:** `X/10` (`Footprint F · Hazard H · Discovery D · Verify V · Rework R`) — 1-line rationale
-- **Escalation rule:** 1-line trigger for when to switch up or run `/compact` if stuck
+Use up to seven lines per card. For both destinations, share the score and give each its own model, mode and escalation line.
+- **Score** — X/10 (Footprint F, Hazard H, Discovery D, Verify V, Rework R) with a short rationale.
+- **Model and effort** — Include the destination. For Antigravity Orchestrator, name both the Neon planner and Helium submodel with their thinking levels.
+- **Mode** — Use a single chat for GPT. For Gemini, include a command only when the routing table justifies it.
+- **Escalation** — Give one concrete trigger and the next supported step for that destination.
 
 ### Part B — Ready-to-Copy Prompt (ALWAYS in English, inside a fenced code block)
 
 Write a compact (~120–260 words), "skip the rework" prompt containing ONLY high-signal execution info:
+For ad-hoc work, replace milestone paths and closeout steps with the actual files, reproduction steps and checks. Never imply an unapproved spec is approved.
+
 1. **Task & Gate:** State the exact milestone/task (`Execute stages/02_deliver/CONTEXT.md for approved milestones/<id>/spec.md.`).
 2. **Exact Context to Load (and Do Not Scan):** List `milestones/<id>/CONTEXT.md`, `milestones/<id>/spec.md`, `_shared/decisions.md`, `_shared/conventions.md`, the exact cited `_shared/*.md` files, and only the 1–3 relevant `map/` cards (plus specific source files if known). Explicitly tell the executor NOT to scan unrelated milestones, full `_shared/`, or all of `map/objects/`.
 3. **Distilled Gotchas & Decisions from Planning Chat:** Bullet the 3–6 non-obvious technical details, edge cases, NeoForge 1.21.1 / mod API constraints, or file conventions already solved in this chat so the cheaper executor does not re-explore or hit traps. Omit anything already obvious from reading `spec.md`.
-4. **Verification & Closeout Boundary:** List exact verification commands (`./gradlew test build`, live checks if required, `python -I _tools/index.py _shared milestones map/objects/core map/objects/companion map/objects/engine map/objects/storage-memory map/objects/providers-adapters map/processes && python -I _tools/links.py`), remind the executor to sync `src/main/resources/openapi/aurelia-openapi.yaml`, `_shared/api-contract.md`, `README.md`, and affected `map/` cards whenever routes, adapters, commands, config keys, or `mod_version` change, require writing `check.md` (`pass` first line) and `summary.md`, set `status: review`, and **stop for owner sign-off (do NOT auto-commit or push)**.
+4. **Verification & Closeout Boundary:** List exact verification commands (`./gradlew test build`, live checks if required, `python -I _tools/index.py _shared milestones map/objects/core map/objects/companion map/objects/engine map/objects/storage-memory map/objects/providers-adapters map/processes && python -I _tools/links.py`), remind the executor to sync `src/main/resources/openapi/aurelia-openapi.yaml`, `_shared/api-contract.md`, `README.md`, and affected `map/` cards whenever routes, adapters, commands, config keys, or `mod_version` change, require writing `check.md` (first line `pass` only after all required checks pass) and `summary.md`, set `status: review`, and **stop for owner sign-off (do NOT auto-commit or push)**.

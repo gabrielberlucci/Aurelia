@@ -1,4 +1,21 @@
-# Antigravity Model Routing & Quota Economics Study (Aurelia)
+# Aurelia model routing for GPT and Gemini
+
+## GPT routing rationale
+
+The GPT table in [SKILL.md](../SKILL.md) uses the Codex session catalog observed on 2026-12-28. The catalog describes Luna as an economical choice for simple work, Sol for everyday coding, Astra for complex problems and Terra for visual tasks. Check current availability in the destination before naming a selectable option.
+
+The score thresholds are project recommendations. No GPT quota ratios or comparative benchmark results were measured. For calibration, record the model, effort, score breakdown, failed checks and retries on comparable tasks.
+
+| Example | Score | GPT starting point |
+|---|---|---|
+| Isolated documentation correction | 0 | gpt-6-luna (low) |
+| Familiar subsystem wiring | 3 | gpt-6.2-sol (low) |
+| Adapter with known APIs | 5 | gpt-6.2-sol (medium) |
+| Undocumented API with Hazard 2 and Discovery 2 | 5 | gpt-6.3-astra (medium) |
+| m07 with live API discovery | 7 | gpt-6.3-astra (medium) |
+| m11 with binary parsing and recovery | 9 | gpt-6.3-astra (high) |
+
+## Antigravity Model Routing & Quota Economics Study (Aurelia)
 
 Evidence-based benchmark and token-economics reference backing the Aurelia [handoff skill](../SKILL.md). Designed specifically for a personal **Google AI Pro** subscription (5-hour rolling quota + weekly cap, shared Gemini quota pool) implementing NeoForge 1.21.1 milestones after `01_spec` approval.
 
