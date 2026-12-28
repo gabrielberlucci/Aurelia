@@ -1,6 +1,13 @@
 {
   "key.categories.aurelia": "Aurelia Companion",
   "key.aurelia.capture_view": "Share View with Muse",
+  "key.aurelia.ghost_layer_mode": "Cycle Ghost Preview Layer Mode",
+  "key.aurelia.ghost_layer_up": "Ghost Preview Layer Up",
+  "key.aurelia.ghost_layer_down": "Ghost Preview Layer Down",
+  "key.aurelia.ghost_render_mode": "Toggle Ghost Preview Render Mode",
+  "aurelia.ghost.layer_changed": "[Aurelia] Ghost preview layer: %s",
+  "aurelia.ghost.mode_changed": "[Aurelia] Ghost preview mode: %s",
+  "aurelia.ghost.no_preview": "[Aurelia] No active ghost preview",
   "aurelia.vision.shared": "[Aurelia] Shared current view with Muse",
   "aurelia.vision.disabled": "[Aurelia] Vision capture is disabled in aurelia-client.toml",
   "aurelia.vision.cooldown": "[Aurelia] Please wait a moment before sharing your view again",

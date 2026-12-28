@@ -2447,6 +2447,16 @@ public final class CompanionSessionManager {
         return blueprintManager.clearActivePreview();
     }
 
+    public Map<String, Object> sendBuildPreviewViewOptions(
+            @Nullable ServerPlayer player,
+            @Nullable String layerMode,
+            @Nullable Integer layerY,
+            @Nullable Integer layerDelta,
+            @Nullable String renderMode
+    ) {
+        return blueprintManager.sendPreviewViewOptions(player, layerMode, layerY, layerDelta, renderMode);
+    }
+
     public Map<String, Object> pauseActiveBuild() {
         return blueprintManager.pauseActiveBuild(activePlayer());
     }

@@ -38,7 +38,9 @@ public final class AureliaClientMod {
         AureliaPayloads.registerVisionClientHandler(ClientVisionCapture::handleRequest);
 
         modEventBus.addListener(CompanionHudOverlay::onRegisterGuiLayers);
+        modEventBus.addListener(GhostPreviewHudOverlay::onRegisterGuiLayers);
         modEventBus.addListener(ClientVisionCapture::onRegisterKeyMappings);
+        modEventBus.addListener(GhostPreviewHudOverlay::onRegisterKeyMappings);
         modEventBus.addListener(this::onRegisterMenuScreens);
 
         NeoForge.EVENT_BUS.addListener(AntiPauseHandler::onClientPauseChangePost);
@@ -46,6 +48,7 @@ public final class AureliaClientMod {
         NeoForge.EVENT_BUS.addListener(ClientKnowledgeBridge::onClientLoggingIn);
         NeoForge.EVENT_BUS.addListener(GhostPreviewRenderer::onRenderLevelStage);
         NeoForge.EVENT_BUS.addListener(ClientVisionCapture::onClientTickPost);
+        NeoForge.EVENT_BUS.addListener(GhostPreviewHudOverlay::onClientTickPost);
         NeoForge.EVENT_BUS.addListener(this::onClientLoggingOut);
 
         LOGGER.info("Aurelia {} client module initialized (anti-pause, skin cache, status HUD, knowledge bridge, ghost preview, player vision)", AureliaMod.MOD_VERSION);
@@ -59,6 +62,7 @@ public final class AureliaClientMod {
         AntiPauseHandler.onLoggingOut(event);
         ClientKnowledgeBridge.onClientLoggingOut(event);
         GhostPreviewRenderer.clear();
+        GhostPreviewHudOverlay.clear();
         ClientVisionCapture.clear();
         CompanionSkinCache.clear();
         CompanionHudOverlay.clear();

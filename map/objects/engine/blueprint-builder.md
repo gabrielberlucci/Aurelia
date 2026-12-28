@@ -5,7 +5,7 @@ description: Pure-Java blueprint/schematic parsers (.nbt/.litematic/.schem), BOM
 cluster: engine
 universe: live
 status: verified
-verified: 2026-12-27 (commit 725b009 on main)
+verified: 2026-12-28 (commit 78ce516 on main)
 entity: src/main/java/dev/aurelia/builder/BlueprintManager.java
 ---
 
@@ -15,7 +15,7 @@ Phase 4 Building & Schematics subsystem combining a pure-Java blueprint compiler
 
 ## Why this shape
 
-Splitting 9 pure-Java classes (`Blueprint`, `BlockStateTransform`, `BlueprintPrimitiveCompiler`, `PureNbtReader`, `SchematicParser`, `BlueprintStore`, `BomCalculator`, `BuildCheckpointStore`, `BuildPlanOrderer`) from Minecraft wiring keeps parsing, rotation/mirroring, BOM math, and checkpoint recovery fast and offline-testable in JUnit 5 with zero external dependencies, while keeping `GhostPreviewRenderer` strictly under `Dist.CLIENT` so vanilla clients and headless dedicated servers remain unaffected.
+Splitting 10 pure-Java classes (`Blueprint`, `BlockStateTransform`, `BlueprintPrimitiveCompiler`, `PureNbtReader`, `SchematicParser`, `BlueprintStore`, `BomCalculator`, `BuildCheckpointStore`, `BuildPlanOrderer`, `GhostPreviewSupport`) and a dist-safe shared `BlockStateResolver` from Minecraft server/client wiring keeps parsing, rotation/mirroring, BOM math, palette-indexed preview encoding, layer slicing, 3D voxel DDA raycasting, and checkpoint recovery fast and offline-testable in JUnit 5 with zero external dependencies, while keeping `GhostPreviewRenderer`, `GhostPreviewVirtualLevel`, and `GhostPreviewHudOverlay` strictly under `Dist.CLIENT` so vanilla clients and headless dedicated servers remain unaffected.
 
 ## Shape
 
@@ -25,13 +25,14 @@ Splitting 9 pure-Java classes (`Blueprint`, `BlockStateTransform`, `BlueprintPri
   - `PureNbtReader` + `SchematicParser`: bounded GZIP-aware NBT reader (32 MiB decompressed cap, depth 64) parsing vanilla `.nbt`, Litematica `.litematic` (negative region sizes + cross-64-bit-word packed `BlockStates`), and Sponge `.schem` v2/v3 varint `BlockData`.
   - `BlueprintStore`: manages `config/aurelia/schematics/` with strict path-traversal rejection, atomic writes, and mtime/size metadata cache.
   - `BomCalculator`, `BuildCheckpointStore`, `BuildPlanOrderer`: multi-part item counts (double slabs, doors, beds), world-origin diffing, storage tier cross-reference, rare-item flags, bottom-up serpentine/solid-before-attached ordering, and atomic `<world>/data/aurelia_build_checkpoints.json` persistence (`MAX_CHECKPOINTS = 32`, Base64 bitmask, corrupt-file backup).
-- **Server builder & coordinator:** `BuildBlueprintAction` (`CompanionAction` in `ActionRunner`) enforces reach (`<= 4.5`), `SafetyGuard` claim/rare-item/player-block rules, `FlightHierarchy` + auto-cleaned temporary scaffolding, real item consumption (capturing a 1-count `ItemStack` copy preserving `DataComponents`) with backpack/`base_chest_map` restocking, exact `BlockState` placement (plus `BlockItem.updateCustomBlockEntityTag`, isolated `setPlacedBy`, and neighbor `blockUpdated` notifications for non-multipart `BlockEntity` blocks), incremental `GhostPreviewPayload.UPDATE_PLACED` updates, and `build_*` events. `BlueprintManager` wires store, BOM, checkpoints, preview broadcasts, `ConfirmationManager` gating, and `prepareSkillBuild(...)` (used by Lua Host API v2 `host.build_blueprint` to enforce `[skills].directBlueprintMaxBlocks`, compile `inline_blueprint` or load saved `blueprint_id`, and return a `BuildBlueprintAction` or `confirmation_required` Ghost Preview without calling `actionRunner.start(...)`).
+  - `GhostPreviewSupport` (pure-Java) + `BlockStateResolver` (dist-safe common): render/layer modes (`models|boxes`, `all|single|upto`), immutable `LayerFilter` clamping/stepping, chunk-local palette-indexed JSON encoding/decoding (legacy 4-tuple backwards-compatible), `VIEW_OPTIONS` JSON, 3D Amanatides & Woo DDA voxel raycaster, inspector property formatter, and single-source-of-truth canonical string -> `BlockState` resolver shared by `BuildBlueprintAction` and `GhostPreviewRenderer`.
+- **Server builder & coordinator:** `BuildBlueprintAction` (`CompanionAction` in `ActionRunner`) enforces reach (`<= 4.5`), `SafetyGuard` claim/rare-item/player-block rules, `FlightHierarchy` + auto-cleaned temporary scaffolding, real item consumption (capturing a 1-count `ItemStack` copy preserving `DataComponents`) with backpack/`base_chest_map` restocking, exact `BlockState` placement (plus `BlockItem.updateCustomBlockEntityTag`, isolated `setPlacedBy`, and neighbor `blockUpdated` notifications for non-multipart `BlockEntity` blocks), incremental `GhostPreviewPayload.UPDATE_PLACED` updates, and `build_*` events. `BlueprintManager` wires store, BOM, checkpoints, palette-populated preview broadcasts (`previewBuild` and `prepareSkillBuild`), per-player `sendPreviewViewOptions` (`ACTION_VIEW_OPTIONS`), `ConfirmationManager` gating, and `prepareSkillBuild(...)` (used by Lua Host API v2 `host.build_blueprint` to enforce `[skills].directBlueprintMaxBlocks`, compile `inline_blueprint` or load saved `blueprint_id`, and return a `BuildBlueprintAction` or `confirmation_required` Ghost Preview without calling `actionRunner.start(...)`).
 
-Citations: `src/main/java/dev/aurelia/builder/BlueprintManager.java:1-120`, `src/main/java/dev/aurelia/builder/BuildBlueprintAction.java:1-160`, `src/main/java/dev/aurelia/builder/SchematicParser.java:1-120`, `src/main/java/dev/aurelia/builder/BuildCheckpointStore.java:1-90`
+Citations: `src/main/java/dev/aurelia/builder/BlueprintManager.java:1-120`, `src/main/java/dev/aurelia/builder/BuildBlueprintAction.java:1-160`, `src/main/java/dev/aurelia/builder/SchematicParser.java:1-120`, `src/main/java/dev/aurelia/builder/BuildCheckpointStore.java:1-90`, `src/main/java/dev/aurelia/builder/GhostPreviewSupport.java:1-120`, `src/main/java/dev/aurelia/builder/BlockStateResolver.java:1-50`
 
 ## Connected to
 
-- **owns:** `BlueprintStore`, `BuildCheckpointStore`, `BuildBlueprintAction`, `Blueprint`, `BlockStateTransform`, `BlueprintPrimitiveCompiler`, `PureNbtReader`, `SchematicParser`, `BomCalculator`, `BuildPlanOrderer`
+- **owns:** `BlueprintStore`, `BuildCheckpointStore`, `BuildBlueprintAction`, `Blueprint`, `BlockStateTransform`, `BlueprintPrimitiveCompiler`, `PureNbtReader`, `SchematicParser`, `BomCalculator`, `BuildPlanOrderer`, `GhostPreviewSupport`, `BlockStateResolver`
 - **owned-by:** [CompanionSessionManager](../companion/session-manager.md)
 - **joins:** [ActionRunner and CompanionActions](action-runner-and-actions.md), [SafetyGuard](safety-guard.md), [Lua Skill Runtime](lua-skill-runtime.md) (`prepareSkillBuild`), [UnifiedStorageService](../storage-memory/unified-storage-service.md), [ModpackKnowledgeService](../core/modpack-knowledge.md), [Client Module, Payloads, and Mixins](../companion/client-module-and-mixins.md) (`GhostPreviewPayload`, `GhostPreviewRenderer`), [BrainBridgeServer](../core/brain-bridge-server.md) (`/build/*`), [Config and Commands](../core/config-and-commands.md) (`[builder]`, `/muse build`)
 - **looks-like-but-is-not:** Creative `/fill` or block-entity cloning (strictly Survival item consumption and authentic `BlockState` placement)
@@ -46,7 +47,7 @@ Citations: `src/main/java/dev/aurelia/builder/BlueprintManager.java:1-120`, `src
 | Surface | Role |
 |---|---|
 | `POST /build/blueprint/create`, `POST /build/schematic/upload`, `GET /build/schematic/list`, `POST /build/bom`, `POST /build/preview`, `POST /build/execute`, `GET /build/checkpoint` | 7 REST endpoints (4 MiB body cap on upload) |
-| `/muse build <status\|preview clear\|pause\|resume [build_id]\|cancel>` | operator status and lifecycle controls |
+| `/aurelia build <status\|preview <clear\|layer <all\|single\|upto\|up\|down> [y]\|mode <models\|boxes>>\|pause\|resume [build_id]\|cancel>` | operator status, per-player preview controls, and lifecycle controls |
 | `config/aurelia/schematics/` & `<world>/data/aurelia_build_checkpoints.json` | disk persistence |
 
 ## See
@@ -54,4 +55,4 @@ Citations: `src/main/java/dev/aurelia/builder/BlueprintManager.java:1-120`, `src
 - Manager: [BlueprintManager.java](../../../src/main/java/dev/aurelia/builder/BlueprintManager.java)
 - Action: [BuildBlueprintAction.java](../../../src/main/java/dev/aurelia/builder/BuildBlueprintAction.java)
 - Parsers: [SchematicParser.java](../../../src/main/java/dev/aurelia/builder/SchematicParser.java), [PureNbtReader.java](../../../src/main/java/dev/aurelia/builder/PureNbtReader.java)
-- Tests: [BlueprintPrimitiveAndTransformTest.java](../../../src/test/java/dev/aurelia/builder/BlueprintPrimitiveAndTransformTest.java), [SchematicParserTest.java](../../../src/test/java/dev/aurelia/builder/SchematicParserTest.java), [BomAndCheckpointTest.java](../../../src/test/java/dev/aurelia/builder/BomAndCheckpointTest.java)
+- Tests: [BlueprintPrimitiveAndTransformTest.java](../../../src/test/java/dev/aurelia/builder/BlueprintPrimitiveAndTransformTest.java), [SchematicParserTest.java](../../../src/test/java/dev/aurelia/builder/SchematicParserTest.java), [BomAndCheckpointTest.java](../../../src/test/java/dev/aurelia/builder/BomAndCheckpointTest.java), [GhostPreviewSupportTest.java](../../../src/test/java/dev/aurelia/builder/GhostPreviewSupportTest.java)

@@ -1,14 +1,13 @@
 package dev.aurelia.network;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import dev.aurelia.AureliaMod;
+import dev.aurelia.builder.GhostPreviewSupport;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -43,6 +42,7 @@ public record GhostPreviewPayload(
     public static final String ACTION_SHOW = "SHOW";
     public static final String ACTION_UPDATE_PLACED = "UPDATE_PLACED";
     public static final String ACTION_CLEAR = "CLEAR";
+    public static final String ACTION_VIEW_OPTIONS = "VIEW_OPTIONS";
 
     public static final int MAX_ID_LENGTH = 64;
     public static final int MAX_ACTION_LENGTH = 24;
@@ -147,8 +147,8 @@ public record GhostPreviewPayload(
         int total = batches.size();
         for (int i = 0; i < total; i++) {
             byte[] compressed = compressEntries(batches.get(i));
-            if (compressed.length > MAX_CHUNK_BYTES) {
-                // Split aggressively if a single chunk ever exceeds limit
+            while (compressed.length > MAX_CHUNK_BYTES && batches.get(i).size() > 1) {
+                // Split aggressively if a chunk with a large palette exceeds the payload limit
                 List<BlockEntry> sub = batches.get(i);
                 int mid = sub.size() / 2;
                 batches.set(i, sub.subList(0, mid));
@@ -179,19 +179,54 @@ public record GhostPreviewPayload(
         );
     }
 
+    public static GhostPreviewPayload viewOptionsPayload(
+            @Nullable String layerMode,
+            @Nullable Integer layerY,
+            @Nullable Integer layerDelta,
+            @Nullable String renderMode
+    ) {
+        String json = GhostPreviewSupport.encodeViewOptionsJson(
+                new GhostPreviewSupport.ViewOptions(layerMode, layerY, layerDelta, renderMode)
+        );
+        return new GhostPreviewPayload(
+                "", ACTION_VIEW_OPTIONS, "",
+                0, 0, 0, 0, 0, 0,
+                "", 0, 1, gzipUtf8(json)
+        );
+    }
+
+    public static GhostPreviewSupport.ViewOptions decompressViewOptions(byte[] gzipped) {
+        String json = gunzipUtf8(gzipped);
+        return GhostPreviewSupport.decodeViewOptionsJson(json);
+    }
+
     public static byte[] compressEntries(List<BlockEntry> entries) {
-        JsonObject root = new JsonObject();
-        JsonArray arr = new JsonArray();
-        for (BlockEntry e : entries) {
-            JsonArray row = new JsonArray();
-            row.add(e.relX());
-            row.add(e.relY());
-            row.add(e.relZ());
-            row.add(e.stateFlags());
-            arr.add(row);
+        List<GhostPreviewSupport.RawBlockEntry> rawEntries = new ArrayList<>(entries == null ? 0 : entries.size());
+        if (entries != null) {
+            for (BlockEntry e : entries) {
+                rawEntries.add(new GhostPreviewSupport.RawBlockEntry(
+                        e.relX(), e.relY(), e.relZ(), e.stateFlags(), e.canonicalState()
+                ));
+            }
         }
-        root.add("blocks", arr);
-        byte[] raw = root.toString().getBytes(StandardCharsets.UTF_8);
+        return gzipUtf8(GhostPreviewSupport.encodeBlocksJson(rawEntries));
+    }
+
+    public static List<BlockEntry> decompressEntries(byte[] gzipped) {
+        String json = gunzipUtf8(gzipped);
+        if (json == null || json.isEmpty()) {
+            return List.of();
+        }
+        List<GhostPreviewSupport.RawBlockEntry> decoded = GhostPreviewSupport.decodeBlocksJson(json);
+        List<BlockEntry> result = new ArrayList<>(decoded.size());
+        for (GhostPreviewSupport.RawBlockEntry e : decoded) {
+            result.add(new BlockEntry(e.relX(), e.relY(), e.relZ(), e.stateFlags(), e.canonicalState()));
+        }
+        return result;
+    }
+
+    private static byte[] gzipUtf8(String text) {
+        byte[] raw = text.getBytes(StandardCharsets.UTF_8);
         try (ByteArrayOutputStream baos = new ByteArrayOutputStream();
              GZIPOutputStream gzip = new GZIPOutputStream(baos)) {
             gzip.write(raw);
@@ -202,9 +237,10 @@ public record GhostPreviewPayload(
         }
     }
 
-    public static List<BlockEntry> decompressEntries(byte[] gzipped) {
+    @Nullable
+    private static String gunzipUtf8(byte[] gzipped) {
         if (gzipped == null || gzipped.length == 0) {
-            return List.of();
+            return null;
         }
         try (ByteArrayInputStream bais = new ByteArrayInputStream(gzipped);
              GZIPInputStream gzip = new GZIPInputStream(bais);
@@ -215,28 +251,13 @@ public record GhostPreviewPayload(
             while ((read = gzip.read(buf)) != -1) {
                 total += read;
                 if (total > 8 * 1024 * 1024) {
-                    return List.of();
+                    return null;
                 }
                 out.write(buf, 0, read);
             }
-            JsonObject root = JsonParser.parseString(out.toString(StandardCharsets.UTF_8)).getAsJsonObject();
-            JsonArray arr = root.getAsJsonArray("blocks");
-            if (arr == null) {
-                return List.of();
-            }
-            List<BlockEntry> result = new ArrayList<>(arr.size());
-            for (var el : arr) {
-                JsonArray row = el.getAsJsonArray();
-                result.add(new BlockEntry(
-                        row.get(0).getAsInt(),
-                        row.get(1).getAsInt(),
-                        row.get(2).getAsInt(),
-                        row.get(3).getAsInt()
-                ));
-            }
-            return result;
+            return out.toString(StandardCharsets.UTF_8);
         } catch (Exception ignored) {
-            return List.of();
+            return null;
         }
     }
 
@@ -246,9 +267,13 @@ public record GhostPreviewPayload(
      * 1 = obstruction / mismatch (amber/red tint)
      * 2 = already placed (skipped during rendering)
      */
-    public record BlockEntry(int relX, int relY, int relZ, int stateFlags) {
+    public record BlockEntry(int relX, int relY, int relZ, int stateFlags, @Nullable String canonicalState) {
         public static final int FLAG_PENDING = 0;
         public static final int FLAG_OBSTRUCTION = 1;
         public static final int FLAG_PLACED = 2;
+
+        public BlockEntry(int relX, int relY, int relZ, int stateFlags) {
+            this(relX, relY, relZ, stateFlags, null);
+        }
     }
 }

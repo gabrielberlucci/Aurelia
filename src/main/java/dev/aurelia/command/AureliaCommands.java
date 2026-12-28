@@ -1,6 +1,7 @@
 package dev.aurelia.command;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import dev.aurelia.autonomy.OpportunityItem;
@@ -14,6 +15,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
@@ -37,6 +39,12 @@ public final class AureliaCommands {
     private static final SuggestionProvider<CommandSourceStack> TRUST_SUGGESTIONS =
             (context, builder) -> SharedSuggestionProvider.suggest(
                     List.of("on", "off", "status"),
+                    builder
+            );
+
+    private static final SuggestionProvider<CommandSourceStack> PREVIEW_MODE_SUGGESTIONS =
+            (context, builder) -> SharedSuggestionProvider.suggest(
+                    List.of("models", "boxes"),
                     builder
             );
 
@@ -92,7 +100,42 @@ public final class AureliaCommands {
                                         .executes(context -> executeBuildStatus(context.getSource(), sessionSupplier.get())))
                                 .then(Commands.literal("preview")
                                         .then(Commands.literal("clear")
-                                                .executes(context -> executeBuildPreviewClear(context.getSource(), sessionSupplier.get()))))
+                                                .executes(context -> executeBuildPreviewClear(context.getSource(), sessionSupplier.get())))
+                                        .then(Commands.literal("layer")
+                                                .then(Commands.literal("all")
+                                                        .executes(context -> executeBuildPreviewLayer(context.getSource(), sessionSupplier.get(), "all", null, null)))
+                                                .then(Commands.literal("up")
+                                                        .executes(context -> executeBuildPreviewLayer(context.getSource(), sessionSupplier.get(), null, null, 1)))
+                                                .then(Commands.literal("down")
+                                                        .executes(context -> executeBuildPreviewLayer(context.getSource(), sessionSupplier.get(), null, null, -1)))
+                                                .then(Commands.literal("single")
+                                                        .executes(context -> executeBuildPreviewLayer(context.getSource(), sessionSupplier.get(), "single", null, null))
+                                                        .then(Commands.argument("y", IntegerArgumentType.integer(0, 256))
+                                                                .executes(context -> executeBuildPreviewLayer(
+                                                                        context.getSource(),
+                                                                        sessionSupplier.get(),
+                                                                        "single",
+                                                                        IntegerArgumentType.getInteger(context, "y"),
+                                                                        null
+                                                                ))))
+                                                .then(Commands.literal("upto")
+                                                        .executes(context -> executeBuildPreviewLayer(context.getSource(), sessionSupplier.get(), "upto", null, null))
+                                                        .then(Commands.argument("y", IntegerArgumentType.integer(0, 256))
+                                                                .executes(context -> executeBuildPreviewLayer(
+                                                                        context.getSource(),
+                                                                        sessionSupplier.get(),
+                                                                        "upto",
+                                                                        IntegerArgumentType.getInteger(context, "y"),
+                                                                        null
+                                                                )))))
+                                        .then(Commands.literal("mode")
+                                                .then(Commands.argument("render_mode", StringArgumentType.word())
+                                                        .suggests(PREVIEW_MODE_SUGGESTIONS)
+                                                        .executes(context -> executeBuildPreviewMode(
+                                                                context.getSource(),
+                                                                sessionSupplier.get(),
+                                                                StringArgumentType.getString(context, "render_mode")
+                                                        )))))
                                 .then(Commands.literal("pause")
                                         .executes(context -> executeBuildPause(context.getSource(), sessionSupplier.get())))
                                 .then(Commands.literal("resume")
@@ -385,6 +428,67 @@ public final class AureliaCommands {
                 .append(Component.literal("Cleared ghost preview ").withStyle(ChatFormatting.GREEN))
                 .append(Component.literal("(clients notified: " + notified + ").").withStyle(ChatFormatting.GRAY));
         source.sendSuccess(() -> msg, true);
+        return 1;
+    }
+
+    private static int executeBuildPreviewLayer(
+            CommandSourceStack source,
+            CompanionSessionManager session,
+            String layerMode,
+            Integer layerY,
+            Integer layerDelta
+    ) {
+        if (session == null) {
+            fail(source, "Companion session manager is not ready.");
+            return 0;
+        }
+        ServerPlayer player = source.getPlayer();
+        Map<String, Object> res = session.sendBuildPreviewViewOptions(player, layerMode, layerY, layerDelta, null);
+        if (!Boolean.TRUE.equals(res.get("ok"))) {
+            fail(source, String.valueOf(res.getOrDefault("error", "Failed to update preview layer.")));
+            return 0;
+        }
+        String desc;
+        if (layerDelta != null) {
+            desc = layerDelta > 0 ? "stepped up (+1)" : "stepped down (-1)";
+        } else if (layerY != null) {
+            desc = layerMode + " (Y=" + layerY + ")";
+        } else {
+            desc = layerMode;
+        }
+        MutableComponent msg = prefix()
+                .append(Component.literal("Ghost preview layer: ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(desc).withStyle(ChatFormatting.AQUA))
+                .append(Component.literal(".").withStyle(ChatFormatting.GRAY));
+        source.sendSuccess(() -> msg, false);
+        return 1;
+    }
+
+    private static int executeBuildPreviewMode(
+            CommandSourceStack source,
+            CompanionSessionManager session,
+            String rawMode
+    ) {
+        if (session == null) {
+            fail(source, "Companion session manager is not ready.");
+            return 0;
+        }
+        String normalized = rawMode == null ? "" : rawMode.trim().toLowerCase(Locale.ROOT);
+        if (!"models".equals(normalized) && !"boxes".equals(normalized)) {
+            fail(source, "Invalid preview render mode. Use: models or boxes.");
+            return 0;
+        }
+        ServerPlayer player = source.getPlayer();
+        Map<String, Object> res = session.sendBuildPreviewViewOptions(player, null, null, null, normalized);
+        if (!Boolean.TRUE.equals(res.get("ok"))) {
+            fail(source, String.valueOf(res.getOrDefault("error", "Failed to update preview mode.")));
+            return 0;
+        }
+        MutableComponent msg = prefix()
+                .append(Component.literal("Ghost preview render mode: ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(normalized).withStyle(ChatFormatting.AQUA))
+                .append(Component.literal(".").withStyle(ChatFormatting.GRAY));
+        source.sendSuccess(() -> msg, false);
         return 1;
     }
 

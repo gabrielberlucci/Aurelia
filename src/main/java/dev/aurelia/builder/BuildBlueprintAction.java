@@ -952,25 +952,7 @@ public final class BuildBlueprintAction implements CompanionAction {
 
     @Nullable
     public static BlockState resolveMinecraftBlockState(String canonicalState) {
-        BlockStateTransform.ParsedState parsed = BlockStateTransform.parse(canonicalState);
-        ResourceLocation rl = ResourceLocation.tryParse(parsed.blockId());
-        if (rl == null || !BuiltInRegistries.BLOCK.containsKey(rl)) {
-            return null;
-        }
-        Block block = BuiltInRegistries.BLOCK.get(rl);
-        BlockState state = block.defaultBlockState();
-        for (Map.Entry<String, String> entry : parsed.properties().entrySet()) {
-            Property<?> prop = block.getStateDefinition().getProperty(entry.getKey());
-            if (prop != null) {
-                state = applyProperty(state, prop, entry.getValue());
-            }
-        }
-        return state;
-    }
-
-    private static <T extends Comparable<T>> BlockState applyProperty(BlockState state, Property<T> prop, String rawValue) {
-        Optional<T> parsed = prop.getValue(rawValue);
-        return parsed.map(v -> state.setValue(prop, v)).orElse(state);
+        return BlockStateResolver.resolve(canonicalState);
     }
 
     private static ItemStack findMatchingStackCopy(Inventory inv, Item item) {

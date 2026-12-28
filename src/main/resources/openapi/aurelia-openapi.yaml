@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 1.5.0
+  version: 1.6.0
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Serve (or Funnel),
@@ -37,7 +37,10 @@ info:
     blueprint placement, and Phase 5 (m24) Lua Skill Host API v2 expanding the Cobalt
     sandbox to 25 host.* bindings (inspect_block, click_menu_button, select_slot, drop_item,
     knowledge_recipe, place_block, mine_block, interact_block, use_item, and safety-gated
-    build_blueprint with [skills].directBlueprintMaxBlocks default 64).
+    build_blueprint with [skills].directBlueprintMaxBlocks default 64), and Phase 5 (m25)
+    3D block-model Ghost Preview rendering with chunk-local blockstate palettes,
+    top-right Crosshair Ghost Block Inspector HUD, and per-player Y-layer slicing
+    (/aurelia build preview layer|mode and optional unbound client keybinds).
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -2012,8 +2015,11 @@ paths:
       summary: Show or clear the optional 3D Ghost Preview and create confirmation prompt
       description: >
         Validates SafetyGuard foreign FTB Chunks claims across the entire blueprint footprint,
-        broadcasts optional chunked S2C GhostPreviewPayload to Aurelia clients, and issues a
-        ConfirmationManager prompt unless /aurelia trust is active or requirePreviewConfirmation is false.
+        broadcasts optional chunked S2C GhostPreviewPayload (with chunk-local blockstate palettes
+        for real translucent 3D vanilla/modded block-model rendering, top-right Crosshair Inspector
+        HUD, and per-player Y-layer slicing via /aurelia build preview layer|mode) to Aurelia
+        clients, and issues a ConfirmationManager prompt unless /aurelia trust is active or
+        requirePreviewConfirmation is false.
       requestBody:
         required: false
         content:

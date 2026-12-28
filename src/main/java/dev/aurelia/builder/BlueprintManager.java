@@ -18,6 +18,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
@@ -321,7 +322,9 @@ public final class BlueprintManager {
                     case OBSTRUCTION -> GhostPreviewPayload.BlockEntry.FLAG_OBSTRUCTION;
                     case AIR_OR_REPLACEABLE -> GhostPreviewPayload.BlockEntry.FLAG_PENDING;
                 };
-                entries.add(new GhostPreviewPayload.BlockEntry(block.x(), block.y(), block.z(), flag));
+                entries.add(new GhostPreviewPayload.BlockEntry(
+                        block.x(), block.y(), block.z(), flag, transformed.stateAt(block)
+                ));
             }
 
             List<GhostPreviewPayload> chunks = GhostPreviewPayload.chunkShowPayloads(
@@ -609,7 +612,9 @@ public final class BlueprintManager {
                         case OBSTRUCTION -> GhostPreviewPayload.BlockEntry.FLAG_OBSTRUCTION;
                         case AIR_OR_REPLACEABLE -> GhostPreviewPayload.BlockEntry.FLAG_PENDING;
                     };
-                    entries.add(new GhostPreviewPayload.BlockEntry(block.x(), block.y(), block.z(), flag));
+                    entries.add(new GhostPreviewPayload.BlockEntry(
+                        block.x(), block.y(), block.z(), flag, transformed.stateAt(block)
+                ));
                 }
                 List<GhostPreviewPayload> chunks = GhostPreviewPayload.chunkShowPayloads(
                         previewId, dim,
@@ -701,6 +706,38 @@ public final class BlueprintManager {
         int notified = countRealPlayersWithChannel();
         AureliaPayloads.broadcastToRealPlayers(server, GhostPreviewPayload.clearPayload(prev));
         return notified;
+    }
+
+    public Map<String, Object> sendPreviewViewOptions(
+            @Nullable ServerPlayer player,
+            @Nullable String layerMode,
+            @Nullable Integer layerY,
+            @Nullable Integer layerDelta,
+            @Nullable String renderMode
+    ) {
+        if (player == null) {
+            return errorMap("player_required", "Ghost preview view commands must be run by an in-game player.");
+        }
+        String previewId = this.activePreviewId;
+        if (previewId == null || previewId.isBlank()) {
+            return errorMap("no_active_preview", "No active ghost preview to adjust.");
+        }
+        boolean hasChannel = false;
+        if (player.connection != null) {
+            try {
+                hasChannel = player.connection.hasChannel(GhostPreviewPayload.TYPE);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!hasChannel) {
+            return errorMap("client_channel_missing", "Your client does not have the optional Aurelia ghost preview channel.");
+        }
+        GhostPreviewPayload payload = GhostPreviewPayload.viewOptionsPayload(layerMode, layerY, layerDelta, renderMode);
+        AureliaPayloads.sendToRealPlayer(player, payload);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("preview_id", previewId);
+        return out;
     }
 
     public Map<String, Object> pauseActiveBuild() {
