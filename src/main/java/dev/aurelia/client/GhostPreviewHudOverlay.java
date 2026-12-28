@@ -15,6 +15,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
@@ -55,6 +56,10 @@ public final class GhostPreviewHudOverlay {
     );
 
     private static final int MAX_PROPS_CHARS = 48;
+    private static volatile ExternalHudMods externalHudMods;
+
+    private record ExternalHudMods(boolean jade, boolean wthit, boolean top) {
+    }
 
     private GhostPreviewHudOverlay() {
     }
@@ -125,7 +130,14 @@ public final class GhostPreviewHudOverlay {
             y += pillH + 4;
         }
 
-        if (!isInspectorEnabled()) {
+        ExternalHudMods mods = externalHudMods();
+        if (!GhostPreviewSupport.shouldRenderBuiltInInspector(
+                isInspectorEnabled(),
+                resolveInspectorMode(),
+                mods.jade(),
+                mods.wthit(),
+                mods.top()
+        )) {
             return;
         }
 
@@ -205,6 +217,36 @@ public final class GhostPreviewHudOverlay {
         } catch (IllegalStateException e) {
             return true;
         }
+    }
+
+    private static GhostPreviewSupport.InspectorMode resolveInspectorMode() {
+        try {
+            return GhostPreviewSupport.InspectorMode.parse(AureliaClientConfig.GHOST_PREVIEW_INSPECTOR_MODE.get());
+        } catch (IllegalStateException e) {
+            return GhostPreviewSupport.InspectorMode.AUTO;
+        }
+    }
+
+    private static ExternalHudMods externalHudMods() {
+        ExternalHudMods cached = externalHudMods;
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            ModList modList = ModList.get();
+            if (modList != null) {
+                cached = new ExternalHudMods(
+                        modList.isLoaded("jade"),
+                        modList.isLoaded("wthit"),
+                        modList.isLoaded("theoneprobe")
+                );
+                externalHudMods = cached;
+                return cached;
+            }
+        } catch (Throwable ignored) {
+            // Leave uncached until ModList is initialized
+        }
+        return new ExternalHudMods(false, false, false);
     }
 
     private static double resolveMaxDistance() {

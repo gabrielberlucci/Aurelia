@@ -18,6 +18,7 @@ public final class AureliaClientConfig {
     public static final ModConfigSpec.IntValue GHOST_PREVIEW_MAX_RENDER_BLOCKS;
     public static final ModConfigSpec.ConfigValue<String> GHOST_PREVIEW_RENDER_MODE;
     public static final ModConfigSpec.BooleanValue SHOW_GHOST_PREVIEW_INSPECTOR;
+    public static final ModConfigSpec.ConfigValue<String> GHOST_PREVIEW_INSPECTOR_MODE;
     public static final ModConfigSpec.DoubleValue GHOST_PREVIEW_INSPECTOR_MAX_DISTANCE;
     public static final ModConfigSpec.BooleanValue ALLOW_VISION_CAPTURE;
     public static final ModConfigSpec.BooleanValue SHOW_VISION_INDICATOR;
@@ -59,8 +60,12 @@ public final class AureliaClientConfig {
                 .define("ghostPreviewRenderMode", "models");
 
         SHOW_GHOST_PREVIEW_INSPECTOR = BUILDER
-                .comment("Show the top-right Crosshair Ghost Block Inspector HUD card when aiming at a ghost preview block.")
+                .comment("Show the top-right Crosshair Ghost Block Inspector HUD card when aiming at a ghost preview block (if false, disables both built-in card and Jade integration).")
                 .define("showGhostPreviewInspector", true);
+
+        GHOST_PREVIEW_INSPECTOR_MODE = BUILDER
+                .comment("Ghost Block Inspector integration mode: 'auto' (use Jade when installed, hide built-in card if WTHIT/TOP is present, else show built-in), 'always' (always show built-in card), or 'never' (disable both).")
+                .define("ghostPreviewInspectorMode", "auto");
 
         GHOST_PREVIEW_INSPECTOR_MAX_DISTANCE = BUILDER
                 .comment("Maximum raycast distance in blocks (4.0 to 64.0) for the Ghost Block Inspector HUD.")

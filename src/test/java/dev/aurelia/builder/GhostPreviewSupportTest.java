@@ -222,4 +222,63 @@ class GhostPreviewSupportTest {
         assertEquals("bad[unclosed", bad.blockId());
         assertEquals("", bad.propertiesSummary());
     }
+
+    @Test
+    void inspectorModeParsesAndDefaultsSafely() {
+        assertEquals(GhostPreviewSupport.InspectorMode.AUTO, GhostPreviewSupport.InspectorMode.parse(null));
+        assertEquals(GhostPreviewSupport.InspectorMode.AUTO, GhostPreviewSupport.InspectorMode.parse(""));
+        assertEquals(GhostPreviewSupport.InspectorMode.AUTO, GhostPreviewSupport.InspectorMode.parse("auto"));
+        assertEquals(GhostPreviewSupport.InspectorMode.AUTO, GhostPreviewSupport.InspectorMode.parse("unknown"));
+        assertEquals(GhostPreviewSupport.InspectorMode.ALWAYS, GhostPreviewSupport.InspectorMode.parse("ALWAYS"));
+        assertEquals(GhostPreviewSupport.InspectorMode.ALWAYS, GhostPreviewSupport.InspectorMode.parse(" always "));
+        assertEquals(GhostPreviewSupport.InspectorMode.NEVER, GhostPreviewSupport.InspectorMode.parse("never"));
+        assertEquals(GhostPreviewSupport.InspectorMode.NEVER, GhostPreviewSupport.InspectorMode.parse("OFF"));
+        assertEquals(GhostPreviewSupport.InspectorMode.NEVER, GhostPreviewSupport.InspectorMode.parse("none"));
+        assertEquals("auto", GhostPreviewSupport.InspectorMode.AUTO.wireName());
+        assertEquals("always", GhostPreviewSupport.InspectorMode.ALWAYS.wireName());
+        assertEquals("never", GhostPreviewSupport.InspectorMode.NEVER.wireName());
+    }
+
+    @Test
+    void inspectorDecisionMatrixCoversAutoAlwaysNeverAndExternalMods() {
+        // Master toggle false disables both built-in card and Jade injection in every mode
+        for (GhostPreviewSupport.InspectorMode mode : GhostPreviewSupport.InspectorMode.values()) {
+            assertFalse(GhostPreviewSupport.shouldRenderBuiltInInspector(false, mode, false, false, false));
+            assertFalse(GhostPreviewSupport.shouldRenderBuiltInInspector(false, mode, true, true, true));
+            assertFalse(GhostPreviewSupport.shouldInjectJadeTooltip(false, mode, true));
+            assertFalse(GhostPreviewSupport.shouldInjectJadeTooltip(false, mode, false));
+        }
+
+        // AUTO without any external HUD mod -> built-in card only
+        assertTrue(GhostPreviewSupport.shouldRenderBuiltInInspector(true, GhostPreviewSupport.InspectorMode.AUTO, false, false, false));
+        assertFalse(GhostPreviewSupport.shouldInjectJadeTooltip(true, GhostPreviewSupport.InspectorMode.AUTO, false));
+
+        // AUTO with Jade (with or without WTHIT/TOP) -> inject into Jade and hide built-in card
+        assertFalse(GhostPreviewSupport.shouldRenderBuiltInInspector(true, GhostPreviewSupport.InspectorMode.AUTO, true, false, false));
+        assertFalse(GhostPreviewSupport.shouldRenderBuiltInInspector(true, GhostPreviewSupport.InspectorMode.AUTO, true, true, false));
+        assertFalse(GhostPreviewSupport.shouldRenderBuiltInInspector(true, GhostPreviewSupport.InspectorMode.AUTO, true, false, true));
+        assertTrue(GhostPreviewSupport.shouldInjectJadeTooltip(true, GhostPreviewSupport.InspectorMode.AUTO, true));
+
+        // AUTO with WTHIT or TOP (without Jade) -> hide built-in card and do not inject Jade
+        assertFalse(GhostPreviewSupport.shouldRenderBuiltInInspector(true, GhostPreviewSupport.InspectorMode.AUTO, false, true, false));
+        assertFalse(GhostPreviewSupport.shouldRenderBuiltInInspector(true, GhostPreviewSupport.InspectorMode.AUTO, false, false, true));
+        assertFalse(GhostPreviewSupport.shouldRenderBuiltInInspector(true, GhostPreviewSupport.InspectorMode.AUTO, false, true, true));
+        assertFalse(GhostPreviewSupport.shouldInjectJadeTooltip(true, GhostPreviewSupport.InspectorMode.AUTO, false));
+
+        // Null mode defaults safely to AUTO
+        assertTrue(GhostPreviewSupport.shouldRenderBuiltInInspector(true, null, false, false, false));
+        assertFalse(GhostPreviewSupport.shouldRenderBuiltInInspector(true, null, true, false, false));
+        assertTrue(GhostPreviewSupport.shouldInjectJadeTooltip(true, null, true));
+
+        // ALWAYS -> always render built-in card and never double-inject into Jade
+        assertTrue(GhostPreviewSupport.shouldRenderBuiltInInspector(true, GhostPreviewSupport.InspectorMode.ALWAYS, false, false, false));
+        assertTrue(GhostPreviewSupport.shouldRenderBuiltInInspector(true, GhostPreviewSupport.InspectorMode.ALWAYS, true, false, false));
+        assertTrue(GhostPreviewSupport.shouldRenderBuiltInInspector(true, GhostPreviewSupport.InspectorMode.ALWAYS, false, true, true));
+        assertFalse(GhostPreviewSupport.shouldInjectJadeTooltip(true, GhostPreviewSupport.InspectorMode.ALWAYS, true));
+
+        // NEVER -> disable both built-in card and Jade injection regardless of installed mods
+        assertFalse(GhostPreviewSupport.shouldRenderBuiltInInspector(true, GhostPreviewSupport.InspectorMode.NEVER, false, false, false));
+        assertFalse(GhostPreviewSupport.shouldRenderBuiltInInspector(true, GhostPreviewSupport.InspectorMode.NEVER, true, true, true));
+        assertFalse(GhostPreviewSupport.shouldInjectJadeTooltip(true, GhostPreviewSupport.InspectorMode.NEVER, true));
+    }
 }

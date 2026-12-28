@@ -55,6 +55,63 @@ public final class GhostPreviewSupport {
         }
     }
 
+    public enum InspectorMode {
+        AUTO("auto"),
+        ALWAYS("always"),
+        NEVER("never");
+
+        private final String wireName;
+
+        InspectorMode(String wireName) {
+            this.wireName = wireName;
+        }
+
+        public String wireName() {
+            return wireName;
+        }
+
+        public static InspectorMode parse(String raw) {
+            if (raw == null || raw.isBlank()) {
+                return AUTO;
+            }
+            return switch (raw.trim().toLowerCase(Locale.ROOT)) {
+                case "always" -> ALWAYS;
+                case "never", "off", "none" -> NEVER;
+                default -> AUTO;
+            };
+        }
+    }
+
+    public static boolean shouldRenderBuiltInInspector(
+            boolean inspectorEnabled,
+            InspectorMode mode,
+            boolean jadeLoaded,
+            boolean wthitLoaded,
+            boolean topLoaded
+    ) {
+        if (!inspectorEnabled) {
+            return false;
+        }
+        InspectorMode effective = mode == null ? InspectorMode.AUTO : mode;
+        return switch (effective) {
+            case ALWAYS -> true;
+            case NEVER -> false;
+            case AUTO -> !jadeLoaded && !wthitLoaded && !topLoaded;
+        };
+    }
+
+    public static boolean shouldInjectJadeTooltip(
+            boolean inspectorEnabled,
+            InspectorMode mode,
+            boolean jadeLoaded
+    ) {
+        if (!inspectorEnabled || !jadeLoaded) {
+            return false;
+        }
+        InspectorMode effective = mode == null ? InspectorMode.AUTO : mode;
+        return effective == InspectorMode.AUTO;
+    }
+
     public enum LayerMode {
         ALL("all"),
         SINGLE("single"),

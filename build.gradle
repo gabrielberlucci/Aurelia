@@ -127,6 +127,9 @@ dependencies {
     // class so compilation never breaks on unbundled transitive dependencies (Cucumber, OctoLib,
     // BrandonsCore, CodeChickenLib). Zero runtime requirement.
 
+    // Optional client-side Jade HUD integration (strictly compileOnly; zero runtime requirement)
+    compileOnly 'maven.modrinth:jade:15.11.0+neoforge'
+
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
     testImplementation 'com.google.code.gson:gson:2.10.1'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
