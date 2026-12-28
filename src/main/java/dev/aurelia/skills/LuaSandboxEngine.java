@@ -31,6 +31,8 @@ import org.squiddev.cobalt.lib.TableLib;
 import org.squiddev.cobalt.lib.Utf8Lib;
 
 import java.io.ByteArrayInputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -482,11 +484,11 @@ public final class LuaSandboxEngine {
         }
 
         private void installSandboxedGlobals(LuaState state, LuaTable globals) throws LuaError {
-            BaseLib.add(globals);
-            TableLib.add(state, globals);
-            StringLib.add(state, globals);
-            MathLib.add(state, globals);
-            Utf8Lib.add(state, globals);
+            invokeCobaltLibAdd(BaseLib.class, state, globals, true);
+            invokeCobaltLibAdd(TableLib.class, state, globals, false);
+            invokeCobaltLibAdd(StringLib.class, state, globals, false);
+            invokeCobaltLibAdd(MathLib.class, state, globals, false);
+            invokeCobaltLibAdd(Utf8Lib.class, state, globals, false);
 
             for (String stripped : STRIPPED_GLOBALS) {
                 globals.rawset(stripped, Constants.NIL);
@@ -499,6 +501,48 @@ public final class LuaSandboxEngine {
 
             if (state.stringMetatable != null) {
                 state.stringMetatable.rawset("__metatable", ValueFactory.valueOf("protected"));
+            }
+        }
+
+        private static void invokeCobaltLibAdd(
+                Class<?> libClass,
+                LuaState state,
+                LuaTable globals,
+                boolean legacyBaseLib
+        ) throws LuaError {
+            // Supports both Cobalt 0.9.9+ (add(LuaState)) and Cobalt 0.9.3–0.9.8
+            // (BaseLib.add(LuaTable) / *Lib.add(LuaState, LuaTable)) when another mod
+            // such as CC:Tweaked upgrades the Jar-in-Jar Cobalt version at runtime.
+            try {
+                Method method;
+                Object[] args;
+                try {
+                    method = libClass.getMethod("add", LuaState.class);
+                    args = new Object[]{state};
+                } catch (NoSuchMethodException ignored) {
+                    if (legacyBaseLib) {
+                        method = libClass.getMethod("add", LuaTable.class);
+                        args = new Object[]{globals};
+                    } else {
+                        method = libClass.getMethod("add", LuaState.class, LuaTable.class);
+                        args = new Object[]{state, globals};
+                    }
+                }
+                method.invoke(null, args);
+            } catch (InvocationTargetException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof LuaError luaError) {
+                    throw luaError;
+                }
+                if (cause instanceof RuntimeException runtimeException) {
+                    throw runtimeException;
+                }
+                if (cause instanceof Error error) {
+                    throw error;
+                }
+                throw new IllegalStateException("Failed to initialize Cobalt library " + libClass.getName(), cause);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException("Incompatible Cobalt library API for " + libClass.getName(), e);
             }
         }
 
@@ -1448,8 +1492,9 @@ public final class LuaSandboxEngine {
     // --- Normalization & Parsing Helpers ---
 
     private static SkillHostBridge.TransferEndpoint parseTransferEndpoint(LuaValue val, String argName) throws LuaError {
+        String expected = argName + " (positional arg) must be 'inventory' or { x = int, y = int, z = int } — signature: host.container_transfer(from_pos, to_pos, filter, max_count)";
         if (val == null || val.isNil()) {
-            throw new LuaError(argName + " must be 'inventory' or { x, y, z }");
+            throw new LuaError(expected);
         }
         if (val.isString()) {
             String s = val.checkString().trim().toLowerCase(Locale.ROOT);
@@ -1460,12 +1505,15 @@ public final class LuaSandboxEngine {
         }
         if (val.type() == Constants.TTABLE) {
             LuaTable t = val.checkTable();
+            if (t.rawget("x").isNil() || t.rawget("y").isNil() || t.rawget("z").isNil()) {
+                throw new LuaError(expected);
+            }
             int x = t.rawget("x").checkInteger();
             int y = t.rawget("y").checkInteger();
             int z = t.rawget("z").checkInteger();
             return SkillHostBridge.TransferEndpoint.block(x, y, z);
         }
-        throw new LuaError(argName + " must be 'inventory' or { x, y, z }");
+        throw new LuaError(expected);
     }
 
     private static List<String> parseOptionalStringList(LuaValue val) throws LuaError {

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 1.6.1
+  version: 1.6.2
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Serve (or Funnel),
@@ -1815,7 +1815,10 @@ paths:
         `skill_failed` (with line number, source snippet, step-trace, and live world/capability/slot
         diagnostics), or `skill_cancelled` events on `GET /events/wait`.
         Supports all 25 Host API v2 `host.*` methods: 15 v1 methods (`log`, `chat`, `inventory_count`,
-        `storage_search`, `find_blocks`, `move_to`, `container_inspect`, `container_transfer`, `craft`,
+        `storage_search`, `find_blocks`, `move_to`, `container_inspect`,
+        `container_transfer(from_pos, to_pos, filter?, max_count?)` with positional endpoints
+        `'inventory'` or `{ x = int, y = int, z = int }`, optional `filter` table
+        `{ item_id?, from_slot?, to_slot? }`, and optional `max_count >= 1` defaulting to `64`, `craft`,
         `adapter_call`, `sleep_ticks`, `state_get`, `state_set`, `empty_array`, `abort`), 5 synchronous
         v2 methods (`inspect_block` defaulting `include_nbt=false`, `click_menu_button` 0..1024,
         `select_slot` 0..8, `drop_item`, `knowledge_recipe` limit 1..25), and 5 yielding multi-tick v2

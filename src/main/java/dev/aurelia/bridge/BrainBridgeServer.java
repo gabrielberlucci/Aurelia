@@ -22,6 +22,8 @@ import dev.aurelia.player.WorldStateSerializer;
 import dev.aurelia.safety.RescuePolicy;
 import dev.aurelia.storage.BlockInspectionSupport;
 import dev.aurelia.vision.VisionCaptureSpec;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -51,6 +53,8 @@ import java.util.function.Supplier;
  * and virtual threads.
  */
 public final class BrainBridgeServer implements AutoCloseable {
+
+    private static final Logger LOGGER = Logger.getLogger("aurelia-bridge");
 
     public static final String API_KEY_HEADER = "X-Muse-Api-Key";
     public static final int DEFAULT_WAIT_TIMEOUT_SECONDS = 25;
@@ -623,6 +627,11 @@ public final class BrainBridgeServer implements AutoCloseable {
             Thread.currentThread().interrupt();
             sendError(exchange, 503, "Request interrupted", "interrupted");
         } catch (Exception e) {
+            LOGGER.log(
+                    Level.SEVERE,
+                    "Unhandled bridge error on " + exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath(),
+                    e
+            );
             sendError(exchange, 500, "Internal bridge error", "internal_error");
         } finally {
             exchange.close();
