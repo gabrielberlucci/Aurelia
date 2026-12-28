@@ -13,13 +13,18 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -32,6 +37,22 @@ class BrainBridgeServerTest {
 
     private static final String API_KEY = "test-secret-key-123";
     private static final String TEST_UUID = "11111111-2222-3333-4444-555555555555";
+    private static final String EXPECTED_VERSION = readProjectModVersion();
+
+    private static String readProjectModVersion() {
+        Path propsPath = Path.of("gradle.properties");
+        Properties props = new Properties();
+        try (InputStream in = Files.newInputStream(propsPath)) {
+            props.load(in);
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed to read gradle.properties", e);
+        }
+        String version = props.getProperty("mod_version");
+        if (version == null || version.isBlank()) {
+            throw new IllegalStateException("mod_version missing in gradle.properties");
+        }
+        return version.trim();
+    }
 
     private HttpClient client;
     private EventQueue eventQueue;
@@ -875,7 +896,7 @@ class BrainBridgeServerTest {
         assertEquals("1.0.0", json.get("mod_version").getAsString());
         assertTrue(json.get("server_running").getAsBoolean());
         assertFalse(json.get("companion_online").getAsBoolean());
-        assertEquals("1.6.2", json.get("schema_version").getAsString());
+        assertEquals(EXPECTED_VERSION, json.get("schema_version").getAsString());
         assertEquals(server.openApiSchemaHash(), json.get("schema_hash").getAsString());
         assertEquals("/openapi.yaml", json.get("openapi_path").getAsString());
         assertEquals(64, json.get("schema_hash").getAsString().length());
@@ -913,7 +934,7 @@ class BrainBridgeServerTest {
         assertEquals("\"" + server.openApiSchemaHash() + "\"", response.headers().firstValue("ETag").orElse(null));
         assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(null));
         assertTrue(response.body().contains("openapi: 3.1.0"));
-        assertTrue(response.body().contains("version: 1.6.2"));
+        assertTrue(response.body().contains("version: " + EXPECTED_VERSION));
         assertTrue(response.body().contains("CurrentActionState:"));
         assertTrue(response.body().contains("ActionStuckEventPayload:"));
         assertTrue(response.body().contains("ContainerTransferResponse:"));
@@ -1904,7 +1925,7 @@ class BrainBridgeServerTest {
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(200, openApi.statusCode());
-        assertTrue(openApi.body().contains("version: 1.6.2"));
+        assertTrue(openApi.body().contains("version: " + EXPECTED_VERSION));
         assertTrue(openApi.body().contains("ironjetpacks"));
         assertTrue(openApi.body().contains("mekanism"));
         assertTrue(openApi.body().contains("relics"));
@@ -2184,7 +2205,7 @@ class BrainBridgeServerTest {
         );
         assertEquals(200, openApi.statusCode());
         String yaml = openApi.body();
-        assertTrue(yaml.contains("version: 1.6.2"));
+        assertTrue(yaml.contains("version: " + EXPECTED_VERSION));
         assertTrue(yaml.contains("player_view_shared"));
 
         List<String> expectedRoutes = List.of(
@@ -2399,7 +2420,7 @@ class BrainBridgeServerTest {
         JsonObject json = JsonParser.parseString(response.body()).getAsJsonObject();
         assertTrue(json.get("ok").getAsBoolean());
         assertEquals(server.openApiSchemaVersion(), json.get("schema_version").getAsString());
-        assertEquals("1.6.2", json.get("schema_version").getAsString());
+        assertEquals(EXPECTED_VERSION, json.get("schema_version").getAsString());
         assertEquals(server.openApiSchemaHash(), json.get("schema_hash").getAsString());
         assertEquals("/openapi.yaml", json.get("openapi_path").getAsString());
     }

@@ -54,8 +54,71 @@ jobs:
       - name: Validate workspace links
         run: python -I _tools/links.py
 
+  auto-release:
+    name: Auto-Bump Version & Release
+    needs: [build, links]
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      !contains(github.event.head_commit.message, 'chore(release):') &&
+      !contains(github.event.head_commit.message, '[skip ci]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compute and apply SemVer bump
+        id: bump
+        run: python -I _tools/bump_version.py
+
+      - name: Set up JDK 21
+        if: steps.bump.outputs.next_version != ''
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        if: steps.bump.outputs.next_version != ''
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build and test bumped version
+        if: steps.bump.outputs.next_version != ''
+        run: |
+          chmod +x gradlew
+          ./gradlew clean build --no-daemon
+
+      - name: Commit version bump, tag, and push
+        if: steps.bump.outputs.next_version != ''
+        env:
+          NEXT_VERSION: ${{ steps.bump.outputs.next_version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add gradle.properties src/main/resources/openapi/aurelia-openapi.yaml
+          git commit -m "chore(release): v${NEXT_VERSION} [skip ci]"
+          git tag -a "v${NEXT_VERSION}" -m "Release v${NEXT_VERSION}"
+          git push origin HEAD:main "v${NEXT_VERSION}"
+
+      - name: Publish GitHub Release
+        if: steps.bump.outputs.next_version != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.bump.outputs.next_version }}
+          files: build/libs/*.jar
+          generate_release_notes: true
+
   release:
-    name: Publish GitHub Release
+    name: Publish GitHub Release (Manual Tag)
     needs: [build, links]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
