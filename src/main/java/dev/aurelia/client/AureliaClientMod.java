@@ -51,7 +51,7 @@ public final class AureliaClientMod {
         NeoForge.EVENT_BUS.addListener(GhostPreviewHudOverlay::onClientTickPost);
         NeoForge.EVENT_BUS.addListener(this::onClientLoggingOut);
 
-        LOGGER.info("Aurelia {} client module initialized (anti-pause, skin cache, status HUD, knowledge bridge, ghost preview, player vision)", AureliaMod.MOD_VERSION);
+        LOGGER.info("Aurelia {} client module initialized (anti-pause, skin cache, status HUD, knowledge bridge, ghost preview, player vision)", AureliaMod.modVersion());
     }
 
     private void onRegisterMenuScreens(RegisterMenuScreensEvent event) {

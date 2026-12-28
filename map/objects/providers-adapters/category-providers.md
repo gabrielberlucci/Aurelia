@@ -5,7 +5,7 @@ description: Six live category interfaces/registries (Flight, SkillTree, Spell, 
 cluster: providers-adapters
 universe: live
 status: verified
-verified: 2026-12-27 (commit 694f5d5 on main)
+verified: 2026-12-28 (commit 4d2cd7a on main)
 entity: src/main/java/dev/aurelia/provider/FlightHierarchy.java
 ---
 
@@ -25,6 +25,7 @@ Coding `LocomotionController`, `CombatController`, `UnifiedStorageService`, `Tel
 - **Teleport (`TeleportProvider` + `TeleportRegistry` + `NativeTeleportProvider`):** priority-sorted, exception-isolated registry pre-loaded with `NativeTeleportProvider` (Ender Pearl, Chorus Fruit, warp items) and joined by `DraconicEvolutionAdapter` (`priority = 70`) and `WaystonesAdapter` (`priority = 50`) (`TeleportRegistry.java:21-110`, `CompanionSessionManager.java`).
 - **Storage (`StorageProvider`):** registered inside `UnifiedStorageService` with tiers `BACKPACK` (Wave 1 backpacks) and `NETWORK` (`ae2`, `refinedstorage`, `toms_storage`, `integrateddynamics`).
 - **Upgrade UI (`UpgradeUiProvider` + `UpgradeUiProvider.Registry`):** registered on `CompanionSessionManager` for proprietary upgrade screens (`DraconicEvolutionAdapter` `priority = 90`, `MekanismAdapter` `priority = 80`, `BackpacksAdapter`).
+- **Note:** Vein/area-mining (`MuseModAdapter.UltimineProvider`) lives as an optional adapter capability on `MuseModAdapter` (implemented by `FtbUltimineAdapter` and queried via `AdapterRegistry`) rather than a separate `dev.aurelia.provider` registry.
 
 Citations: `src/main/java/dev/aurelia/provider/FlightHierarchy.java`, `src/main/java/dev/aurelia/provider/SkillTreeRegistry.java`, `src/main/java/dev/aurelia/provider/SpellRegistry.java:21-100`, `src/main/java/dev/aurelia/provider/TeleportRegistry.java:21-110`
 

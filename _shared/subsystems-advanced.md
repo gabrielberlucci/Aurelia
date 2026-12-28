@@ -38,5 +38,5 @@ Detailed design for subsystems 5–7. See [decisions.md](decisions.md) for const
 * **Unified Blueprint format:** geometric primitives + palette (including modded decor queried by color/shape) + block-by-block point overrides.
 * **Schematic formats:** supports **`.nbt`**, **`.litematic`**, and **`.schem`** (local folder or upload by Muse).
 * **Bill of Materials (BOM) & Palette Remapping:** cross-referenced against Inventory + Backpack → Storage Network → Base Chest Map (see [subsystems-core.md](subsystems-core.md)).
-* **Preview & Confirmation:** client **3D Ghost Preview** + explicit player confirmation before placement.
-* **Survival Placement:** enforces reach, Flight Hierarchy/scaffolding, exact `BlockState`, and **anti-crash checkpoints** written to disk at each progress milestone.
+* **Preview & Confirmation:** client **3D Block-Model Ghost Preview** (real translucent vanilla/modded `BakedModel` rendering with exact orientation or legacy `boxes` mode, Crosshair Ghost Block Inspector HUD with optional **Jade** integration via `ghostPreviewInspectorMode`, and per-player Y-layer slicing via `/aurelia build preview layer|mode` and unbound keybinds) + explicit player confirmation before placement.
+* **Survival Placement:** enforces reach, Flight Hierarchy/scaffolding, exact `BlockState` (plus `BlockItem.updateCustomBlockEntityTag`, isolated `setPlacedBy`, and neighbor notifications for modded `BlockEntity` blocks), and **anti-crash checkpoints** written to disk at each progress milestone.

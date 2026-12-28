@@ -1,11 +1,11 @@
 ---
 type: object
 title: WorldMemoryStore
-description: Per-world atomic JSON spatial memory (base center, waypoints, indexed chests, death history, notes, skill_state)
+description: Per-world atomic JSON spatial memory (base center, waypoints, indexed chests, death history, notes, skill_state, storage_terminals)
 cluster: storage-memory
 universe: live
 status: verified
-verified: 2026-12-26 (commit 15f4b69 on main)
+verified: 2026-12-28 (commit 4d2cd7a on main)
 entity: src/main/java/dev/aurelia/memory/WorldMemoryStore.java
 ---
 
@@ -19,11 +19,11 @@ Separating per-world memory from global identity (`config/muse_identity.json`) k
 
 ## Shape
 
-- Persists 6 sections (`SCHEMA_VERSION = 1`) with hard bounds: `base_center`, `waypoints` (`MAX_WAYPOINTS = 256`), `chests` (`MAX_CHESTS = 1024`), `death_history` (`MAX_DEATH_HISTORY = 20`), `notes` (`MAX_NOTES = 200`), and `skill_state` (`MAX_SKILL_STATE_ENTRIES = 256`, `MAX_SKILL_STATE_VALUE_BYTES = 16384`, scoped `skill_id -> key -> JSON value`).
-- Recovers from empty/corrupt JSON by backing up the corrupt file and starting clean; batches writes via `dirty` flag + `flushIfDirty()` (`WorldMemoryStore.java:68-107`).
-- Exposed via `GET /memory/world` and `POST /memory/world` (`CompanionSessionManager.java:790-870`).
+- Persists 7 sections (`SCHEMA_VERSION = 1`) with hard bounds: `base_center`, `waypoints` (`MAX_WAYPOINTS = 256`), `chests` (`MAX_CHESTS = 1024`), `death_history` (`MAX_DEATH_HISTORY = 20`), `notes` (`MAX_NOTES = 200`), `skill_state` (`MAX_SKILL_STATE_ENTRIES = 256`, `MAX_SKILL_STATE_VALUE_BYTES = 16384`, scoped `skill_id -> key -> JSON value`), and `storage_terminals` (`MAX_STORAGE_TERMINALS = 64`).
+- Recovers from empty/corrupt JSON by backing up the corrupt file and starting clean; batches writes via `dirty` flag + `flushIfDirty()` (`WorldMemoryStore.java:68-115`).
+- Exposed via `GET /memory/world` and `POST /memory/world` (`CompanionSessionManager.java`).
 
-Citations: `src/main/java/dev/aurelia/memory/WorldMemoryStore.java:34-109`, `src/main/java/dev/aurelia/player/CompanionSessionManager.java:202-211`
+Citations: `src/main/java/dev/aurelia/memory/WorldMemoryStore.java:36-115`
 
 ## Connected to
 

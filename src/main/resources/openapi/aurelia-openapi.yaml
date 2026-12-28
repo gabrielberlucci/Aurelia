@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 1.6.0
+  version: 1.6.1
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Serve (or Funnel),
@@ -37,10 +37,13 @@ info:
     blueprint placement, and Phase 5 (m24) Lua Skill Host API v2 expanding the Cobalt
     sandbox to 25 host.* bindings (inspect_block, click_menu_button, select_slot, drop_item,
     knowledge_recipe, place_block, mine_block, interact_block, use_item, and safety-gated
-    build_blueprint with [skills].directBlueprintMaxBlocks default 64), and Phase 5 (m25)
+    build_blueprint with [skills].directBlueprintMaxBlocks default 64), v1.5.1 powder snow
+    escape reflex, v1.5.2 permission-level-0 player command execution (POST /action/command)
+    and dynamic Brigadier command listing (GET /action/commands), Phase 5 (m25)
     3D block-model Ghost Preview rendering with chunk-local blockstate palettes,
     top-right Crosshair Ghost Block Inspector HUD, and per-player Y-layer slicing
-    (/aurelia build preview layer|mode and optional unbound client keybinds).
+    (/aurelia build preview layer|mode and optional unbound client keybinds), and v1.6.1
+    optional Jade Ghost Preview tooltip integration (ghostPreviewInspectorMode: auto|always|never).
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -155,10 +158,12 @@ paths:
       operationId: listAdapters
       summary: List registered optional mod adapters
       description: >
-        Returns all registered MuseModAdapter entries (ftbteams, ftbchunks, curios, sophisticatedbackpacks,
-        travelersbackpack, tombstone, corpse, waystones, ftbquests, apotheosis, ae2, refinedstorage,
-        toms_storage, integrateddynamics, irons_spellbooks, ars_nouveau), target NeoForge mod IDs,
-        mod loaded state, active status, capabilities, and isolated initialization errors if any.
+        Returns all 21 registered MuseModAdapter entries (ftbteams, ftbchunks, curios,
+        sophisticatedbackpacks, travelersbackpack, tombstone, corpse, waystones, ftbquests,
+        ftbultimine, apotheosis, ae2, refinedstorage, toms_storage, integrateddynamics,
+        irons_spellbooks, ars_nouveau, ironjetpacks, mekanism, relics, draconicevolution),
+        target NeoForge mod IDs, mod loaded state, active status, capabilities, and isolated
+        initialization errors if any.
       responses:
         "200":
           description: Current adapter registry status.
@@ -782,36 +787,53 @@ paths:
           $ref: "#/components/responses/ServiceUnavailable"
   /action/command:
     post:
+      operationId: actionCommand
       summary: Execute a player command as the companion (permission level 0)
-      description: Executes a single-line command via the live Brigadier dispatcher as the synthetic player with permission level 0 and returns captured output messages.
+      description: >
+        Executes a single-line command (<= 256 characters, optional leading slash) via the live
+        Brigadier dispatcher as the synthetic player with permission level 0 and returns captured
+        output messages plus updated companion coordinates.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [command]
-              properties:
-                command:
-                  type: string
-                  maxLength: 256
-                  example: /spawn
+              $ref: "#/components/schemas/CommandActionRequest"
       responses:
         "200":
-          description: Command executed
+          description: Command executed and output captured.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandActionResponse"
         "400":
-          description: Invalid command
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "409":
-          description: Companion offline
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /action/commands:
     get:
+      operationId: listCommands
       summary: List commands available to the companion (permission level 0)
-      description: Dynamically lists all commands and smart usage strings from the live Brigadier dispatcher that the companion can execute at permission level 0.
+      description: >
+        Dynamically lists all root commands and smart usage strings from the live Brigadier
+        dispatcher that the companion can execute at permission level 0, with no hardcoded mod lists.
       responses:
         "200":
-          description: List of available commands
+          description: Available permission-level-0 commands.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "409":
-          description: Companion offline
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /action/teleport:
     post:
       operationId: actionTeleport
@@ -2017,9 +2039,10 @@ paths:
         Validates SafetyGuard foreign FTB Chunks claims across the entire blueprint footprint,
         broadcasts optional chunked S2C GhostPreviewPayload (with chunk-local blockstate palettes
         for real translucent 3D vanilla/modded block-model rendering, top-right Crosshair Inspector
-        HUD, and per-player Y-layer slicing via /aurelia build preview layer|mode) to Aurelia
-        clients, and issues a ConfirmationManager prompt unless /aurelia trust is active or
-        requirePreviewConfirmation is false.
+        HUD or optional Jade tooltip integration via ghostPreviewInspectorMode, and per-player
+        Y-layer slicing via /aurelia build preview layer|mode) to Aurelia clients, and issues a
+        ConfirmationManager prompt unless /aurelia trust is active or requirePreviewConfirmation
+        is false.
       requestBody:
         required: false
         content:
@@ -5142,3 +5165,85 @@ components:
           type: string
         image_base64:
           type: string
+    CommandActionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - command
+      properties:
+        command:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Single-line command to execute at permission level 0 (optional leading `/`).
+          example: /spawn
+    CommandActionResponse:
+      type: object
+      required:
+        - ok
+        - command
+        - permission_level
+        - output
+        - dimension
+        - x
+        - y
+        - z
+      properties:
+        ok:
+          type: boolean
+        command:
+          type: string
+          example: /spawn
+        permission_level:
+          type: integer
+          example: 0
+        output:
+          type: array
+          items:
+            type: string
+          description: Captured system messages returned by the executed command.
+        dimension:
+          type: string
+          example: minecraft:overworld
+        x:
+          type: number
+          format: double
+        y:
+          type: number
+          format: double
+        z:
+          type: number
+          format: double
+    CommandEntry:
+      type: object
+      required:
+        - name
+        - usage
+      properties:
+        name:
+          type: string
+          example: /home
+        usage:
+          type: array
+          items:
+            type: string
+          description: Brigadier smart usage strings available to permission level 0.
+    CommandListResponse:
+      type: object
+      required:
+        - ok
+        - permission_level
+        - count
+        - commands
+      properties:
+        ok:
+          type: boolean
+        permission_level:
+          type: integer
+          example: 0
+        count:
+          type: integer
+        commands:
+          type: array
+          items:
+            $ref: "#/components/schemas/CommandEntry"

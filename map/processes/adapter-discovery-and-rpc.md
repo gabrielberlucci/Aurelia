@@ -1,9 +1,9 @@
 ---
 type: process
 title: Adapter Discovery, Provider Wiring, and RPC
-description: Reflectively loads ModList-present Wave 1 adapters at server start, binds category providers, and dispatches isolated RPCs
+description: Reflectively loads all 21 ModList-present Wave 1 & Wave 2 adapters at server start, binds category providers, and dispatches isolated RPCs
 status: verified
-verified: 2026-12-26 (commit e23f917 on main)
+verified: 2026-12-28 (commit 4d2cd7a on main)
 consumes: [../objects/core/aurelia-mod.md, ../objects/providers-adapters/adapter-registry.md, ../objects/companion/session-manager.md]
 produces: [../objects/providers-adapters/category-providers.md, ../objects/storage-memory/unified-storage-service.md]
 ---
@@ -14,7 +14,7 @@ Discovers installed third-party mods safely at server startup, wires their categ
 
 ## Input -> Movement -> Output
 
-`AureliaMod.onServerStarted` runs `adapterRegistry.registerBuiltins()` followed by `adapterRegistry.bindProviders(sessionManager.providerContext())`. For each of the 8 built-in adapters, `AdapterRegistry` checks `ModList.get().isLoaded(modId)` first and only reflectively loads the adapter class when present; loaded `ProviderAware` adapters register themselves into `UnifiedStorageService`, `UpgradeUiProvider.Registry`, or `TeleportRegistry`, and bind `WorldMemoryStore`/`ActionRunner`. At runtime, `GET /adapters/list` reports presence/status and `POST /adapters/call` routes actions to the adapter's `call(...)` method on the server thread inside a catch-all guard.
+`AureliaMod.onServerStarted` runs `adapterRegistry.registerBuiltins()` followed by `adapterRegistry.bindProviders(sessionManager.providerContext())`. For each of the 21 built-in adapters (11 Wave 1 + 10 Wave 2), `AdapterRegistry` checks `ModList.get().isLoaded(modId)` first and only reflectively loads the adapter class when present; loaded `ProviderAware` adapters register themselves into `UnifiedStorageService`, `UpgradeUiProvider.Registry`, `TeleportRegistry`, `SpellRegistry`, `FlightHierarchy`, or `SkillTreeRegistry`, and bind `WorldMemoryStore`/`ActionRunner`/`SafetyGuard`. At runtime, `GET /adapters/list` reports presence/status and `POST /adapters/call` routes actions to the adapter's `call(...)` method on the server thread inside a catch-all guard.
 
 ## Why this shape
 
@@ -22,10 +22,10 @@ Avoids `NoClassDefFoundError` when optional mods are absent from a user's pack a
 
 ## Steps
 
-1. `AureliaMod.onServerStarted` calls `adapterRegistry.registerBuiltins()`, evaluating `ModList.isLoaded` for `ftbteams`, `ftbchunks`, `curios`, `sophisticatedbackpacks`, `travelersbackpack`, `tombstone`, `corpse`, and `waystones` (`src/main/java/dev/aurelia/AureliaMod.java:107`, `src/main/java/dev/aurelia/adapter/AdapterRegistry.java:56-160`).
-2. After `CompanionSessionManager` is created, `adapterRegistry.bindProviders(sessionManager.providerContext())` passes `ProviderContext` to every `ProviderAware` adapter (`src/main/java/dev/aurelia/AureliaMod.java:132`, `src/main/java/dev/aurelia/player/CompanionSessionManager.java:226-236`).
-3. `BackpacksAdapter` registers into `storageService` + `upgradeUiRegistry`; `TravelersBackpackAdapter` registers into `storageService`; `WaystonesAdapter` registers into `teleportRegistry`; `GraveAdapter`/`CorpseAdapter` bind `worldMemoryStore` and `actionRunner`.
-4. Runtime `POST /adapters/call` flows through `BrainBridgeServer` -> `CompanionSessionManager.callAdapter` -> `AdapterRegistry` exception-isolated `MuseModAdapter.call(...)` (`src/main/java/dev/aurelia/player/CompanionSessionManager.java:706-717`, `src/main/java/dev/aurelia/adapter/MuseModAdapter.java:63-70`).
+1. `AureliaMod.onServerStarted` calls `adapterRegistry.registerBuiltins()`, evaluating `ModList.isLoaded` for 11 Wave 1 adapters (`ftbteams`, `ftbchunks`, `curios`, `sophisticatedbackpacks`, `travelersbackpack`, `tombstone`, `corpse`, `waystones`, `ftbquests`, `ftbultimine`, `apotheosis`) and 10 Wave 2 adapters (`ae2`, `refinedstorage`, `toms_storage`, `integrateddynamics`, `irons_spellbooks`, `ars_nouveau`, `ironjetpacks`, `mekanism`, `relics`, `draconicevolution`) (`src/main/java/dev/aurelia/AureliaMod.java:121`, `src/main/java/dev/aurelia/adapter/AdapterRegistry.java:70-215`).
+2. After `CompanionSessionManager` is created, `adapterRegistry.bindProviders(sessionManager.providerContext())` passes `ProviderContext` to every `ProviderAware` adapter (`src/main/java/dev/aurelia/AureliaMod.java:181`, `src/main/java/dev/aurelia/player/CompanionSessionManager.java:696-713`).
+3. Wave 1 adapters wire `storageService`, `upgradeUiRegistry`, `teleportRegistry`, `worldMemoryStore`, `actionRunner`, `safetyGuard`, and `UltimineProvider`; Wave 2 adapters wire `NETWORK` storage providers (`ae2`, `refinedstorage`, `toms_storage`, `integrateddynamics`), `SpellRegistry` (`irons_spellbooks`, `ars_nouveau`), `FlightHierarchy` (`mekanism`, `ironjetpacks`), `SkillTreeRegistry` (`relics`), and `UpgradeUiProvider`/`TeleportRegistry` (`mekanism`, `draconicevolution`).
+4. Runtime `POST /adapters/call` flows through `BrainBridgeServer` -> `CompanionSessionManager.callAdapter` -> `AdapterRegistry` exception-isolated `MuseModAdapter.call(...)` (`src/main/java/dev/aurelia/player/CompanionSessionManager.java:1888-1900`, `src/main/java/dev/aurelia/adapter/MuseModAdapter.java:70-80`).
 
 ## If you change this
 
@@ -41,5 +41,5 @@ Avoids `NoClassDefFoundError` when optional mods are absent from a user's pack a
 
 ## See
 
-- Objects: [AdapterRegistry and MuseModAdapter](../objects/providers-adapters/adapter-registry.md), [Category Providers](../objects/providers-adapters/category-providers.md), [FTB Adapters](../objects/providers-adapters/ftb-adapters.md), [Backpacks and Curios](../objects/providers-adapters/backpacks-and-curios.md), [Graves and Waystones](../objects/providers-adapters/graves-and-waystones.md)
+- Objects: [AdapterRegistry and MuseModAdapter](../objects/providers-adapters/adapter-registry.md), [Category Providers](../objects/providers-adapters/category-providers.md), [FTB Adapters](../objects/providers-adapters/ftb-adapters.md), [Backpacks and Curios](../objects/providers-adapters/backpacks-and-curios.md), [Graves and Waystones](../objects/providers-adapters/graves-and-waystones.md), [Wave 2 Storage and Magic](../objects/providers-adapters/wave2-storage-and-magic.md), [Wave 2 Tech and Endgame](../objects/providers-adapters/wave2-tech-and-endgame.md)
 - Source: [AdapterRegistry.java](../../src/main/java/dev/aurelia/adapter/AdapterRegistry.java), [MuseModAdapter.java](../../src/main/java/dev/aurelia/adapter/MuseModAdapter.java)

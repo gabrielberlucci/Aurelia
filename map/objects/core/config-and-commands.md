@@ -5,7 +5,7 @@ description: NeoForge common/client TOML configs and the /aurelia Brigadier comm
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-28 (commit 78ce516 on main)
+verified: 2026-12-28 (commit 4d2cd7a on main)
 entity: src/main/java/dev/aurelia/config/AureliaConfig.java
 ---
 
@@ -21,9 +21,9 @@ All engine thresholds are read via clamped resolver suppliers (`AureliaConfig::r
 
 - `AureliaConfig` defines 12 TOML sections (`bridge`, `autonomy` including `idleSnapshotSeconds`/`snapshotCooldownSeconds`/`maxOpportunities`, `player`, `coop`, `safety`, `locomotion`, `survival`, `knowledge`, `skills` including `directBlueprintMaxBlocks`, `builder`, `adapters`, and `vision`) in `aurelia-common.toml`.
 - `AureliaClientConfig` defines client-only toggles (`antiPause`, HUD/overhead status display, `showGhostPreview`, `ghostPreviewOpacity`, `ghostPreviewMaxRenderBlocks`, `ghostPreviewRenderMode`, `showGhostPreviewInspector`, `ghostPreviewInspectorMode` (`"auto" | "always" | "never"`), `ghostPreviewInspectorMaxDistance`, `allowVisionCapture`, `showVisionIndicator`, `visionHotkeyFormat`, `visionHotkeyMaxWidth`, `visionHotkeyMaxHeight`) registered by `AureliaClientMod`.
-- `AureliaCommands` registers `/aurelia status | vision [status|enable|disable] | knowledge [status|rebuild] | skills [list|status|stop] | build <status|preview <clear|layer <all|single|upto|up|down> [y]|mode <models|boxes>>|pause|resume [build_id]|cancel> | autonomy <mode|snapshot> | trust [on|off|status] | confirm [id] | deny [id] | join | leave | tp | unstuck`.
+- `AureliaCommands` registers `/aurelia status | vision [status|enable|disable] | knowledge [status|rebuild] | skills [list|status|stop] | build <status|preview <clear|layer <all|single|upto|up|down> [y]|mode <models|boxes>>|pause|resume [build_id]|cancel> | autonomy <mode|snapshot> | trust [on|off|status] | confirm [id] | deny [id] | join | leave | tp | unstuck | respawn`.
 
-Citations: `src/main/java/dev/aurelia/config/AureliaConfig.java:18-262`, `src/main/java/dev/aurelia/config/AureliaClientConfig.java:1-41`, `src/main/java/dev/aurelia/command/AureliaCommands.java:25-160`
+Citations: `src/main/java/dev/aurelia/config/AureliaConfig.java:30-355`, `src/main/java/dev/aurelia/config/AureliaClientConfig.java:10-98`, `src/main/java/dev/aurelia/command/AureliaCommands.java:60-198`
 
 ## Connected to
 

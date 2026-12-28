@@ -176,6 +176,33 @@ class BrainBridgeServerTest {
             }
 
             @Override
+            public Map<String, Object> commandAction(BridgeState.CommandActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "command", "/" + request.command(),
+                        "permission_level", 0,
+                        "output", List.of("Teleported to spawn"),
+                        "dimension", "minecraft:overworld",
+                        "x", 0.0,
+                        "y", 64.0,
+                        "z", 0.0
+                );
+            }
+
+            @Override
+            public Map<String, Object> listCommands() {
+                return Map.of(
+                        "ok", true,
+                        "permission_level", 0,
+                        "count", 2,
+                        "commands", List.of(
+                                Map.of("name", "/help", "usage", List.of("[<command>]")),
+                                Map.of("name", "/spawn", "usage", List.of())
+                        )
+                );
+            }
+
+            @Override
             public WorldStateSerializer.WorldStateData readWorldState() {
                 WorldStateSerializer.CompanionStateData companion = state.isCompanionOnline()
                         ? new WorldStateSerializer.CompanionStateData(
@@ -848,7 +875,7 @@ class BrainBridgeServerTest {
         assertEquals("1.0.0", json.get("mod_version").getAsString());
         assertTrue(json.get("server_running").getAsBoolean());
         assertFalse(json.get("companion_online").getAsBoolean());
-        assertEquals("1.6.0", json.get("schema_version").getAsString());
+        assertEquals("1.6.1", json.get("schema_version").getAsString());
         assertEquals(server.openApiSchemaHash(), json.get("schema_hash").getAsString());
         assertEquals("/openapi.yaml", json.get("openapi_path").getAsString());
         assertEquals(64, json.get("schema_hash").getAsString().length());
@@ -886,7 +913,7 @@ class BrainBridgeServerTest {
         assertEquals("\"" + server.openApiSchemaHash() + "\"", response.headers().firstValue("ETag").orElse(null));
         assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(null));
         assertTrue(response.body().contains("openapi: 3.1.0"));
-        assertTrue(response.body().contains("version: 1.6.0"));
+        assertTrue(response.body().contains("version: 1.6.1"));
         assertTrue(response.body().contains("CurrentActionState:"));
         assertTrue(response.body().contains("ActionStuckEventPayload:"));
         assertTrue(response.body().contains("ContainerTransferResponse:"));
@@ -1877,7 +1904,7 @@ class BrainBridgeServerTest {
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(200, openApi.statusCode());
-        assertTrue(openApi.body().contains("version: 1.6.0"));
+        assertTrue(openApi.body().contains("version: 1.6.1"));
         assertTrue(openApi.body().contains("ironjetpacks"));
         assertTrue(openApi.body().contains("mekanism"));
         assertTrue(openApi.body().contains("relics"));
@@ -2157,7 +2184,7 @@ class BrainBridgeServerTest {
         );
         assertEquals(200, openApi.statusCode());
         String yaml = openApi.body();
-        assertTrue(yaml.contains("version: 1.6.0"));
+        assertTrue(yaml.contains("version: 1.6.1"));
         assertTrue(yaml.contains("player_view_shared"));
 
         List<String> expectedRoutes = List.of(
@@ -2372,7 +2399,7 @@ class BrainBridgeServerTest {
         JsonObject json = JsonParser.parseString(response.body()).getAsJsonObject();
         assertTrue(json.get("ok").getAsBoolean());
         assertEquals(server.openApiSchemaVersion(), json.get("schema_version").getAsString());
-        assertEquals("1.6.0", json.get("schema_version").getAsString());
+        assertEquals("1.6.1", json.get("schema_version").getAsString());
         assertEquals(server.openApiSchemaHash(), json.get("schema_hash").getAsString());
         assertEquals("/openapi.yaml", json.get("openapi_path").getAsString());
     }
@@ -2541,7 +2568,23 @@ class BrainBridgeServerTest {
                 java.nio.file.Path.of("src/main/resources/openapi/aurelia-openapi.yaml"),
                 java.nio.charset.StandardCharsets.UTF_8
         );
+        String apiContract = java.nio.file.Files.readString(
+                java.nio.file.Path.of("_shared/api-contract.md"),
+                java.nio.charset.StandardCharsets.UTF_8
+        );
+        String gradleProps = java.nio.file.Files.readString(
+                java.nio.file.Path.of("gradle.properties"),
+                java.nio.charset.StandardCharsets.UTF_8
+        );
 
+        // 1. OpenAPI info.version must match gradle.properties mod_version
+        java.util.regex.Matcher verMatcher = java.util.regex.Pattern.compile("(?m)^mod_version=(.+)$").matcher(gradleProps);
+        assertTrue(verMatcher.find(), "Missing mod_version in gradle.properties");
+        String modVersion = verMatcher.group(1).trim();
+        assertEquals(modVersion, server.openApiSchemaVersion(),
+                "aurelia-openapi.yaml info.version must match gradle.properties mod_version");
+
+        // 2. Every BrainBridgeServer path must be documented in both aurelia-openapi.yaml and _shared/api-contract.md
         java.util.Set<String> routes = new java.util.TreeSet<>();
         routes.add("/health");
         java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("case\\s+\"(/[^\\\"]+)\"\\s*->").matcher(source);
@@ -2549,14 +2592,97 @@ class BrainBridgeServerTest {
             routes.add(matcher.group(1));
         }
 
-        assertTrue(routes.size() >= 45, "Expected BrainBridgeServer to expose >= 45 routes, found " + routes.size());
-        List<String> missing = new ArrayList<>();
+        assertTrue(routes.size() >= 60, "Expected BrainBridgeServer to expose >= 60 paths, found " + routes.size());
+        List<String> missingOpenApi = new ArrayList<>();
+        List<String> missingContract = new ArrayList<>();
         for (String route : routes) {
             if (!openApi.contains("\n  " + route + ":") && !openApi.contains("\r\n  " + route + ":")) {
-                missing.add(route);
+                missingOpenApi.add(route);
+            }
+            if (!apiContract.contains(" " + route)) {
+                missingContract.add(route);
             }
         }
-        assertTrue(missing.isEmpty(), "Routes missing from aurelia-openapi.yaml: " + missing);
+        assertTrue(missingOpenApi.isEmpty(), "Routes missing from aurelia-openapi.yaml: " + missingOpenApi);
+        assertTrue(missingContract.isEmpty(), "Routes missing from _shared/api-contract.md: " + missingContract);
+
+        // 3. Every operation in aurelia-openapi.yaml paths must declare an operationId
+        int pathsStart = openApi.indexOf("\npaths:");
+        int componentsStart = openApi.indexOf("\ncomponents:");
+        assertTrue(pathsStart >= 0 && componentsStart > pathsStart, "Missing paths/components sections in aurelia-openapi.yaml");
+        String pathsSection = openApi.substring(pathsStart, componentsStart);
+        List<String> missingOpId = new ArrayList<>();
+        String currentPath = null;
+        String currentMethod = null;
+        boolean hasOpId = true;
+        for (String line : pathsSection.split("\\r?\\n")) {
+            if (line.matches("^  /[^:]+:$")) {
+                if (currentMethod != null && !hasOpId) {
+                    missingOpId.add(currentMethod + " " + currentPath);
+                }
+                currentPath = line.trim().replace(":", "");
+                currentMethod = null;
+                hasOpId = true;
+            } else if (line.matches("^    (get|post|patch|put|delete):$")) {
+                if (currentMethod != null && !hasOpId) {
+                    missingOpId.add(currentMethod + " " + currentPath);
+                }
+                currentMethod = line.trim().replace(":", "").toUpperCase(java.util.Locale.ROOT);
+                hasOpId = false;
+            } else if (line.matches("^      operationId:\\s+\\S+.*$")) {
+                hasOpId = true;
+            }
+        }
+        if (currentMethod != null && !hasOpId) {
+            missingOpId.add(currentMethod + " " + currentPath);
+        }
+        assertTrue(missingOpId.isEmpty(), "OpenAPI operations missing operationId: " + missingOpId);
+    }
+
+    @Test
+    void playerCommandRoutesValidateAndReturnStructuredPayloads() throws Exception {
+        HttpResponse<String> cmdOk = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/command"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"command\":\"/spawn\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, cmdOk.statusCode());
+        JsonObject cmdJson = JsonParser.parseString(cmdOk.body()).getAsJsonObject();
+        assertTrue(cmdJson.get("ok").getAsBoolean());
+        assertEquals("/spawn", cmdJson.get("command").getAsString());
+        assertEquals(0, cmdJson.get("permission_level").getAsInt());
+
+        HttpResponse<String> cmdEmpty = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/command"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"command\":\"/\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, cmdEmpty.statusCode());
+
+        HttpResponse<String> cmdMultiline = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/command"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"command\":\"spawn\\nhelp\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, cmdMultiline.statusCode());
+
+        HttpResponse<String> listOk = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/commands"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, listOk.statusCode());
+        JsonObject listJson = JsonParser.parseString(listOk.body()).getAsJsonObject();
+        assertTrue(listJson.get("ok").getAsBoolean());
+        assertEquals(2, listJson.get("count").getAsInt());
     }
 
     @Test

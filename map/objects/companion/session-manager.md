@@ -5,7 +5,7 @@ description: Central orchestrator owning the synthetic player lifecycle, 20 TPS 
 cluster: companion
 universe: live
 status: verified
-verified: 2026-12-26 (commit 6c3cf20 on main)
+verified: 2026-12-28 (commit 4d2cd7a on main)
 entity: src/main/java/dev/aurelia/player/CompanionSessionManager.java
 ---
 
@@ -19,15 +19,15 @@ Consolidating subsystem instantiation and tick ordering in one per-server coordi
 
 ## Shape
 
-- Constructs and owns `CompanionCoopHandler`, `ConfirmationManager`, `SafetyGuard`, `FlightHierarchy`, `SpellRegistry`, `TeleportRegistry` (with `NativeTeleportProvider`), `LocomotionController`, `ActionRunner`, `SurvivalReflexController`, `CombatController`, `WorldMemoryStore`, `UnifiedStorageService`, `UpgradeUiProvider.Registry`, `AutonomyIdleTracker`, `OpportunitySnapshotBuilder`, and `SkillStore` (`config/aurelia/skills/`).
-- Exposes `providerContext()` for `AdapterRegistry.bindProviders(...)` (`CompanionSessionManager.java:226-236`).
-- Drives lifecycle (`join`, `leave`, `onServerTick`, `onRealPlayerLoggedIn`, `onRealPlayerChat`, `onEntityInteract`, `onLivingDamage`, `onLivingDeath`), `/aurelia tp`/`unstuck` (`SafeSpotFinder`), `captureWorldState`, and all action/storage/memory/adapter/skill (`saveSkill`, `listSkills`, `runSkill`, `stopActiveSkill`) entrypoints.
+- Constructs and owns `CompanionCoopHandler`, `ConfirmationManager`, `SafetyGuard`, `FlightHierarchy`, `SpellRegistry`, `TeleportRegistry` (with `NativeTeleportProvider`), `SkillTreeRegistry`, `LocomotionController`, `ActionRunner`, `SurvivalReflexController`, `CombatController`, `WorldMemoryStore`, `UnifiedStorageService`, `UpgradeUiProvider.Registry`, `AutonomyIdleTracker`, `OpportunitySnapshotBuilder`, `SkillStore` (`config/aurelia/skills/`), `BlueprintManager` (`config/aurelia/schematics/`), and `VisionCaptureCoordinator`.
+- Exposes `providerContext()` for `AdapterRegistry.bindProviders(...)` (`CompanionSessionManager.java:696-713`).
+- Drives lifecycle (`join`, `leave`, `onServerTick` with configurable `autoRespawn` / `awaiting_respawn`, vision expiry pruning, and partner-mode `OpportunitySnapshot` emission, `onRealPlayerLoggedIn`, `onRealPlayerLoggedOut`, `onRealPlayerChat`, `onEntityInteract`, `onLivingDamage`, `onLivingDeath`), `/aurelia tp`/`unstuck`/`respawn` (`SafeSpotFinder`), `captureWorldState`, `commandAction`/`listCommands` (permission-level-0 Brigadier execution & dynamic discovery), `sendBuildPreviewViewOptions` (per-player ghost preview layer/mode), and all action/storage/block-inspection/memory/adapter/quest/skill/build/vision entrypoints.
 
-Citations: `src/main/java/dev/aurelia/player/CompanionSessionManager.java:98-237`, `src/main/java/dev/aurelia/player/CompanionSessionManager.java:412-465`, `src/main/java/dev/aurelia/player/CompanionSessionManager.java:1660-1739`
+Citations: `src/main/java/dev/aurelia/player/CompanionSessionManager.java:696-713`, `src/main/java/dev/aurelia/player/CompanionSessionManager.java:740-975`, `src/main/java/dev/aurelia/player/CompanionSessionManager.java:2450-2765`
 
 ## Connected to
 
-- **owns:** [SyntheticPlayer and Net](synthetic-player-and-net.md), [Co-op and Inventory UI](coop-and-inventory-ui.md), [ActionRunner](../engine/action-runner-and-actions.md), [Locomotion](../engine/locomotion-and-scanner.md), [Combat](../engine/combat-and-gear.md), [Survival](../engine/survival-reflexes.md), [SafetyGuard](../engine/safety-guard.md), [WorldMemoryStore](../storage-memory/world-memory-store.md), [UnifiedStorageService](../storage-memory/unified-storage-service.md), [Providers](../providers-adapters/category-providers.md)
+- **owns:** [SyntheticPlayer and Net](synthetic-player-and-net.md), [Co-op and Inventory UI](coop-and-inventory-ui.md), [Player Framebuffer Vision](player-vision.md), [ActionRunner](../engine/action-runner-and-actions.md), [Locomotion](../engine/locomotion-and-scanner.md), [Combat](../engine/combat-and-gear.md), [Survival](../engine/survival-reflexes.md), [SafetyGuard](../engine/safety-guard.md), [Lua Skill Runtime](../engine/lua-skill-runtime.md), [Blueprint Builder](../engine/blueprint-builder.md), [WorldMemoryStore](../storage-memory/world-memory-store.md), [UnifiedStorageService](../storage-memory/unified-storage-service.md), [Providers](../providers-adapters/category-providers.md)
 - **owned-by:** [AureliaMod](../core/aurelia-mod.md)
 - **joins:** [IdentityStore](identity-store.md), [BridgeState and EventQueue](../core/bridge-state-and-events.md), [AdapterRegistry](../providers-adapters/adapter-registry.md), `WorldStateSerializer`
 - **looks-like-but-is-not:** [AureliaMod](../core/aurelia-mod.md) (mod entrypoint that lives across server restarts; `CompanionSessionManager` is recreated per `ServerStartedEvent`)
@@ -42,7 +42,7 @@ Citations: `src/main/java/dev/aurelia/player/CompanionSessionManager.java:98-237
 | Surface | Role |
 |---|---|
 | `AureliaMod` | forwards NeoForge events and `WorldOperations` calls |
-| `AureliaCommands` | calls `join`, `leave`, `teleportTo`, `unstuck`, `resolveConfirmation` |
+| `AureliaCommands` | calls `join`, `leave`, `teleportTo`, `unstuck`, `respawnAction`, `resolveConfirmation`, `sendBuildPreviewViewOptions`, `build*`, `skills*`, `vision*` |
 
 ## See
 

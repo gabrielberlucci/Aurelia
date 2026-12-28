@@ -53,24 +53,27 @@ import java.util.concurrent.CompletableFuture;
 public final class AureliaMod {
 
     public static final String MOD_ID = "aurelia";
-    public static final String MOD_VERSION = "1.0.0";
     public static final String IDENTITY_FILE_NAME = "muse_identity.json";
     private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
+    private static volatile String modVersion = "unknown";
     private static volatile BridgeState activeBridgeState;
 
-    private final BridgeState bridgeState = new BridgeState(
-            MOD_VERSION,
-            BridgeState.AutonomyMode.PARTNER,
-            new EventQueue()
-    );
+    private final BridgeState bridgeState;
     private final AdapterRegistry adapterRegistry = new AdapterRegistry();
     private BrainBridgeServer bridgeServer;
     private CompanionSessionManager sessionManager;
     private ModpackKnowledgeService knowledgeService;
 
     public AureliaMod(IEventBus modEventBus, ModContainer modContainer) {
-        activeBridgeState = bridgeState;
+        String resolvedVersion = modContainer.getModInfo().getVersion().toString();
+        modVersion = (resolvedVersion == null || resolvedVersion.isBlank()) ? "unknown" : resolvedVersion;
+        this.bridgeState = new BridgeState(
+                modVersion,
+                BridgeState.AutonomyMode.PARTNER,
+                new EventQueue()
+        );
+        activeBridgeState = this.bridgeState;
         modContainer.registerConfig(ModConfig.Type.COMMON, AureliaConfig.SPEC);
         AureliaMenus.MENUS.register(modEventBus);
         modEventBus.addListener(AureliaPayloads::onRegisterPayloadHandlers);
@@ -88,7 +91,15 @@ public final class AureliaMod {
         NeoForge.EVENT_BUS.addListener(this::onBlockPlaced);
         NeoForge.EVENT_BUS.addListener(this::onBlockBroken);
 
-        LOGGER.info("Aurelia {} initialized (server-safe core)", MOD_VERSION);
+        LOGGER.info("Aurelia {} initialized (server-safe core)", modVersion);
+    }
+
+    /**
+     * Returns the runtime mod version loaded from NeoForge {@code ModContainer} metadata
+     * (sourced from {@code gradle.properties} {@code mod_version}).
+     */
+    public static String modVersion() {
+        return modVersion;
     }
 
     /**

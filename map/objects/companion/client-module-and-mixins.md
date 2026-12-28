@@ -5,7 +5,7 @@ description: Dist-isolated client entrypoint, optional S2C/C2S payloads, skin ca
 cluster: companion
 universe: live
 status: verified
-verified: 2026-12-28 (commit 78ce516 on main)
+verified: 2026-12-28 (commit 4d2cd7a on main)
 entity: src/main/java/dev/aurelia/client/AureliaClientMod.java
 ---
 
@@ -24,7 +24,7 @@ Registering optional S2C channels (`event.registrar("1").optional()`) and decoup
 - `AureliaPayloads` registers optional `playToClient` channels for `IdentitySyncPayload`, `StatusSyncPayload`, `GhostPreviewPayload` (chunked gzipped translucent ghost block previews with optional chunk-local blockstate `"palette"` + 5th index, legacy 4-tuple compatibility, and per-player `ACTION_VIEW_OPTIONS`), and `VisionCaptureRequestPayload` (on-demand framebuffer capture), plus optional `playToServer` channels `KnowledgeClientSyncPayload` (capped gzipped chunks for reflection-guarded EMI/JEI recipes and `BlockColors`/resource-pack tints) and `VisionCaptureResponsePayload` (chunked JPEG/PNG frames or structured errors), skipping `SyntheticPlayer` and clients lacking the channel.
 - `aurelia.mixins.json` wires 1 common mixin (`SleepStatusMixin`: excludes awake `SyntheticPlayer` from blocking night skip, `SleepStatusMixin.java:17-41`) and 3 client mixins (`MinecraftAntiPauseMixin`, `AbstractClientPlayerSkinMixin`, `PlayerInfoSkinMixin`).
 
-Citations: `src/main/java/dev/aurelia/client/AureliaClientMod.java:20-50`, `src/main/java/dev/aurelia/network/AureliaPayloads.java:20-100`, `src/main/java/dev/aurelia/mixin/SleepStatusMixin.java:17-41`, `src/main/resources/aurelia.mixins.json:1-17`
+Citations: `src/main/java/dev/aurelia/client/AureliaClientMod.java:22-70`, `src/main/java/dev/aurelia/client/compat/AureliaJadePlugin.java:1-172`, `src/main/java/dev/aurelia/network/AureliaPayloads.java:20-100`, `src/main/java/dev/aurelia/mixin/SleepStatusMixin.java:17-41`, `src/main/resources/aurelia.mixins.json:1-17`
 
 ## Connected to
 

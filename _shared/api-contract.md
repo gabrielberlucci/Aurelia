@@ -7,12 +7,15 @@ status: active
 
 # REST & OpenAPI Contract - Muse ↔ Minecraft bridge surface
 
-HTTP server embedded in the mod listening on `127.0.0.1:<port>`, exposed at a fixed HTTPS URL via **Tailscale Serve** (tailnet-only, or **Tailscale Funnel** if reaching from outside the tailnet) and authenticated with `X-Muse-Api-Key`. All world mutations dispatch onto `server.execute(...)` via `CompletableFuture`.
+HTTP server embedded in the mod listening on `127.0.0.1:<port>`, exposed at a fixed HTTPS URL via **Tailscale Serve** (tailnet-only, or **Tailscale Funnel** if reaching from outside the tailnet) and authenticated with `X-Muse-Api-Key`. All world mutations dispatch onto `server.execute(...)` via `CompletableFuture`. Canonical OpenAPI 3.1.0 schema: `src/main/resources/openapi/aurelia-openapi.yaml` (version `1.6.1`, 61 HTTP paths / 62 routes).
 
 See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md](subsystems-core.md) for event loop and autonomy rules.
 
 ## Endpoint Groups
 
+* **Health & Schema Discovery:**
+  * `GET /health` (unauthenticated liveness + `schema_version`, `schema_hash`, `openapi_path`)
+  * `GET /openapi.yaml` (authenticated OpenAPI 3.1.0 contract with `ETag` and `Cache-Control: no-store`)
 * **Session & Identity:**
   * `POST /session/join`
   * `POST /session/leave`
@@ -54,6 +57,8 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `POST /action/interact` (supports optional `hit_offset: { x, y, z }` in `[0.0, 1.0]` for sub-block targeting)
   * `POST /action/trade`
   * `POST /action/cast_spell`
+  * `POST /action/command` (execute a single-line Brigadier command as the companion at permission level 0, capturing output)
+  * `GET /action/commands` (dynamically list commands and smart usage strings available at permission level 0)
   * `POST /action/stop`
 * **Knowledge & Quests:**
   * `GET /knowledge/recipes/search`

@@ -24,7 +24,7 @@ Consolidated architectural constraints for building an open-source **Minecraft 1
 | **Version & Loader** | Minecraft **1.21.1** + **NeoForge**, **open source** project, focused on **1 companion (Muse)** configurable via file/commands. |
 | **Execution** | **Server-side core** (runs directly in local Singleplayer with no dedicated server cost; dedicated-server compatible) + **optional client module**. |
 | **Brain** | **Official Muse app** (`muse.ai`), no intermediate local LLM (**pure 2-layer architecture**). |
-| **Network Bridge** | Official Custom Connector via **REST + OpenAPI + API Key** exposed at a fixed HTTPS URL via **Tailscale Funnel** + *long-polling* (`wait_for_events`) with fallback in the app/WhatsApp. |
+| **Network Bridge** | Official Custom Connector via **REST + OpenAPI + API Key** exposed at a fixed HTTPS URL via **Tailscale Serve** (or **Tailscale Funnel**) + *long-polling* (`wait_for_events`) with fallback in the app/WhatsApp. |
 | **Communication & Presence** | In-game **text chat** + physical expressions (look at player, greeting *crouch/shift*), quick item exchange (drop on ground or right-click her to open inventory/integrated backpack), and a subtle status indicator on the HUD/overhead (*"thinking..."*, *"reading wiki..."*). |
 | **Body & Identity** | **Synthetic `ServerPlayer`** (Carpet Mod style) with a **fixed UUID**. Muse chooses and can change **username + skin** (64x64 PNG, URL, or Mojang username + `slim`/`classic`) without losing inventory, Lootr loot, or team. On-demand join/leave (`join_world`/`leave_world`). |
 | **Singleplayer Resilience** | Disables auto-pause on ESC/Alt+Tab while connected (or reports a clean pause state), smart **bed sleeping** (sleeps alongside if nearby, otherwise doesn't block the player), **on-disk checkpoints** to resume builds/skills after crashes, and death recovery with **Corpse/Corail Tombstone**. |
@@ -49,7 +49,7 @@ Consolidated architectural constraints for building an open-source **Minecraft 1
                                      │ Long-Polling (/events/wait) + Tools
                                      ▼
                        ┌───────────────────────────┐
-                       │  Tailscale Funnel (Fixed) │
+                       │ Tailscale Serve / Funnel  │
                        └─────────────┬─────────────┘
                                      │ localhost:PORT
 ┌────────────────────────────────────▼────────────────────────────────────┐
@@ -70,26 +70,26 @@ Consolidated architectural constraints for building an open-source **Minecraft 1
 │  │  • Container Inspector (mayPlace/UpgradeSlots, Villagers, Ench.)   │ │
 │  │                                                                    │ │
 │  │  [5. Builder & Checkpoints]  [6. Skill Runtime]  [7. Knowledge DB] │ │
-│  │  • Primitives + Palette      • Lua/JS Sandbox    • Async Indexer   │ │
+│  │  • Primitives + Palette      • Lua 5.2 / Cobalt  • Async Indexer   │ │
 │  │  • .nbt/.litematic/.schem    • Static Validation • Disk Cache      │ │
 │  │  • BOM + Palette Remap       • Rich Step-Trace   • Base Chest Map  │ │
-│  │  • Anti-crash Checkpoints    • Global (mod+ver)  • Books + Quests  │ │
+│  │  • Anti-crash Checkpoints    • Host API v2 (25)  • Books + Quests  │ │
 │  │                                                                    │ │
 │  │  [8. Category Providers & Pluggable Mod Adapters Registry]         │ │
 │  │  • FlightProvider • StorageProvider • TeleportProvider             │ │
 │  │  • SpellProvider  • SkillTreeProvider • UpgradeUiProvider          │ │
-│  │  • Wave 1 (Infra): FTB Teams/Chunks/Quests, Curios, Apotheosis,    │ │
-│  │    Backpacks, Corail/Corpse, Waystones                             │ │
+│  │  • Wave 1 (Infra): FTB Teams/Chunks/Quests/Ultimine, Curios,       │ │
+│  │    Apotheosis, Backpacks, Corail/Corpse, Waystones                 │ │
 │  │  • Wave 2 (UI): Mekanism, AE2/RS/Tom's/ID, Relics, Iron's Spells,  │ │
-│  │    Iron Jetpacks, Draconic Evolution, +future                      │ │
+│  │    Ars Nouveau, Iron Jetpacks, Draconic Evolution, +future         │ │
 │  └────────────────────────────────────────────────────────────────────┘ │
 │                                    ▲                                    │
 │                                    │ NeoForge Custom Payloads           │
 │  ┌─────────────────── CLIENT MODULE (Optional) ───────────────────────┐ │
 │  │  • Singleplayer Anti-Pause while Muse is active                    │ │
 │  │  • JEI/EMI Bridge + Texture Color Analyzer (RGB/HSL decor)         │ │
-│  │  • Custom Skin + HUD/Overhead Status & Expression Indicator        │ │
-│  │  • 3D Ghost Preview for builds/schematics                          │ │
+│  │  • Custom Skin + Tabbed Inventory/Curios UI + HUD/Overhead Status  │ │
+│  │  • 3D Block-Model Ghost Preview + Inspector HUD (+ optional Jade)  │ │
 │  │  • Framebuffer Capture (capture_player_view) + HUD Indicator       │ │
 │  └────────────────────────────────────────────────────────────────────┘ │
 └─────────────────────────────────────────────────────────────────────────┘

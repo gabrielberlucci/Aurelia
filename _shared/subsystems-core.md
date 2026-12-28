@@ -19,13 +19,14 @@ Detailed design for subsystems 1–4 of the server-side core. See [decisions.md]
   * **Bed Sleeping:** if she is near a free bed when the player lies down, she lies down too; if she is far away or beds are occupied, the mod excludes her from the sleep count required to skip the night.
   * **Anti-Crash Checkpoints:** builds (`Blueprint`) and long-running skills write checkpoints to disk at each progress milestone for automatic recovery after a crash/restart.
   * **Death & Corpse/Tombstone:** records death location/dimension; can use the **Corail Tombstone Enchanted Key** (natively via `Item.use`) or walk/fly back and interact with corpses/graves to recover all items.
-  * **Item Exchange & Expressiveness:** picks up items dropped by the player (`Q`), supports right-clicking her to open a handoff/inventory + integrated backpack UI, turns her head toward the player when chatting, does a greeting *crouch/shift*, and displays a subtle status indicator (*"thinking..."*, *"building..."*, *"researching mod..."*).
+  * **Item Exchange & Expressiveness:** picks up items dropped by the player (`Q`), supports right-clicking her to open a tabbed companion inventory/armor/backpack-upgrades/Curios UI (`CompanionInventoryScreen`), turns her head toward the player when chatting, does a greeting *crouch/shift*, and displays a subtle status indicator (*"thinking..."*, *"building..."*, *"researching mod..."*).
   * **Chunk Loading Control:** caps the radius of chunks kept active around her when far from the player to protect PC TPS in heavy modpacks.
 
 ## 2. Muse ↔ Minecraft Bridge (`BrainBridge`) & Autonomy
 
-* Lightweight HTTP server embedded in the mod listening on `127.0.0.1:<port>`, exposed at a fixed URL via **Tailscale Funnel** + `X-Muse-Api-Key`.
+* Lightweight HTTP server embedded in the mod listening on `127.0.0.1:<port>`, exposed at a fixed URL via **Tailscale Serve** (or **Tailscale Funnel** if reaching from outside the tailnet) + `X-Muse-Api-Key`.
 * **Thread Safety:** all world mutations are dispatched to `server.execute(...)` via `CompletableFuture`.
+* **Player Command Execution:** permission-level-0 Brigadier execution (`POST /action/command`) and dynamic command discovery (`GET /action/commands`) let Muse use server/modpack player commands without hardcoded mod lists.
 * **Event Loop (`GET /events/wait?timeout=25`):** returns immediately on chat messages, task completion/error, critical alerts, or player confirmations.
 * **Autonomy System (`/aurelia autonomy <off|assist|partner>`):**
   * In `partner` mode (co-op default), when there is no active task and an idle timeout fires, the mod sends a compact **Opportunity Snapshot** containing: open quests in the current chapter, bottlenecks in her gear/backpack/energy (e.g., *"backpack 90% full and materials available for Stack Upgrade"*, *"unspent perk points in Corail/Relics"*, *"better Mythic armor in chest"*), and base alerts.
@@ -33,7 +34,7 @@ Detailed design for subsystems 1–4 of the server-side core. See [decisions.md]
 
 ## 3. Local Reflex, Combat, Magic & Locomotion Engine (20 ticks/s)
 
-1. **Critical Survival:** escape lava/fire/drowning, totem/potion/food (prioritizing foods not yet eaten if **Spice of Life** is active), emergency retreat.
+1. **Critical Survival:** escape lava/fire/drowning (gated on real submersion)/suffocation/powder snow (with `SafetyGuard`-gated block-break fallback), totem/potion/food (prioritizing foods not yet eaten if **Spice of Life** is active), emergency retreat, and configurable `[survival].autoRespawn` (`false` by default -> waits for `POST /action/respawn` or `/aurelia respawn`).
 2. **Real-Time Combat & Magic:** evaluates threats, chooses weapon/armor by **real attributes (`ItemAttributeModifiers` + Apothic Attributes)**, uses bow/shield/dodging, and queries **`SpellProvider`** (Iron's Spells, Ars Nouveau) to cast heal/buff/damage spells locally at 20 TPS without depending on cloud latency.
 3. **Social Interruption:** pauses non-critical tasks and turns to face the player when they speak in chat.
 4. **Extended Vanilla:** native engine support for **Villager trading (`MerchantMenu`)**, **Enchanting Table**, **Anvil**, and **Generic Container Introspection**.

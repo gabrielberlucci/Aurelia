@@ -5,7 +5,7 @@ description: ModList-guarded reflective adapter loader, lifecycle broadcaster, a
 cluster: providers-adapters
 universe: live
 status: verified
-verified: 2026-12-27 (commit 694f5d5 on main)
+verified: 2026-12-28 (commit 4d2cd7a on main)
 entity: src/main/java/dev/aurelia/adapter/AdapterRegistry.java
 ---
 
@@ -19,12 +19,12 @@ Loading adapter classes reflectively by FQCN only when `ModList.isLoaded(modId)`
 
 ## Shape
 
-- `AdapterRegistry.registerBuiltins()` registers 10 Wave 1 adapters (`ftbteams`, `ftbchunks`, `curios`, `sophisticatedbackpacks`, `travelersbackpack`, `tombstone`, `corpse`, `waystones`, `ftbquests`, `apotheosis`) and 10 Wave 2 adapters (`ae2`, `refinedstorage`, `toms_storage`, `integrateddynamics`, `irons_spellbooks`, `ars_nouveau`, `ironjetpacks`, `mekanism`, `relics`, `draconicevolution`) by class-name constants (`20` built-in adapters total).
-- `MuseModAdapter` defines lifecycle hooks (`onCompanionJoin`, `onCompanionLeave`, `onRealPlayerJoin`), generic RPC (`call`), and optional capability sub-interfaces: `ChunkClaimProvider`, `CuriosAccessProvider`, `QuestAccessProvider`, `GearMetadataProvider`, and `ProviderAware` (receiving `ProviderContext`, including `FlightHierarchy`, `SkillTreeRegistry`, `SpellRegistry`, `storageNetworkScanRadius`, `combatSpellMinManaRatio`, `jetpackLandingReserveRatio`, and `requireConfirmationForEndgameUpgrades`).
+- `AdapterRegistry.registerBuiltins()` registers 11 Wave 1 adapters (`ftbteams`, `ftbchunks`, `curios`, `sophisticatedbackpacks`, `travelersbackpack`, `tombstone`, `corpse`, `waystones`, `ftbquests`, `ftbultimine`, `apotheosis`) and 10 Wave 2 adapters (`ae2`, `refinedstorage`, `toms_storage`, `integrateddynamics`, `irons_spellbooks`, `ars_nouveau`, `ironjetpacks`, `mekanism`, `relics`, `draconicevolution`) by class-name constants (`21` built-in adapters total).
+- `MuseModAdapter` defines lifecycle hooks (`onCompanionJoin`, `onCompanionLeave`, `onRealPlayerJoin`), generic RPC (`call`), and optional capability sub-interfaces: `ChunkClaimProvider`, `CuriosAccessProvider`, `QuestAccessProvider`, `GearMetadataProvider`, `UltimineProvider`, and `ProviderAware` (receiving `ProviderContext`, including `FlightHierarchy`, `SkillTreeRegistry`, `SpellRegistry`, `storageNetworkScanRadius`, `combatSpellMinManaRatio`, `jetpackLandingReserveRatio`, and `requireConfirmationForEndgameUpgrades`).
 - `CallResult` wraps RPC `data` in `Collections.unmodifiableMap(new LinkedHashMap<>(data))` so explicit `null` values in wire-contract payloads never throw `NullPointerException`.
 - Uses `System.Logger` and a testable `Predicate<String>` constructor so `AdapterRegistryTest` and `AdapterCallDispatchTest` run offline without FML `ModList`.
 
-Citations: `src/main/java/dev/aurelia/adapter/AdapterRegistry.java:27-160`, `src/main/java/dev/aurelia/adapter/MuseModAdapter.java:25-134`
+Citations: `src/main/java/dev/aurelia/adapter/AdapterRegistry.java:30-215`, `src/main/java/dev/aurelia/adapter/MuseModAdapter.java:35-298`
 
 ## Connected to
 

@@ -286,7 +286,7 @@ public final class CompanionSkinCache {
     private static String fetchUtf8(String url) throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(6))
-                .header("User-Agent", "Aurelia-Mod/" + AureliaMod.MOD_VERSION)
+                .header("User-Agent", "Aurelia-Mod/" + AureliaMod.modVersion())
                 .GET()
                 .build();
         HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
@@ -299,7 +299,7 @@ public final class CompanionSkinCache {
     private static byte[] downloadPngBytes(String url) throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(8))
-                .header("User-Agent", "Aurelia-Mod/" + AureliaMod.MOD_VERSION)
+                .header("User-Agent", "Aurelia-Mod/" + AureliaMod.modVersion())
                 .GET()
                 .build();
         HttpResponse<InputStream> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofInputStream());

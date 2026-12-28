@@ -1,11 +1,11 @@
 ---
 type: object
 title: BrainBridgeServer
-description: Embedded JDK 21 virtual-thread HTTP/OpenAPI server exposing 61 routes (OpenAPI 1.4.0) to Muse
+description: Embedded JDK 21 virtual-thread HTTP/OpenAPI server exposing 61 paths / 62 routes (OpenAPI 1.6.1) to Muse
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-27 (commit 6ccffc8 on main)
+verified: 2026-12-28 (commit 4d2cd7a on main)
 entity: src/main/java/dev/aurelia/bridge/BrainBridgeServer.java
 ---
 
@@ -19,12 +19,12 @@ Zero external HTTP dependencies avoid shadowing conflicts in ~925-mod packs; vir
 
 ## Shape
 
-- Enforces `X-Muse-Api-Key` on every route except `GET /health` (`BrainBridgeServer.java:144-160`), with 1 MiB default max body size (`MAX_BODY_BYTES`), 4 MiB body cap on `POST /build/schematic/upload` (`MAX_SCHEMATIC_UPLOAD_BODY_BYTES`), and 1–25s long-poll cap (`BrainBridgeServer.java:42-46`).
-- Serves `GET /openapi.yaml` directly from classpath resource `/openapi/aurelia-openapi.yaml` (`BrainBridgeServer.java:47,162-168`).
-- Routes 61 HTTP paths (100% of `_shared/api-contract.md` + `/health` + `/openapi.yaml`) in `handleRequest`: health, openapi (`1.4.0`), session join/leave, events/wait (with `include_snapshot`, partner-mode `opportunity_snapshot`, `player_view_shared`, `companion_respawned`, and `companion_rescued`), chat/send, identity, adapters list/call, autonomy, world state/scan/inspect_block, `POST /vision/capture_player_view`, safety confirmation, 20 `/action/*` routes (including `/action/teleport`, `/action/command`, `/action/commands`, `/action/look`, `/action/use_item`, `/action/hotbar`, `/action/sleep`, `/action/respawn`, `/action/rescue`, `/action/input`, and `hit_offset` on `/action/interact`), memory/world GET+POST, storage/search, container inspect/click_button/transfer, 4 `/knowledge/*` routes, 3 `/quests/*` routes, 3 `/skills/*` routes, and 7 `/build/*` routes. Maps both `companion_offline:` and `companion_dead:` errors from `executeOnServer` to HTTP 409 with their respective error codes.
+- Enforces `X-Muse-Api-Key` on every route except `GET /health` (`BrainBridgeServer.java:162-177`), with 1 MiB default max body size (`MAX_BODY_BYTES`), 4 MiB body cap on `POST /build/schematic/upload` (`MAX_SCHEMATIC_UPLOAD_BODY_BYTES`), and 1–25s long-poll cap (`BrainBridgeServer.java:53-59`).
+- Serves `GET /openapi.yaml` directly from classpath resource `/openapi/aurelia-openapi.yaml` with `ETag` (quoted SHA-256 `schema_hash`) and `Cache-Control: no-store` (`BrainBridgeServer.java:59,180-188`), and surfaces `schema_version`, `schema_hash`, and `openapi_path` on `GET /health` and `POST /session/join`.
+- Routes 61 HTTP paths / 62 method+path routes (100% of `_shared/api-contract.md`) in `handleRequest`: health, openapi (`1.6.1`), session join/leave, events/wait (with `include_snapshot`, partner-mode `opportunity_snapshot`, `player_view_shared`, `companion_respawned`, and `companion_rescued`), chat/send, identity, adapters list/call, autonomy, world state/scan/inspect_block, `POST /vision/capture_player_view`, safety confirmation, 24 `/action/*` routes (including `/action/teleport`, `/action/command`, `/action/commands`, `/action/look`, `/action/use_item`, `/action/hotbar`, `/action/sleep`, `/action/respawn`, `/action/rescue`, `/action/input`, and `hit_offset` on `/action/interact`), memory/world GET+POST, storage/search, container inspect/click_button/transfer, 4 `/knowledge/*` routes, 3 `/quests/*` routes, 3 `/skills/*` routes, and 7 `/build/*` routes. Maps both `companion_offline:` and `companion_dead:` errors from `executeOnServer` to HTTP 409 with their respective error codes.
 - `ServerExecutor` (`ServerExecutor.java:10-46`) abstracts `MinecraftServer::execute` vs `ServerExecutor.direct` in tests.
 
-Citations: `src/main/java/dev/aurelia/bridge/BrainBridgeServer.java:40-367`, `src/main/java/dev/aurelia/bridge/ServerExecutor.java:10-46`, `src/main/resources/openapi/aurelia-openapi.yaml:1`
+Citations: `src/main/java/dev/aurelia/bridge/BrainBridgeServer.java:50-605`, `src/main/java/dev/aurelia/bridge/ServerExecutor.java:10-46`, `src/main/resources/openapi/aurelia-openapi.yaml:1-50`
 
 ## Connected to
 
@@ -42,7 +42,7 @@ Citations: `src/main/java/dev/aurelia/bridge/BrainBridgeServer.java:40-367`, `sr
 
 | Surface | Role |
 |---|---|
-| Muse Cloud App (`muse.ai` via Tailscale Funnel) | reads/writes REST endpoints |
+| Muse Cloud App (`muse.ai` via Tailscale Serve / Funnel) | reads/writes REST endpoints |
 | `BrainBridgeServerTest` | exercises routes offline with `ServerExecutor.direct` |
 
 ## See

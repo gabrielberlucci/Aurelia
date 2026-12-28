@@ -5,7 +5,7 @@ description: Server-safe NeoForge entrypoint wiring events, config, session mana
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-26 (commit 15f4b69 on main)
+verified: 2026-12-28 (commit 4d2cd7a on main)
 entity: src/main/java/dev/aurelia/AureliaMod.java
 ---
 
@@ -19,11 +19,11 @@ Separating `AureliaMod` from `AureliaClientMod` guarantees dedicated servers nev
 
 ## Shape
 
-- Owns `BridgeState` and `AdapterRegistry` for the mod lifetime; creates `CompanionSessionManager`, `ModpackKnowledgeService` (registering `AureliaPayloads.registerKnowledgeServerHandler` and starting async indexing), and `BrainBridgeServer` on `ServerStartedEvent` and tears them down on `ServerStoppingEvent`.
-- Registers NeoForge bus listeners for commands, tick (`ServerTickEvent.Post`), chat, player login, entity interact, damage/death, and block place/break (`PlayerBlockTracker`).
-- Contains private `MinecraftWorldOperations`, the single concrete implementation of `BridgeState.WorldOperations` translating HTTP bridge calls to `CompanionSessionManager` (including `/skills/*`), `AdapterRegistry`, and `ModpackKnowledgeService`. Passes `config/aurelia/skills/` and `[skills]` config suppliers into `CompanionSessionManager`.
+- Owns `BridgeState` and `AdapterRegistry` for the mod lifetime; registers `AureliaMenus.MENUS` (`COMPANION_INVENTORY`) and `AureliaPayloads::onRegisterPayloadHandlers` on the mod bus; creates `CompanionSessionManager` (wiring `AureliaWorldState` trusted-mode persistence, `config/aurelia/skills/`, `config/aurelia/schematics/`, and all `[bridge]`..`[vision]` config suppliers), binds `AdapterRegistry` providers + `AureliaPayloads.registerVisionServerHandler`, starts `ModpackKnowledgeService` (registering `AureliaPayloads.registerKnowledgeServerHandler` and starting async indexing), and boots `BrainBridgeServer` on `ServerStartedEvent`; tears all of them down cleanly on `ServerStoppingEvent`.
+- Registers NeoForge bus listeners for commands, tick (`ServerTickEvent.Post`), chat, player login/logout, entity interact, damage/death, and block place/break (`PlayerBlockTracker`).
+- Contains private `MinecraftWorldOperations`, the single concrete implementation of `BridgeState.WorldOperations` translating all HTTP bridge calls (including `/action/command`, `/action/commands`, `/world/inspect_block`, `/container/click_button`, `/skills/*`, `/build/*`, and async `/vision/capture_player_view`) to `CompanionSessionManager`, `AdapterRegistry`, and `ModpackKnowledgeService`.
 
-Citations: `src/main/java/dev/aurelia/AureliaMod.java:46-214`, `src/main/java/dev/aurelia/AureliaMod.java:216-366`
+Citations: `src/main/java/dev/aurelia/AureliaMod.java:53-260`, `src/main/java/dev/aurelia/AureliaMod.java:325-622`
 
 ## Connected to
 
@@ -34,7 +34,7 @@ Citations: `src/main/java/dev/aurelia/AureliaMod.java:46-214`, `src/main/java/de
 
 ## If you change this
 
-- **Hits:** Every new HTTP endpoint needs a method in `BridgeState.WorldOperations` and its delegating override in `MinecraftWorldOperations` (`AureliaMod.java:216-366`); every new common config key passed to the engine must be wired in `onServerStarted` (`AureliaMod.java:103-155`).
+- **Hits:** Every new HTTP endpoint needs a method in `BridgeState.WorldOperations` and its delegating override in `MinecraftWorldOperations` (`AureliaMod.java:325-622`); every new common config key passed to the engine must be wired in `onServerStarted` (`AureliaMod.java:113-225`).
 - **Does not hit:** Client-side rendering, skin caching, or client config (`AureliaClientMod` owns those independently).
 
 ## Surfaces

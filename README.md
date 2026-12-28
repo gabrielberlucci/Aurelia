@@ -2,25 +2,27 @@
 
 Open-source **Minecraft 1.21.1 (NeoForge)** companion mod that connects the in-JVM game engine to the **Muse app (`muse.ai`)** as a real co-op partner, designed to thrive inside heavy modpacks (reference target: **TNP Limitless 8**).
 
-- **Version:** `1.0.0` (OpenAPI `3.1.0` / schema version `1.0.0`, 46 REST endpoints)
+- **Version:** `1.6.1` (OpenAPI `3.1.0` / schema version `1.6.1`, 61 HTTP paths / 62 REST routes)
 - **License:** [MIT](LICENSE)
 - **Architecture:** [_shared/decisions.md](_shared/decisions.md) · [_shared/api-contract.md](_shared/api-contract.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Architecture (2-Layer Split)
 
-1. **Local Java Engine (20 ticks/s, inside the Minecraft JVM):** Runs a Carpet-style synthetic `ServerPlayer` with a fixed UUID, survival reflexes, attribute-aware combat + `SpellProvider`, 3D A* pathfinding, unified 4-tier storage, `mayPlace` upgrade introspection, async modpack knowledge indexer, sandboxed **Lua/Cobalt** skill runtime, Blueprint/Schematic builder with anti-crash checkpoints, and pluggable category-provider adapters.
+1. **Local Java Engine (20 ticks/s, inside the Minecraft JVM):** Runs a Carpet-style synthetic `ServerPlayer` with a fixed UUID, survival reflexes, attribute-aware combat + `SpellProvider`, real-world-geometry 3D A* pathfinding, unified 4-tier storage, adapter-free block/machine & `mayPlace` upgrade introspection, async modpack knowledge indexer, sandboxed **Lua/Cobalt** skill runtime (Host API v2), Blueprint/Schematic builder with anti-crash checkpoints, and pluggable category-provider adapters.
 2. **Muse Cloud App (`muse.ai`):** Acts as the strategic brain, chat partner, researcher, architect, and skill author over an embedded zero-dependency **HTTP + OpenAPI + API Key** bridge (`BrainBridgeServer`) with long-polling (`GET /events/wait`).
 
 No intermediate local LLM is required.
 
 ## Key Features
 
-- **Synthetic `ServerPlayer` Body & Co-op QoL:** Fixed UUID (`config/muse_identity.json`), dynamic username/skin (`PATCH /identity`), Lootr/Curios/Apotheosis compatibility, smart bed sleeping, item drop pickup, right-click inventory/backpack handoff, and optional Singleplayer anti-pause.
-- **Safety & Autonomy:** `SafetyGuard` enforces FTB Chunks claims, player-placed block protection, rare-item locks, and chat confirmations (`/aurelia confirm` / `/aurelia deny`). Autonomy modes (`off`, `assist`, `partner`) emit compact `OpportunitySnapshot` digests when idle.
-- **20 TPS Survival, Combat & Locomotion:** Hazard escape, auto-eat (with food-variety awareness), totem/potion retreat, real-attribute gear scoring, real-time combat spells, destructive-optional 3D A*, boats/mounts, Elytra, and `FlightHierarchy` (Creative -> Jetpack -> Elytra -> Scaffolding).
-- **Unified Storage & Knowledge:** 4-tier search (`inventory -> backpack -> network -> base_chest_map`), generic container `mayPlace` upgrade slot introspection, async `RecipeManager`/book/decorative block RGB+HSL palette indexer, and on-disk modpack-signature caching.
-- **Lua/Cobalt Skills & Blueprint Builder:** Sandboxed Lua 5.2 runtime on Cobalt with tick-slicing, static validation, structured step-trace failure diagnostics, global mod+version skill store, unified blueprint primitives + `.nbt`/`.litematic`/`.schem` support, BOM/palette remapping, optional 3D Ghost Preview, and crash-resumable checkpoints.
-- **Pluggable Mod Adapters (Wave 1 + Wave 2):** `ModList`-guarded adapters for FTB Teams/Chunks/Quests, Curios, Apotheosis, Sophisticated Backpacks, Traveler's Backpack, Corpse, Corail Tombstone, Waystones, AE2, Refined Storage, Tom's Simple Storage, Integrated Dynamics, Iron's Spells 'n Spellbooks, Ars Nouveau, Iron Jetpacks, Mekanism, Relics, and Draconic Evolution.
+- **Synthetic `ServerPlayer` Body & Co-op QoL:** Fixed UUID (`config/muse_identity.json`), dynamic username/skin (`PATCH /identity`), Lootr/Curios/Apotheosis compatibility, smart bed sleeping, item drop pickup, right-click tabbed companion inventory/armor/backpack upgrades/Curios screen, and optional Singleplayer anti-pause.
+- **Safety & Autonomy:** `SafetyGuard` enforces FTB Chunks claims, player-placed block protection, rare-item locks, entity protections, and chat confirmations (`/aurelia confirm` / `/aurelia deny`). Autonomy modes (`off`, `assist`, `partner`) emit compact `OpportunitySnapshot` digests when idle.
+- **20 TPS Survival, Combat & Locomotion:** Lava/fire/drowning (real-submersion gated)/suffocation/powder-snow escape, auto-eat (with food-variety awareness), totem/potion retreat, configurable `[survival].autoRespawn` (`false` by default) + `/action/respawn` & guarded `/action/rescue`, real-attribute gear scoring with line-of-sight hysteresis & follow-resume, real-time combat spells, real-world-geometry 3D A* (doors/slabs/stairs/fences), boats/mounts, Elytra, and `FlightHierarchy` (Creative -> Mekanism Jetpack -> Iron Jetpacks -> Elytra -> Scaffolding).
+- **Direct Actions, Fine-Grained Control & Player Commands:** Direct world verbs (`/action/place`, `/action/attack`, `/action/drop`, `/action/eat`, portable 3x3 crafting), fine-grained controls (`/action/look`, `/action/use_item`, `/action/hotbar`, `/action/sleep`, `/action/input`), sub-block `hit_offset` targeting on `/action/interact`, permission-level-0 player command execution (`POST /action/command`) and dynamic Brigadier command listing (`GET /action/commands`), plus action observability (`current_action`, `action_stuck`) and OpenAPI freshness metadata (`ETag`, `schema_version`, `schema_hash`).
+- **Unified Storage, Block Introspection & Knowledge:** 4-tier search (`inventory -> backpack -> network -> base_chest_map`), adapter-free block/machine inspection (`POST /world/inspect_block` with `BlockState`, per-face Energy/Fluid/Item capabilities, `ContainerData`, opt-in bounded NBT), auto-navigating `POST /container/inspect` + `POST /container/click_button` + lossless `POST /container/transfer`, async `RecipeManager`/book/decorative block RGB+HSL palette indexer, and on-disk modpack-signature caching.
+- **Lua/Cobalt Skills (Host API v2) & Blueprint Builder:** Sandboxed Lua 5.2 runtime on Cobalt with tick-slicing, static validation, structured step-trace failure diagnostics, 25 `host.*` bindings (including world actions, block inspection, recipes, and safety-gated `build_blueprint`), global mod+version skill store, unified blueprint primitives + `.nbt`/`.litematic`/`.schem` support, BOM/palette remapping, mod-safe `setPlacedBy`/`DataComponent` placement, and crash-resumable checkpoints.
+- **3D Block-Model Ghost Preview, Inspector HUD & Optional Jade Integration:** Optional client 3D Ghost Preview renders real translucent vanilla/modded block models with exact orientation (`models` or `boxes`), per-player Y-layer slicing (`/aurelia build preview layer|mode` + unbound client keybinds), a top-right Crosshair Ghost Block Inspector HUD, and optional **Jade** tooltip integration (`ghostPreviewInspectorMode = "auto" | "always" | "never"`).
+- **Pluggable Mod Adapters (21 Built-In, Wave 1 + Wave 2):** `ModList`-guarded adapters for FTB Teams/Chunks/Quests/Ultimine, Curios, Apotheosis, Sophisticated Backpacks, Traveler's Backpack, Corpse, Corail Tombstone, Waystones, AE2, Refined Storage, Tom's Simple Storage, Integrated Dynamics, Iron's Spells 'n Spellbooks, Ars Nouveau, Iron Jetpacks, Mekanism, Relics, and Draconic Evolution.
 - **Optional Player Framebuffer Vision (`POST /vision/capture_player_view`):** On-demand single-frame JPEG/PNG capture over optional NeoForge custom payloads with `NativeImage` immediate release, background daemon encoding, subtle auto-fading HUD indicator, optional unbound manual share hotkey, client privacy toggle (`allowVisionCapture`), and clean dedicated-server degradation.
 
 ## Build & Install
@@ -31,10 +33,10 @@ Requirements: **JDK 21**, **Minecraft 1.21.1**, **NeoForge 21.1.268+**.
 ./gradlew test build
 ```
 
-Drop the built JAR (`build/libs/aurelia-1.0.0.jar`) into your server or Singleplayer `mods/` folder.
+Drop the built JAR (`build/libs/aurelia-1.6.1.jar`) into your server or Singleplayer `mods/` folder.
 
 - **Server-side core** works on dedicated servers and Singleplayer without requiring clients to install the mod.
-- **Optional client module** adds Singleplayer anti-pause, custom companion skins, overhead/HUD status, JEI/EMI + block tint enrichment, 3D Ghost Preview, and player framebuffer vision.
+- **Optional client module** adds Singleplayer anti-pause, custom companion skins, tabbed companion inventory/Curios screen, overhead/HUD status, JEI/EMI + block tint enrichment, 3D block-model Ghost Preview + Inspector HUD (+ optional Jade integration), and player framebuffer vision.
 
 ## Configuration Highlights
 
@@ -43,11 +45,13 @@ Generated on first boot under `config/`:
 - **`aurelia-common.toml`:**
   - `[bridge]`: `enabled`, `host` (`127.0.0.1`), `port` (`8765`), auto-generated `apiKey` (256-bit hex), `requestTimeoutMs`.
   - `[autonomy]`: `defaultMode` (`partner`), `idleSnapshotSeconds`, `snapshotCooldownSeconds`, `maxOpportunities`.
-  - `[safety]`: `destructivePathfinding` (`true`, `SafetyGuard`-gated), `confirmationTimeoutSeconds`, `rareItems`.
-  - `[survival]`, `[locomotion]`, `[knowledge]`, `[skills]`, `[builder]`, `[adapters]`.
+  - `[safety]`: `destructivePathfinding` (`true`, `SafetyGuard`-gated), `confirmationTimeoutSeconds`, `rescueCooldownSeconds`, `rescueCombatLockSeconds`, `rareItems`.
+  - `[survival]`: `enabled`, `autoCombat`, `autoRespawn` (`false`), `eatHungerThreshold`, `retreatHealthRatio`, `combatRadius`, `preferNewFoods`.
+  - `[locomotion]`, `[knowledge]`, `[skills]` (including `directBlueprintMaxBlocks = 64`), `[builder]`, `[adapters]` (including `ultimineEnabled`, `ultimineMinToolDurability`, `ultimineMinFoodLevel`).
   - `[vision]`: `enabled`, `defaultMaxWidth` (`640`), `defaultMaxHeight` (`360`), `maxEncodedBytes` (`524288`), `captureTimeoutMs` (`5000`), `minCooldownMs` (`1000`).
 - **`aurelia-client.toml`:**
-  - `antiPause`, `showOverheadStatus`, `showHudStatus`, `showGhostPreview`, `ghostPreviewOpacity`, `ghostPreviewMaxRenderBlocks`.
+  - `antiPause`, `showOverheadStatus`, `showHudStatus`.
+  - `showGhostPreview`, `ghostPreviewOpacity`, `ghostPreviewMaxRenderBlocks`, `ghostPreviewRenderMode` (`"models"` / `"boxes"`), `showGhostPreviewInspector`, `ghostPreviewInspectorMode` (`"auto"` / `"always"` / `"never"`), `ghostPreviewInspectorMaxDistance`.
   - `allowVisionCapture` (`true`), `showVisionIndicator` (`true`), `visionHotkeyFormat` (`"jpeg"`), `visionHotkeyMaxWidth`, `visionHotkeyMaxHeight`.
 
 ## Connecting Muse via Tailscale
@@ -61,7 +65,7 @@ Generated on first boot under `config/`:
 3. In the **Muse app (`muse.ai`)**, configure a Custom Connector:
    - **OpenAPI Schema:** `https://<your-tailnet-host>/openapi.yaml`
    - **Auth Header:** `X-Muse-Api-Key: <apiKey from config/aurelia-common.toml>`
-4. Verify liveness with `GET https://<your-tailnet-host>/health` (returns `mod_version: "1.0.0"`).
+4. Verify liveness with `GET https://<your-tailnet-host>/health` (returns `schema_version: "1.6.1"`, `schema_hash`, and `openapi_path: "/openapi.yaml"`).
 
 ## `/aurelia` Commands
 
@@ -69,14 +73,14 @@ Generated on first boot under `config/`:
 |---|---|
 | `/aurelia status` | Bridge bind state, autonomy, trust, companion, vision status, action, and event count |
 | `/aurelia join` / `/aurelia leave` | Spawn or disconnect the synthetic companion |
-| `/aurelia tp` / `/aurelia unstuck` | Rescue teleport or relocate companion to a safe standing spot |
+| `/aurelia tp` / `/aurelia unstuck` / `/aurelia respawn` | Rescue teleport, relocate to a safe spot, or respawn a dead companion |
 | `/aurelia autonomy <off\|assist\|partner\|snapshot>` | Switch autonomy mode or inspect an `OpportunitySnapshot` |
 | `/aurelia trust [on\|off\|status]` | Toggle trusted mode (foreign claims stay protected) |
 | `/aurelia confirm [id]` / `/aurelia deny [id]` | Resolve pending safety confirmations |
 | `/aurelia vision [status\|enable\|disable]` | Inspect or toggle server-side vision capture (`enable`/`disable` require OP level 2) |
 | `/aurelia knowledge [status\|rebuild]` | Check or rebuild the async modpack knowledge index |
 | `/aurelia skills [list\|status\|stop]` | Inspect or stop sandboxed Lua skills |
-| `/aurelia build <status\|preview clear\|pause\|resume [id]\|cancel>` | Manage active blueprint builds and checkpoints |
+| `/aurelia build <status\|preview <clear\|layer <all\|single\|upto\|up\|down> [y]\|mode <models\|boxes>>\|pause\|resume [id]\|cancel>` | Manage active blueprint builds, checkpoints, and per-player 3D ghost preview layers/modes |
 
 ## Privacy & Safety
 
