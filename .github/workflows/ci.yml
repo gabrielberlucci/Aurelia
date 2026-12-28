@@ -31,6 +31,13 @@ jobs:
           chmod +x gradlew
           ./gradlew build --no-daemon
 
+      - name: Upload mod JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: aurelia-jar
+          path: build/libs/*.jar
+          if-no-files-found: error
+
   links:
     name: Check Markdown Links
     runs-on: ubuntu-latest
