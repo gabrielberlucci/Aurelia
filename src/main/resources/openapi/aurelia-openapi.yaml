@@ -777,6 +777,38 @@ paths:
           $ref: "#/components/responses/CompanionOffline"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /action/command:
+    post:
+      summary: Execute a player command as the companion (permission level 0)
+      description: Executes a single-line command via the live Brigadier dispatcher as the synthetic player with permission level 0 and returns captured output messages.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [command]
+              properties:
+                command:
+                  type: string
+                  maxLength: 256
+                  example: /spawn
+      responses:
+        "200":
+          description: Command executed
+        "400":
+          description: Invalid command
+        "409":
+          description: Companion offline
+  /action/commands:
+    get:
+      summary: List commands available to the companion (permission level 0)
+      description: Dynamically lists all commands and smart usage strings from the live Brigadier dispatcher that the companion can execute at permission level 0.
+      responses:
+        "200":
+          description: List of available commands
+        "409":
+          description: Companion offline
   /action/teleport:
     post:
       operationId: actionTeleport

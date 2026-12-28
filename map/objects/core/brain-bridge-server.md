@@ -1,7 +1,7 @@
 ---
 type: object
 title: BrainBridgeServer
-description: Embedded JDK 21 virtual-thread HTTP/OpenAPI server exposing 59 routes (OpenAPI 1.4.0) to Muse
+description: Embedded JDK 21 virtual-thread HTTP/OpenAPI server exposing 61 routes (OpenAPI 1.4.0) to Muse
 cluster: core
 universe: live
 status: verified
@@ -21,7 +21,7 @@ Zero external HTTP dependencies avoid shadowing conflicts in ~925-mod packs; vir
 
 - Enforces `X-Muse-Api-Key` on every route except `GET /health` (`BrainBridgeServer.java:144-160`), with 1 MiB default max body size (`MAX_BODY_BYTES`), 4 MiB body cap on `POST /build/schematic/upload` (`MAX_SCHEMATIC_UPLOAD_BODY_BYTES`), and 1–25s long-poll cap (`BrainBridgeServer.java:42-46`).
 - Serves `GET /openapi.yaml` directly from classpath resource `/openapi/aurelia-openapi.yaml` (`BrainBridgeServer.java:47,162-168`).
-- Routes 59 HTTP paths (100% of `_shared/api-contract.md` + `/health` + `/openapi.yaml`) in `handleRequest`: health, openapi (`1.4.0`), session join/leave, events/wait (with `include_snapshot`, partner-mode `opportunity_snapshot`, `player_view_shared`, `companion_respawned`, and `companion_rescued`), chat/send, identity, adapters list/call, autonomy, world state/scan/inspect_block, `POST /vision/capture_player_view`, safety confirmation, 18 `/action/*` routes (including `/action/teleport`, `/action/look`, `/action/use_item`, `/action/hotbar`, `/action/sleep`, `/action/respawn`, `/action/rescue`, `/action/input`, and `hit_offset` on `/action/interact`), memory/world GET+POST, storage/search, container inspect/click_button/transfer, 4 `/knowledge/*` routes, 3 `/quests/*` routes, 3 `/skills/*` routes, and 7 `/build/*` routes. Maps both `companion_offline:` and `companion_dead:` errors from `executeOnServer` to HTTP 409 with their respective error codes.
+- Routes 61 HTTP paths (100% of `_shared/api-contract.md` + `/health` + `/openapi.yaml`) in `handleRequest`: health, openapi (`1.4.0`), session join/leave, events/wait (with `include_snapshot`, partner-mode `opportunity_snapshot`, `player_view_shared`, `companion_respawned`, and `companion_rescued`), chat/send, identity, adapters list/call, autonomy, world state/scan/inspect_block, `POST /vision/capture_player_view`, safety confirmation, 20 `/action/*` routes (including `/action/teleport`, `/action/command`, `/action/commands`, `/action/look`, `/action/use_item`, `/action/hotbar`, `/action/sleep`, `/action/respawn`, `/action/rescue`, `/action/input`, and `hit_offset` on `/action/interact`), memory/world GET+POST, storage/search, container inspect/click_button/transfer, 4 `/knowledge/*` routes, 3 `/quests/*` routes, 3 `/skills/*` routes, and 7 `/build/*` routes. Maps both `companion_offline:` and `companion_dead:` errors from `executeOnServer` to HTTP 409 with their respective error codes.
 - `ServerExecutor` (`ServerExecutor.java:10-46`) abstracts `MinecraftServer::execute` vs `ServerExecutor.direct` in tests.
 
 Citations: `src/main/java/dev/aurelia/bridge/BrainBridgeServer.java:40-367`, `src/main/java/dev/aurelia/bridge/ServerExecutor.java:10-46`, `src/main/resources/openapi/aurelia-openapi.yaml:1`

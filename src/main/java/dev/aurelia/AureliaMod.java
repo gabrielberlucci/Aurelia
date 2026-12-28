@@ -356,6 +356,16 @@ public final class AureliaMod {
         }
 
         @Override
+        public Map<String, Object> commandAction(BridgeState.CommandActionRequest request) {
+            return sessionManager.commandAction(request);
+        }
+
+        @Override
+        public Map<String, Object> listCommands() {
+            return sessionManager.listCommands();
+        }
+
+        @Override
         public WorldStateSerializer.WorldStateData readWorldState() {
             return sessionManager.captureWorldState();
         }

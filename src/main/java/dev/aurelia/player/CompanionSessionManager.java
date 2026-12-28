@@ -68,6 +68,8 @@ import dev.aurelia.storage.UnifiedStorageService;
 import dev.aurelia.survival.SurvivalReflexController;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforgespi.language.IModInfo;
+import net.minecraft.commands.CommandSource;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -2631,6 +2633,116 @@ public final class CompanionSessionManager {
         payload.put("y", round2(player.getY()));
         payload.put("z", round2(player.getZ()));
         bridgeState.eventQueue().publish("companion_damaged", payload);
+    }
+
+    /**
+     * Executes a single-line player command (e.g. {@code /rtp}, {@code /tpa}, {@code /spawn}, {@code /back},
+     * {@code /sethome}) as the companion with permission level {@code 0} (normal player, never operator).
+     * Captures command feedback messages so the LLM sees the server's response immediately.
+     */
+    public Map<String, Object> commandAction(BridgeState.CommandActionRequest request) {
+        SyntheticPlayer companion = activePlayer();
+        if (companion == null) {
+            throw new IllegalStateException("companion_offline: Companion is not active.");
+        }
+        String raw = request == null || request.command() == null ? "" : request.command().trim();
+        if (raw.startsWith("/")) {
+            raw = raw.substring(1).trim();
+        }
+        if (raw.isEmpty()) {
+            throw new IllegalArgumentException("command must be a non-empty string");
+        }
+        if (raw.length() > 256) {
+            throw new IllegalArgumentException("command exceeds maximum length of 256 characters");
+        }
+        if (raw.indexOf('\n') >= 0 || raw.indexOf('\r') >= 0) {
+            throw new IllegalArgumentException("command must be a single line");
+        }
+
+        List<String> output = new ArrayList<>();
+        CommandSource captureSource = new CommandSource() {
+            @Override
+            public void sendSystemMessage(Component message) {
+                if (message != null) {
+                    String text = message.getString();
+                    if (!text.isBlank()) {
+                        output.add(text);
+                    }
+                }
+            }
+
+            @Override
+            public boolean acceptsSuccess() {
+                return true;
+            }
+
+            @Override
+            public boolean acceptsFailure() {
+                return true;
+            }
+
+            @Override
+            public boolean shouldInformAdmins() {
+                return false;
+            }
+        };
+
+        CommandSourceStack source = companion.createCommandSourceStack()
+                .withPermission(0)
+                .withSource(captureSource);
+
+        server.getCommands().performPrefixedCommand(source, raw);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("command", "/" + raw);
+        body.put("permission_level", 0);
+        body.put("output", output);
+        body.put("dimension", companion.serverLevel().dimension().location().toString());
+        body.put("x", round2(companion.getX()));
+        body.put("y", round2(companion.getY()));
+        body.put("z", round2(companion.getZ()));
+        return body;
+    }
+
+    /**
+     * Dynamically lists all commands available to the companion at permission level {@code 0}
+     * (normal player) directly from the live Brigadier dispatcher, with no hardcoded mod lists.
+     */
+    public Map<String, Object> listCommands() {
+        SyntheticPlayer companion = activePlayer();
+        if (companion == null) {
+            throw new IllegalStateException("companion_offline: Companion is not active.");
+        }
+
+        CommandSourceStack source = companion.createCommandSourceStack().withPermission(0);
+        var dispatcher = server.getCommands().getDispatcher();
+        var root = dispatcher.getRoot();
+
+        List<Map<String, Object>> commands = new ArrayList<>();
+        for (var node : root.getChildren()) {
+            if (!node.canUse(source)) {
+                continue;
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("name", "/" + node.getName());
+            var smartUsage = dispatcher.getSmartUsage(node, source);
+            if (smartUsage != null && !smartUsage.isEmpty()) {
+                List<String> usages = new ArrayList<>(smartUsage.values());
+                entry.put("usage", usages);
+            } else {
+                entry.put("usage", List.of());
+            }
+            commands.add(entry);
+        }
+        commands.sort((a, b) -> String.valueOf(a.get("name")).compareTo(String.valueOf(b.get("name"))));
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("permission_level", 0);
+        body.put("count", commands.size());
+        body.put("commands", commands);
+        return body;
     }
 
     public void onLivingDeath(LivingDeathEvent event) {

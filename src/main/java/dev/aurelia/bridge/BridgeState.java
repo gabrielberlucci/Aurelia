@@ -503,6 +503,11 @@ public final class BridgeState {
     ) {
     }
 
+    public record CommandActionRequest(
+            String command
+    ) {
+    }
+
     public record CraftActionRequest(
             String station,
             String mode,
@@ -828,6 +833,14 @@ public final class BridgeState {
         Map<String, Object> callAdapter(AdapterCallRequest request);
 
         Map<String, Object> teleportAction(TeleportActionRequest request);
+
+        default Map<String, Object> commandAction(CommandActionRequest request) {
+            throw new IllegalStateException("companion_offline: Command execution is unavailable.");
+        }
+
+        default Map<String, Object> listCommands() {
+            throw new IllegalStateException("companion_offline: Command listing is unavailable.");
+        }
 
         WorldStateSerializer.WorldStateData readWorldState();
 

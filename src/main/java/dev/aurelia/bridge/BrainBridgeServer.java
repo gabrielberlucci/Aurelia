@@ -420,6 +420,20 @@ public final class BrainBridgeServer implements AutoCloseable {
                     }
                     handleActionTeleport(exchange);
                 }
+                case "/action/command" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionCommand(exchange);
+                }
+                case "/action/commands" -> {
+                    if (!"GET".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleListCommands(exchange);
+                }
                 case "/action/craft" -> {
                     if (!"POST".equals(method)) {
                         sendError(exchange, 405, "Method not allowed", "method_not_allowed");
@@ -936,6 +950,33 @@ public final class BrainBridgeServer implements AutoCloseable {
                 mode, destinationId, name, provider, target, itemId, confirmationId
         );
         Map<String, Object> result = executeOnServer(() -> worldOperations.teleportAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionCommand(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String rawCommand = getOptionalString(json, "command")
+                .map(String::trim)
+                .orElse("");
+        if (rawCommand.startsWith("/")) {
+            rawCommand = rawCommand.substring(1).trim();
+        }
+        if (rawCommand.isEmpty()) {
+            throw new BadRequestException("command must be a non-empty string");
+        }
+        if (rawCommand.length() > 256) {
+            throw new BadRequestException("command exceeds maximum length of 256 characters");
+        }
+        if (rawCommand.indexOf('\n') >= 0 || rawCommand.indexOf('\r') >= 0) {
+            throw new BadRequestException("command must be a single line");
+        }
+        BridgeState.CommandActionRequest req = new BridgeState.CommandActionRequest(rawCommand);
+        Map<String, Object> result = executeOnServer(() -> worldOperations.commandAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleListCommands(HttpExchange exchange) throws IOException {
+        Map<String, Object> result = executeOnServer(worldOperations::listCommands);
         sendJson(exchange, 200, result);
     }
 
