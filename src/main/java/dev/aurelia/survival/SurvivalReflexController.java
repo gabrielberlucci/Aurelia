@@ -54,7 +54,7 @@ import java.util.function.IntSupplier;
 
 /**
  * 20 TPS server-side survival reflex controller running ahead of {@link ActionRunner} actions:
- * hazard escape (lava/fire/drowning/suffocation), auto-eating with optional Spice of Life
+ * hazard escape (lava/fire/drowning/suffocation/powder snow), auto-eating with optional Spice of Life
  * reflection-guarded food variety, emergency totem equip, healing/fire-res potions, and retreat.
  */
 public final class SurvivalReflexController {
@@ -103,6 +103,11 @@ public final class SurvivalReflexController {
     @Nullable
     private Vec3 suffocationAnchorPos = null;
     private boolean suffocationCrouching = false;
+
+    // Powder snow escape stuck tracking
+    private int powderSnowStuckTicks = 0;
+    @Nullable
+    private Vec3 powderSnowAnchorPos = null;
 
     // Active HUD/state reporting
     private String activeReflexType = SurvivalReflexEvaluator.ReflexType.NONE.name().toLowerCase(Locale.ROOT);
@@ -156,6 +161,8 @@ public final class SurvivalReflexController {
         consecutiveInWallTicks = 0;
         suffocationStuckTicks = 0;
         suffocationAnchorPos = null;
+        powderSnowStuckTicks = 0;
+        powderSnowAnchorPos = null;
         eatingActive = false;
         activeFoodId = null;
         activeFoodSlot = -1;
@@ -247,12 +254,18 @@ public final class SurvivalReflexController {
         );
 
         boolean submergedInWater = companion.isUnderWater() || companion.isEyeInFluid(FluidTags.WATER);
+        boolean inPowderSnow = companion.isInPowderSnow || isInsidePowderSnow(companion, level);
+        if (!inPowderSnow) {
+            powderSnowStuckTicks = 0;
+            powderSnowAnchorPos = null;
+        }
 
         SurvivalReflexEvaluator.SurvivalSnapshot snapshot = new SurvivalReflexEvaluator.SurvivalSnapshot(
                 true,
                 inLava,
                 onFire,
                 suffocating,
+                inPowderSnow,
                 submergedInWater,
                 companion.getAirSupply(),
                 companion.getMaxAirSupply(),
@@ -368,6 +381,14 @@ public final class SurvivalReflexController {
                 publishThrottledAlert("fire", companion, "fire", Map.of("reason", "on_fire"));
                 executeFireEscape(companion, level);
             }
+            case ESCAPE_POWDER_SNOW -> {
+                cancelEatingIfActive(companion);
+                publishThrottledAlert("powder_snow", companion, "powder_snow", Map.of(
+                        "reason", "in_powder_snow",
+                        "ticks_frozen", companion.getTicksFrozen()
+                ));
+                executePowderSnowEscape(companion, level, safetyGuard);
+            }
             case EQUIP_TOTEM, DRINK_HEAL_POTION, RETREAT -> {
                 cancelEatingIfActive(companion);
                 clearSuffocationBreak(companion);
@@ -396,6 +417,7 @@ public final class SurvivalReflexController {
                 || decision.type() == SurvivalReflexEvaluator.ReflexType.ESCAPE_SUFFOCATION
                 || decision.type() == SurvivalReflexEvaluator.ReflexType.ESCAPE_DROWNING
                 || decision.type() == SurvivalReflexEvaluator.ReflexType.EXTINGUISH_FIRE
+                || decision.type() == SurvivalReflexEvaluator.ReflexType.ESCAPE_POWDER_SNOW
                 || decision.retreating();
         if (tookMovement && actionRunner.activeAction() != null && !actionRunner.activeAction().isCritical()) {
             locomotion.stop(companion);
@@ -740,6 +762,108 @@ public final class SurvivalReflexController {
         if (fallbackSpot != null) {
             moveTowardEscapeStep(companion, origin, fallbackSpot, 0.20, !suffocationCrouching);
         }
+    }
+
+    private void executePowderSnowEscape(SyntheticPlayer companion, ServerLevel level, SafetyGuard safetyGuard) {
+        BlockPos origin = companion.blockPosition();
+        Vec3 currentPos = companion.position();
+
+        if (powderSnowAnchorPos == null
+                || !SurvivalReflexEvaluator.isHorizontallyStuck(
+                        powderSnowAnchorPos.x, powderSnowAnchorPos.z, currentPos.x, currentPos.z)) {
+            powderSnowAnchorPos = currentPos;
+            powderSnowStuckTicks = 0;
+        } else {
+            powderSnowStuckTicks++;
+        }
+
+        // 1. Bounded BFS for a reachable non-hazard cell (getStandableSurfaceY excludes powder snow).
+        BlockPos nextStep = findReachableEscapeStep(companion, level, origin, SUFFOCATION_SEARCH_RADIUS);
+        if (!SurvivalReflexEvaluator.shouldBreakSuffocatingBlock(nextStep != null, powderSnowStuckTicks)) {
+            clearSuffocationBreak(companion);
+            moveTowardEscapeStep(companion, origin, nextStep, 0.22, true);
+            return;
+        }
+
+        // 2. Fallback: break powder snow blocks colliding with the companion when SafetyGuard permits.
+        List<BlockPos> candidates = findPowderSnowBlocks(companion, level);
+        String dim = level.dimension().location().toString();
+        for (BlockPos breakPos : candidates) {
+            BlockState state = level.getBlockState(breakPos);
+            if (!state.is(Blocks.POWDER_SNOW)) {
+                continue;
+            }
+            String blockId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+            if (!safetyGuard.evaluateBlock(SafetyGuard.BlockOperation.BREAK, dim,
+                    breakPos.getX(), breakPos.getY(), breakPos.getZ(),
+                    blockId, level.getBlockEntity(breakPos) != null, null).allowed()) {
+                continue;
+            }
+            LocomotionController.selectBestToolForBlock(companion, state);
+            LocomotionController.facePoint(companion, Vec3.atCenterOf(breakPos));
+            if (!breakPos.equals(suffocationBreakPos)) {
+                clearSuffocationBreak(companion);
+                suffocationBreakPos = breakPos;
+                suffocationBreakProgress = 0.0f;
+            }
+            suffocationBreakProgress += Math.max(0.05f, state.getDestroyProgress(companion, level, breakPos));
+            companion.swing(InteractionHand.MAIN_HAND);
+            level.destroyBlockProgress(companion.getId(), breakPos, Math.min(9, (int) (suffocationBreakProgress * 10.0f)));
+            if (suffocationBreakProgress >= 1.0f) {
+                companion.gameMode.destroyBlock(breakPos);
+                clearSuffocationBreak(companion);
+                powderSnowStuckTicks = 0;
+                powderSnowAnchorPos = null;
+            }
+            return;
+        }
+
+        // 3. Last resort when breaking is blocked: try moving to any reachable or nearby safe spot.
+        clearSuffocationBreak(companion);
+        if (nextStep != null) {
+            moveTowardEscapeStep(companion, origin, nextStep, 0.24, true);
+            return;
+        }
+        BlockPos fallbackSpot = findNearestSafeSpot(level, origin, SUFFOCATION_SEARCH_RADIUS, -1, 3, true);
+        if (fallbackSpot != null) {
+            moveTowardEscapeStep(companion, origin, fallbackSpot, 0.24, true);
+        } else {
+            companion.setJumping(true);
+            companion.zza = 1.0f;
+        }
+    }
+
+    private static boolean isInsidePowderSnow(SyntheticPlayer companion, ServerLevel level) {
+        AABB box = companion.getBoundingBox().deflate(0.001);
+        for (BlockPos pos : BlockPos.betweenClosed(
+                Mth.floor(box.minX), Mth.floor(box.minY), Mth.floor(box.minZ),
+                Mth.floor(box.maxX), Mth.floor(box.maxY), Mth.floor(box.maxZ))) {
+            if (level.getBlockState(pos).is(Blocks.POWDER_SNOW)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<BlockPos> findPowderSnowBlocks(SyntheticPlayer companion, ServerLevel level) {
+        Set<BlockPos> ordered = new LinkedHashSet<>();
+        BlockPos eyePos = BlockPos.containing(companion.getX(), companion.getEyeY(), companion.getZ());
+        if (level.getBlockState(eyePos).is(Blocks.POWDER_SNOW)) {
+            ordered.add(eyePos.immutable());
+        }
+        BlockPos feetPos = companion.blockPosition();
+        if (level.getBlockState(feetPos).is(Blocks.POWDER_SNOW)) {
+            ordered.add(feetPos.immutable());
+        }
+        AABB box = companion.getBoundingBox().inflate(0.15);
+        for (BlockPos pos : BlockPos.betweenClosed(
+                Mth.floor(box.minX), Mth.floor(box.minY), Mth.floor(box.minZ),
+                Mth.floor(box.maxX), Mth.floor(box.maxY), Mth.floor(box.maxZ))) {
+            if (level.getBlockState(pos).is(Blocks.POWDER_SNOW)) {
+                ordered.add(pos.immutable());
+            }
+        }
+        return new ArrayList<>(ordered);
     }
 
     private void moveTowardEscapeStep(

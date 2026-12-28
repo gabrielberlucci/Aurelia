@@ -217,4 +217,45 @@ class SurvivalReflexEvaluatorTest {
         assertTrue(SurvivalReflexEvaluator.isHorizontallyStuck(-100.97, 40.5, -100.80, 40.5));
         assertFalse(SurvivalReflexEvaluator.isHorizontallyStuck(-100.97, 40.5, -100.50, 40.5));
     }
+
+    @Test
+    void powderSnowTriggersEscapeBelowFireAndAboveTotem() {
+        var inPowderSnow = new SurvivalReflexEvaluator.SurvivalSnapshot(
+                true,
+                false, false, false, true, false,
+                300, 300,
+                5.0f, 20.0f,
+                20, 14, 0.30f,
+                false, false,
+                false, true, false,
+                true, false,
+                true,
+                true, false,
+                false, false
+        );
+        var decision = SurvivalReflexEvaluator.evaluate(inPowderSnow);
+        assertEquals(SurvivalReflexEvaluator.ReflexType.ESCAPE_POWDER_SNOW, decision.type());
+        assertTrue(decision.preemptsActions());
+        assertTrue(decision.critical());
+        assertTrue(decision.equipTotem());
+        assertTrue(decision.drinkHealPotion());
+        assertEquals("escaping", decision.hudStatus());
+        assertEquals("in_powder_snow", decision.reason());
+
+        var onFireAndInPowderSnow = new SurvivalReflexEvaluator.SurvivalSnapshot(
+                true,
+                false, true, false, true, false,
+                300, 300,
+                20.0f, 20.0f,
+                20, 14, 0.30f,
+                false, false,
+                false, false, false,
+                false, false,
+                false,
+                false, false,
+                false, false
+        );
+        assertEquals(SurvivalReflexEvaluator.ReflexType.EXTINGUISH_FIRE,
+                SurvivalReflexEvaluator.evaluate(onFireAndInPowderSnow).type());
+    }
 }

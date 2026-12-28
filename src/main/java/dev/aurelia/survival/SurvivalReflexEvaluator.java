@@ -8,6 +8,7 @@ package dev.aurelia.survival;
  *   <li>Suffocation escape</li>
  *   <li>Drowning escape (air supply &lt;= 30% max)</li>
  *   <li>Extinguish fire (when on fire without Fire Resistance)</li>
+ *   <li>Powder snow escape (when trapped in freezing powder snow)</li>
  *   <li>Emergency Totem of Undying equip (when HP ratio &lt;= retreat threshold)</li>
  *   <li>Emergency Healing/Regeneration potion (when HP ratio &lt;= retreat threshold or critical)</li>
  *   <li>Emergency retreat (from imminent creeper or hostile threat at low HP)</li>
@@ -145,7 +146,23 @@ public final class SurvivalReflexEvaluator {
             );
         }
 
-        // 5. Emergency Totem equip
+        // 5. Powder snow escape (freezing hazard)
+        if (s.inPowderSnow()) {
+            return new ReflexDecision(
+                    ReflexType.ESCAPE_POWDER_SNOW,
+                    true,
+                    true,
+                    false,
+                    wantTotem,
+                    wantHealPotion,
+                    wantRegenPotion,
+                    shouldRetreat,
+                    "escaping",
+                    "in_powder_snow"
+            );
+        }
+
+        // 6. Emergency Totem equip
         if (wantTotem) {
             return new ReflexDecision(
                     ReflexType.EQUIP_TOTEM,
@@ -161,7 +178,7 @@ public final class SurvivalReflexEvaluator {
             );
         }
 
-        // 6. Emergency Healing / Regeneration potion
+        // 7. Emergency Healing / Regeneration potion
         if (wantHealPotion || wantRegenPotion) {
             return new ReflexDecision(
                     ReflexType.DRINK_HEAL_POTION,
@@ -177,7 +194,7 @@ public final class SurvivalReflexEvaluator {
             );
         }
 
-        // 7. Emergency retreat from lethal threat or imminent creeper explosion
+        // 8. Emergency retreat from lethal threat or imminent creeper explosion
         if (shouldRetreat) {
             return new ReflexDecision(
                     ReflexType.RETREAT,
@@ -193,7 +210,7 @@ public final class SurvivalReflexEvaluator {
             );
         }
 
-        // 8. Auto-eat when continuing an eat cycle, below hunger threshold, or recovering HP
+        // 9. Auto-eat when continuing an eat cycle, below hunger threshold, or recovering HP
         boolean hungry = s.foodLevel() <= s.eatHungerThreshold();
         boolean needsRegenFood = hpRatio < NATURAL_REGEN_HEALTH_THRESHOLD && s.foodLevel() < NATURAL_REGEN_FOOD_THRESHOLD;
         if (s.hasEdibleFood() && (s.currentlyEating() || hungry || needsRegenFood)) {
@@ -225,6 +242,7 @@ public final class SurvivalReflexEvaluator {
         ESCAPE_SUFFOCATION,
         ESCAPE_DROWNING,
         EXTINGUISH_FIRE,
+        ESCAPE_POWDER_SNOW,
         EQUIP_TOTEM,
         DRINK_HEAL_POTION,
         RETREAT,
@@ -236,6 +254,7 @@ public final class SurvivalReflexEvaluator {
             boolean inLava,
             boolean onFire,
             boolean suffocating,
+            boolean inPowderSnow,
             boolean submergedInWater,
             int airSupply,
             int maxAirSupply,
@@ -257,6 +276,64 @@ public final class SurvivalReflexEvaluator {
             boolean combatActive,
             boolean currentlyEating
     ) {
+        /**
+         * Backwards-compatible overload defaulting {@code inPowderSnow} to {@code false}.
+         */
+        public SurvivalSnapshot(
+                boolean enabled,
+                boolean inLava,
+                boolean onFire,
+                boolean suffocating,
+                boolean submergedInWater,
+                int airSupply,
+                int maxAirSupply,
+                float health,
+                float maxHealth,
+                int foodLevel,
+                int eatHungerThreshold,
+                float retreatHealthRatio,
+                boolean hasFireResistanceEffect,
+                boolean hasRegenerationEffect,
+                boolean hasFireResistancePotion,
+                boolean hasHealingPotion,
+                boolean hasRegenerationPotion,
+                boolean hasTotemInInventory,
+                boolean hasTotemInOffhand,
+                boolean hasEdibleFood,
+                boolean hasHostileThreat,
+                boolean imminentCreeper,
+                boolean combatActive,
+                boolean currentlyEating
+        ) {
+            this(
+                    enabled,
+                    inLava,
+                    onFire,
+                    suffocating,
+                    false,
+                    submergedInWater,
+                    airSupply,
+                    maxAirSupply,
+                    health,
+                    maxHealth,
+                    foodLevel,
+                    eatHungerThreshold,
+                    retreatHealthRatio,
+                    hasFireResistanceEffect,
+                    hasRegenerationEffect,
+                    hasFireResistancePotion,
+                    hasHealingPotion,
+                    hasRegenerationPotion,
+                    hasTotemInInventory,
+                    hasTotemInOffhand,
+                    hasEdibleFood,
+                    hasHostileThreat,
+                    imminentCreeper,
+                    combatActive,
+                    currentlyEating
+            );
+        }
+
         /**
          * Backwards-compatible overload inferring submersion from reduced air supply.
          */
@@ -290,6 +367,7 @@ public final class SurvivalReflexEvaluator {
                     inLava,
                     onFire,
                     suffocating,
+                    false,
                     maxAirSupply > 0 && airSupply < maxAirSupply,
                     airSupply,
                     maxAirSupply,

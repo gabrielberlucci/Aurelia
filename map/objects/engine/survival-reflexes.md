@@ -1,7 +1,7 @@
 ---
 type: object
 title: SurvivalReflexController and FoodSelector
-description: Highest-priority 20 TPS survival reflexes (lava/drowning/suffocation escape, auto-eat, totem/potions, retreat)
+description: Highest-priority 20 TPS survival reflexes (lava/drowning/suffocation/powder snow escape, auto-eat, totem/potions, retreat)
 cluster: engine
 universe: live
 status: verified
@@ -15,11 +15,11 @@ Highest-priority 20 TPS survival reflex controller (`SurvivalReflexController`),
 
 ## Why this shape
 
-Running survival reflexes ahead of both `CombatController` and `ActionRunner` ensures lava/drowning/suffocation escape, emergency totem/potion use, and low-HP retreat never wait on Muse cloud latency; isolating `SurvivalReflexEvaluator` and `FoodSelector` as pure Java allows deterministic offline tests.
+Running survival reflexes ahead of both `CombatController` and `ActionRunner` ensures lava/drowning/suffocation/powder snow escape, emergency totem/potion use, and low-HP retreat never wait on Muse cloud latency; isolating `SurvivalReflexEvaluator` and `FoodSelector` as pure Java allows deterministic offline tests.
 
 ## Shape
 
-- `SurvivalReflexController` runs first in `CompanionSessionManager.onServerTick` (`CompanionSessionManager.java:424-435`), handling lava/fire/drowning (gated on real submersion so surface swimming does not spam alerts)/suffocation escape, auto-eating (with reflection-guarded Spice of Life lookup for `solcarrot`, `solvalheim`, `solapplepie`), emergency totem equip, healing/fire-resistance potions, and retreat (`SurvivalReflexController.java:53-120`).
+- `SurvivalReflexController` runs first in `CompanionSessionManager.onServerTick` (`CompanionSessionManager.java:424-435`), handling lava/fire/drowning (gated on real submersion so surface swimming does not spam alerts)/suffocation/powder snow escape (ranked below fire extinguish so burning players put out fire first, with `SafetyGuard`-gated powder snow block breaking as stuck fallback), auto-eating (with reflection-guarded Spice of Life lookup for `solcarrot`, `solvalheim`, `solapplepie`), emergency totem equip, healing/fire-resistance potions, and retreat (`SurvivalReflexController.java:53-120`).
 - Emits throttled survival alerts (`ALERT_THROTTLE_TICKS = 40`) to `BridgeState.eventQueue()` and reports `tookMovementControl()` so `ActionRunner` yields control cleanly.
 - `SurvivalReflexEvaluator` and `FoodSelector` hold pure-Java reflex priority and new-food scoring logic.
 
@@ -27,7 +27,7 @@ Citations: `src/main/java/dev/aurelia/survival/SurvivalReflexController.java:53-
 
 ## Connected to
 
-- **owns:** `FoodSelector`, eating/drinking/suffocation-mining tick state, alert throttle map
+- **owns:** `FoodSelector`, eating/drinking/suffocation-mining tick state, powder snow stuck tracker, alert throttle map
 - **owned-by:** [CompanionSessionManager](../companion/session-manager.md)
 - **joins:** [Combat Controller](combat-and-gear.md) (receives `ThreatScan`, passes `ReflexTickResult`), [Locomotion](locomotion-and-scanner.md), [SafetyGuard](safety-guard.md) (gates suffocation block breaking), [BridgeState and EventQueue](../core/bridge-state-and-events.md)
 - **looks-like-but-is-not:** [Grave Adapters](../providers-adapters/graves-and-waystones.md) (post-death recovery; survival reflexes act *before* death)
