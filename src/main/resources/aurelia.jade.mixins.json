@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.aurelia.mixin.compat",
+  "compatibilityLevel": "JAVA_21",
+  "plugin": "dev.aurelia.mixin.compat.JadeCompatMixinPlugin",
+  "client": [
+    "JadeRayTracingMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

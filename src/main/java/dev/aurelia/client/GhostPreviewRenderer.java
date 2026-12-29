@@ -561,7 +561,7 @@ public final class GhostPreviewRenderer {
             outlinedFallback++;
         }
 
-        InspectedGhostBlock inspected = lastInspectedTarget;
+        InspectedGhostBlock inspected = raycastTarget(mc, resolveInspectorMaxDistance());
         if (inspected != null && filter.matches(inspected.relY())) {
             double bx = inspected.worldPos.getX();
             double by = inspected.worldPos.getY();
@@ -627,6 +627,43 @@ public final class GhostPreviewRenderer {
             return GhostPreviewSupport.RenderMode.parse(AureliaClientConfig.GHOST_PREVIEW_RENDER_MODE.get());
         } catch (IllegalStateException e) {
             return GhostPreviewSupport.RenderMode.MODELS;
+        }
+    }
+
+    /**
+     * True when the ghost preview is active and the configured inspector policy wants Jade
+     * (AUTO + inspector enabled) to own the crosshair tooltip. Used by the optional Jade mixin
+     * to synthesize a raycast target when Jade's own world raycast misses (air).
+     */
+    public static boolean shouldExposeJadeGhostTarget() {
+        return isPreviewActive() && GhostPreviewSupport.shouldInjectJadeTooltip(
+                resolveInspectorEnabled(),
+                resolveConfiguredInspectorMode(),
+                true
+        );
+    }
+
+    public static double resolveInspectorMaxDistance() {
+        try {
+            return Math.clamp(AureliaClientConfig.GHOST_PREVIEW_INSPECTOR_MAX_DISTANCE.get(), 4.0, 64.0);
+        } catch (IllegalStateException e) {
+            return 24.0;
+        }
+    }
+
+    private static boolean resolveInspectorEnabled() {
+        try {
+            return Boolean.TRUE.equals(AureliaClientConfig.SHOW_GHOST_PREVIEW_INSPECTOR.get());
+        } catch (IllegalStateException e) {
+            return true;
+        }
+    }
+
+    private static GhostPreviewSupport.InspectorMode resolveConfiguredInspectorMode() {
+        try {
+            return GhostPreviewSupport.InspectorMode.parse(AureliaClientConfig.GHOST_PREVIEW_INSPECTOR_MODE.get());
+        } catch (IllegalStateException e) {
+            return GhostPreviewSupport.InspectorMode.AUTO;
         }
     }
 
