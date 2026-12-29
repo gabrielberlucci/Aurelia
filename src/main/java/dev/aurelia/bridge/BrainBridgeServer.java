@@ -21,6 +21,7 @@ import dev.aurelia.locomotion.FlightMode;
 import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.WorldStateSerializer;
 import dev.aurelia.safety.RescuePolicy;
+import dev.aurelia.skills.SkillHostApiCatalog;
 import dev.aurelia.storage.BlockInspectionSupport;
 import dev.aurelia.vision.VisionCaptureSpec;
 import java.util.logging.Level;
@@ -270,6 +271,13 @@ public final class BrainBridgeServer implements AutoCloseable {
                         return;
                     }
                     handleWorldScan(exchange);
+                }
+                case "/world/spatial_summary" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleWorldSpatialSummary(exchange);
                 }
                 case "/world/inspect_block" -> {
                     if (!"POST".equals(method)) {
@@ -587,6 +595,13 @@ public final class BrainBridgeServer implements AutoCloseable {
                         return;
                     }
                     handleSkillsRun(exchange);
+                }
+                case "/skills/host_api" -> {
+                    if (!"GET".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleSkillsHostApi(exchange);
                 }
                 case "/build/blueprint/create" -> {
                     if (!"POST".equals(method)) {
@@ -1042,9 +1057,34 @@ public final class BrainBridgeServer implements AutoCloseable {
         }
         List<String> blockFilters = getOptionalStringList(json, "block_filters");
         boolean includeEntities = getOptionalBoolean(json, "include_entities").orElse(true);
+        boolean includeMultiblocks = getOptionalBoolean(json, "include_multiblocks").orElse(false);
+        if (!includeMultiblocks) {
+            for (String filter : blockFilters) {
+                if (filter != null && "multiblocks".equalsIgnoreCase(filter.trim())) {
+                    includeMultiblocks = true;
+                    break;
+                }
+            }
+        }
 
-        BridgeState.WorldScanRequest req = new BridgeState.WorldScanRequest(center, radius, blockFilters, includeEntities);
+        BridgeState.WorldScanRequest req = new BridgeState.WorldScanRequest(
+                center, radius, blockFilters, includeEntities, includeMultiblocks
+        );
         Map<String, Object> result = executeOnServer(() -> worldOperations.scanWorld(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleWorldSpatialSummary(HttpExchange exchange) throws IOException {
+        JsonObject json = readOptionalJsonObject(exchange);
+        BridgeState.Vec3Input center = json.has("center") && !json.get("center").isJsonNull()
+                ? parseVec3Object(json, "center")
+                : null;
+        int radius = getOptionalInt(json, "radius").orElse(8);
+        boolean includeMultiblocks = getOptionalBoolean(json, "include_multiblocks").orElse(true);
+        BridgeState.SpatialSummaryRequest req = new BridgeState.SpatialSummaryRequest(
+                center, radius, includeMultiblocks
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.spatialSummary(req));
         sendJson(exchange, 200, result);
     }
 
@@ -1998,6 +2038,16 @@ public final class BrainBridgeServer implements AutoCloseable {
                 ? 400
                 : 200;
         sendJson(exchange, status, result);
+    }
+
+    private void handleSkillsHostApi(HttpExchange exchange) throws IOException {
+        Map<String, String> query = parseQuery(exchange.getRequestURI().getRawQuery());
+        String category = trimToNull(query.get("category"));
+        if (category != null && !SkillHostApiCatalog.isValidCategory(category)) {
+            throw new BadRequestException("category must be one of: " + String.join(", ", SkillHostApiCatalog.CATEGORIES));
+        }
+        String method = trimToNull(query.get("method"));
+        sendJson(exchange, 200, SkillHostApiCatalog.response(category, method));
     }
 
     private void handleBuildBlueprintCreate(HttpExchange exchange) throws IOException {

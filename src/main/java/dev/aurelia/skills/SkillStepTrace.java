@@ -1,5 +1,7 @@
 package dev.aurelia.skills;
 
+import org.jetbrains.annotations.Nullable;
+
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -14,10 +16,12 @@ import java.util.Map;
 public final class SkillStepTrace {
 
     public static final int DEFAULT_SNIPPET_RADIUS = 3;
+    public static final int MAX_HOST_FAILURES = 20;
     private static final int MAX_STRING_PREVIEW = 160;
 
     private final int maxSteps;
     private final Deque<StepEntry> entries = new ArrayDeque<>();
+    private final Deque<Map<String, Object>> hostFailures = new ArrayDeque<>();
     private int totalSteps = 0;
 
     public SkillStepTrace(int maxSteps) {
@@ -42,22 +46,73 @@ public final class SkillStepTrace {
             String summary,
             String error
     ) {
+        record(tick, luaLine, call, args, ok, durationTicks, summary, error, null);
+    }
+
+    public void record(
+            int tick,
+            int luaLine,
+            String call,
+            Map<String, Object> args,
+            boolean ok,
+            int durationTicks,
+            String summary,
+            String error,
+            @Nullable Map<String, Object> resultDetails
+    ) {
         totalSteps++;
+        Map<String, Object> compactArgs = compactMap(args);
+        String safeSummary = truncate(summary, MAX_STRING_PREVIEW);
+        String safeError = error != null && !error.isBlank() ? truncate(error, MAX_STRING_PREVIEW) : null;
+        String failureReason = safeSummary;
+        if (!ok && resultDetails != null && resultDetails.get("reason") != null) {
+            String detailReason = String.valueOf(resultDetails.get("reason")).trim();
+            if (!detailReason.isEmpty()) {
+                failureReason = truncate(detailReason, MAX_STRING_PREVIEW);
+            }
+        }
         StepEntry entry = new StepEntry(
                 totalSteps,
                 tick,
                 luaLine,
                 call,
-                compactMap(args),
+                compactArgs,
                 ok,
                 Math.max(0, durationTicks),
-                truncate(summary, MAX_STRING_PREVIEW),
-                error != null && !error.isBlank() ? truncate(error, MAX_STRING_PREVIEW) : null
+                safeSummary,
+                safeError,
+                failureReason
         );
         if (entries.size() >= maxSteps) {
             entries.removeFirst();
         }
         entries.addLast(entry);
+
+        if (!ok && call != null && call.startsWith("host.")) {
+            Map<String, Object> failure = new LinkedHashMap<>();
+            failure.put("step", totalSteps);
+            failure.put("tick", tick);
+            failure.put("lua_line", luaLine);
+            failure.put("call", call);
+            failure.put("error", safeError != null ? safeError : "host_call_failed");
+            failure.put("reason", failureReason);
+            failure.put("args", compactArgs);
+            if (resultDetails != null && !resultDetails.isEmpty()) {
+                failure.put("details", compactMap(resultDetails));
+            }
+            if (hostFailures.size() >= MAX_HOST_FAILURES) {
+                hostFailures.removeFirst();
+            }
+            hostFailures.addLast(failure);
+        }
+    }
+
+    public List<Map<String, Object>> failureSummaries() {
+        List<Map<String, Object>> out = new ArrayList<>(hostFailures.size());
+        for (Map<String, Object> failure : hostFailures) {
+            out.add(new LinkedHashMap<>(failure));
+        }
+        return List.copyOf(out);
     }
 
     public List<Map<String, Object>> toResponseList() {
@@ -130,7 +185,8 @@ public final class SkillStepTrace {
             boolean ok,
             int durationTicks,
             String summary,
-            String error
+            String error,
+            @Nullable String failureReason
     ) {
         public Map<String, Object> toMap() {
             Map<String, Object> map = new LinkedHashMap<>();
@@ -144,6 +200,10 @@ public final class SkillStepTrace {
             map.put("summary", summary);
             if (error != null) {
                 map.put("error", error);
+            }
+            if (!ok) {
+                map.put("error_code", error != null ? error : "host_call_failed");
+                map.put("reason", failureReason != null ? failureReason : summary);
             }
             return map;
         }

@@ -7,7 +7,7 @@ status: active
 
 # REST & OpenAPI Contract - Muse ↔ Minecraft bridge surface
 
-HTTP server embedded in the mod listening on `127.0.0.1:<port>`, exposed at a fixed HTTPS URL via **Tailscale Serve** (tailnet-only, or **Tailscale Funnel** if reaching from outside the tailnet) and authenticated with `X-Muse-Api-Key`. All world mutations dispatch onto `server.execute(...)` via `CompletableFuture`. Canonical OpenAPI 3.1.0 schema: `src/main/resources/openapi/aurelia-openapi.yaml` (version `1.10.0`, 64 HTTP paths / 65 routes).
+HTTP server embedded in the mod listening on `127.0.0.1:<port>`, exposed at a fixed HTTPS URL via **Tailscale Serve** (tailnet-only, or **Tailscale Funnel** if reaching from outside the tailnet) and authenticated with `X-Muse-Api-Key`. All world mutations dispatch onto `server.execute(...)` via `CompletableFuture`. Canonical OpenAPI 3.1.0 schema: `src/main/resources/openapi/aurelia-openapi.yaml` (version `1.12.0`, 66 HTTP paths / 67 routes).
 
 See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md](subsystems-core.md) for event loop and autonomy rules.
 
@@ -26,8 +26,9 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `POST /chat/send`
   * `POST /safety/request_confirmation`
 * **Perception & Vision:**
-  * `GET /world/state`
-  * `POST /world/scan`
+  * `GET /world/state` (remains lean: no spatial dumps or multiblock lists)
+  * `POST /world/scan` (adds on-demand `machines`, `pipes_cables`, `multiblocks` categories, optional `include_multiblocks` default false and auto-enabled by a `multiblocks` filter; emits compact `multiblocks` records and deduplicates raw casing/glass blocks)
+  * `POST /world/spatial_summary` (on-demand compact surroundings: enclosure/`enclosure_bounds`, nearest `exits` with `walk|hover` clearance, 6-direction obstruction reports, immediate clearance flags, nearby obstacle summary, and overlapping multiblocks; radius default 8 clamped 3..16; never force-loads chunks)
   * `POST /world/inspect_block` (adapter-free `BlockState`, per-face Energy/Fluid/Item capabilities, `ContainerData`, opt-in bounded read-only NBT)
   * `POST /world/inspect_block_api` (governed anti-RCE mod `BlockEntity`/controller method discovery, 1-hop `Optional` unwrapping, optional `include_menu`)
   * `POST /world/invoke_block_api` (governed mod method execution with safe 0-arg read-only getters, first-time clickable chat approval persisted in `approved_mod_methods.json`, cheat warnings, and automatic block/client sync)
@@ -42,8 +43,8 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `POST /action/follow` (starts beyond `max_distance` and settles at `min_distance`; supports `flight_mode` with automatic owner-flight mirroring under `auto`, silent internal replans, and terminal `trapped_in_enclosure` + `blockage` reporting)
   * `POST /action/board_vehicle`
   * `POST /action/teleport` (via `TeleportProvider`)
-  * `POST /action/mine`
-  * `POST /action/place`
+  * `POST /action/mine` (structured `error`/`reason`/`target_pos`/`distance`/`max_reach`/`blockage` on reach/navigation failures)
+  * `POST /action/place` (uses grounded+hover `setReachTarget` with live 4.5 eye reach + interaction ray, capped retries, and structured `error`/`reason`/`target_pos`/`distance`/`max_reach`/`blockage` failures including `out_of_reach`, `target_unreachable`, `trapped_in_enclosure`, `placement_rejected`, `blocked_by_entity`, `position_occupied`)
   * `POST /action/attack`
   * `POST /action/drop`
   * `POST /action/eat`
@@ -80,8 +81,10 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `GET /build/checkpoint`
 * **Skills & Memory:**
   * `POST /skills/save`
-  * `POST /skills/run`
+  * `POST /skills/run` (completion payload and `step_trace` include bounded `host_failures` summaries even when Lua ignores a failed `host.*` call's `res.ok`)
   * `GET /skills/list`
+  * `GET /skills/host_api` (single-source `SkillHostApiCatalog` metadata for all 28 `host.*` bindings with optional `?category=` and `?method=` filters; returns `api_version`, `method_count`, and `methods`)
+  * Lua `host.spatial_summary(opts?)` shares the bounded `POST /world/spatial_summary` scanner; `host.place_block` returns exact structured failure fields/diagnostics
   * `GET/POST /memory/world`
 * **Mod Adapters, Providers & Dynamic Mod API:**
   * `GET /adapters/list`

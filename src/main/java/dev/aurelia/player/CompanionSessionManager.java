@@ -1488,7 +1488,25 @@ public final class CompanionSessionManager {
                 maxScanRadiusSupplier.getAsInt(),
                 request.blockFilters(),
                 request.includeEntities(),
-                worldMemoryStore
+                worldMemoryStore,
+                request.includeMultiblocks()
+        );
+    }
+
+    /**
+     * Executes {@code POST /world/spatial_summary}: bounded, token-efficient on-demand
+     * surroundings summary (enclosure, exits, 6-direction clearance, clutter, multiblocks).
+     */
+    public Map<String, Object> spatialSummary(BridgeState.SpatialSummaryRequest request) {
+        SyntheticPlayer companion = requireOnlineCompanion();
+        Vec3 center = request.center() != null
+                ? new Vec3(request.center().x(), request.center().y(), request.center().z())
+                : null;
+        return WorldScanner.spatialSummary(
+                companion,
+                center,
+                request.radius(),
+                request.includeMultiblocks()
         );
     }
 

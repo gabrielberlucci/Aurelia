@@ -264,7 +264,23 @@ public final class BridgeState {
             Vec3Input center,
             int radius,
             List<String> blockFilters,
-            boolean includeEntities
+            boolean includeEntities,
+            boolean includeMultiblocks
+    ) {
+        public WorldScanRequest(
+                Vec3Input center,
+                int radius,
+                List<String> blockFilters,
+                boolean includeEntities
+        ) {
+            this(center, radius, blockFilters, includeEntities, false);
+        }
+    }
+
+    public record SpatialSummaryRequest(
+            Vec3Input center,
+            int radius,
+            boolean includeMultiblocks
     ) {
     }
 
@@ -891,6 +907,10 @@ public final class BridgeState {
         String broadcastChat(String requestedSender, String message, String optionalStatus);
 
         Map<String, Object> scanWorld(WorldScanRequest request);
+
+        default Map<String, Object> spatialSummary(SpatialSummaryRequest request) {
+            return Map.of("ok", false, "error", "spatial_summary_unavailable");
+        }
 
         Map<String, Object> inspectBlock(BlockInspectRequest request);
 

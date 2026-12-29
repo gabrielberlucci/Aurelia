@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import dev.aurelia.action.InteractHitMath;
 import dev.aurelia.action.UseItemTracker;
 import dev.aurelia.storage.BlockInspectionSupport;
+import org.jetbrains.annotations.Nullable;
 import org.squiddev.cobalt.Constants;
 import org.squiddev.cobalt.LuaError;
 import org.squiddev.cobalt.LuaState;
@@ -137,6 +138,7 @@ public final class LuaSandboxEngine {
         private final LuaClosure userChunk;
         private final LuaValue paramsLua;
         private final int hookStride;
+        private final List<String> registeredHostMethodNames;
 
         private boolean started = false;
         private boolean finished = false;
@@ -181,7 +183,9 @@ public final class LuaSandboxEngine {
 
             LuaTable globals = luaState.globals();
             installSandboxedGlobals(luaState, globals);
-            globals.rawset("host", createReadOnlyHostProxy(luaState));
+            HostProxy hostProxy = createReadOnlyHostProxy(luaState);
+            globals.rawset("host", hostProxy.table());
+            this.registeredHostMethodNames = hostProxy.registeredMethods();
 
             this.userChunk = LoadState.load(
                     luaState,
@@ -241,6 +245,21 @@ public final class LuaSandboxEngine {
 
         public SkillRecord.FailureDiagnostics finalDiagnostics() {
             return finalDiagnostics;
+        }
+
+        /**
+         * Exact set of {@code host.*} method names registered on this session's read-only host proxy.
+         * Used by the catalog parity test as the authoritative runtime binding list.
+         */
+        public List<String> registeredHostMethodNames() {
+            return registeredHostMethodNames;
+        }
+
+        /**
+         * Bounded summary of failed {@code host.*} calls recorded during this run (even if Lua ignored res.ok).
+         */
+        public List<Map<String, Object>> hostFailures() {
+            return stepTrace.failureSummaries();
         }
 
         /**
@@ -479,8 +498,23 @@ public final class LuaSandboxEngine {
                     ok,
                     duration,
                     summary,
-                    error
+                    error,
+                    extractFailureDetails(completedMap)
             );
+        }
+
+        private static Map<String, Object> extractFailureDetails(@Nullable Map<String, Object> result) {
+            if (result == null || Boolean.TRUE.equals(result.get("ok"))) {
+                return null;
+            }
+            Map<String, Object> details = new LinkedHashMap<>();
+            for (String key : List.of("error", "reason", "code", "message", "distance", "max_reach",
+                    "target_pos", "blockage", "item_id")) {
+                if (result.containsKey(key) && result.get(key) != null) {
+                    details.put(key, result.get(key));
+                }
+            }
+            return details.isEmpty() ? null : details;
         }
 
         private void installSandboxedGlobals(LuaState state, LuaTable globals) throws LuaError {
@@ -546,37 +580,49 @@ public final class LuaSandboxEngine {
             }
         }
 
-        private LuaTable createReadOnlyHostProxy(LuaState state) {
+        private record HostProxy(LuaTable table, List<String> registeredMethods) {
+        }
+
+        private HostProxy createReadOnlyHostProxy(LuaState state) {
             LuaTable backing = new LuaTable();
-            backing.rawset("log", new HostLogFn());
-            backing.rawset("chat", new HostChatFn());
-            backing.rawset("inventory_count", new HostInventoryCountFn());
-            backing.rawset("storage_search", new HostStorageSearchFn());
-            backing.rawset("find_blocks", new HostFindBlocksFn());
-            backing.rawset("move_to", new HostMoveToFn());
-            backing.rawset("container_inspect", new HostContainerInspectFn());
-            backing.rawset("container_transfer", new HostContainerTransferFn());
-            backing.rawset("craft", new HostCraftFn());
-            backing.rawset("adapter_call", new HostAdapterCallFn());
-            backing.rawset("sleep_ticks", new HostSleepTicksFn());
-            backing.rawset("state_get", new HostStateGetFn());
-            backing.rawset("state_set", new HostStateSetFn());
-            backing.rawset("empty_array", new HostEmptyArrayFn());
-            backing.rawset("abort", new HostAbortFn());
+            Map<String, LuaValue> bindings = new LinkedHashMap<>();
+            bindings.put("log", new HostLogFn());
+            bindings.put("chat", new HostChatFn());
+            bindings.put("inventory_count", new HostInventoryCountFn());
+            bindings.put("storage_search", new HostStorageSearchFn());
+            bindings.put("find_blocks", new HostFindBlocksFn());
+            bindings.put("move_to", new HostMoveToFn());
+            bindings.put("container_inspect", new HostContainerInspectFn());
+            bindings.put("container_transfer", new HostContainerTransferFn());
+            bindings.put("craft", new HostCraftFn());
+            bindings.put("adapter_call", new HostAdapterCallFn());
+            bindings.put("sleep_ticks", new HostSleepTicksFn());
+            bindings.put("state_get", new HostStateGetFn());
+            bindings.put("state_set", new HostStateSetFn());
+            bindings.put("empty_array", new HostEmptyArrayFn());
+            bindings.put("abort", new HostAbortFn());
             // Host API v2
-            backing.rawset("inspect_block", new HostInspectBlockFn());
-            backing.rawset("click_menu_button", new HostClickMenuButtonFn());
-            backing.rawset("select_slot", new HostSelectSlotFn());
-            backing.rawset("drop_item", new HostDropItemFn());
-            backing.rawset("knowledge_recipe", new HostKnowledgeRecipeFn());
-            backing.rawset("place_block", new HostPlaceBlockFn());
-            backing.rawset("mine_block", new HostMineBlockFn());
-            backing.rawset("interact_block", new HostInteractBlockFn());
-            backing.rawset("use_item", new HostUseItemFn());
-            backing.rawset("build_blueprint", new HostBuildBlueprintFn());
+            bindings.put("inspect_block", new HostInspectBlockFn());
+            bindings.put("click_menu_button", new HostClickMenuButtonFn());
+            bindings.put("select_slot", new HostSelectSlotFn());
+            bindings.put("drop_item", new HostDropItemFn());
+            bindings.put("knowledge_recipe", new HostKnowledgeRecipeFn());
+            bindings.put("place_block", new HostPlaceBlockFn());
+            bindings.put("mine_block", new HostMineBlockFn());
+            bindings.put("interact_block", new HostInteractBlockFn());
+            bindings.put("use_item", new HostUseItemFn());
+            bindings.put("build_blueprint", new HostBuildBlueprintFn());
             // Dynamic Mod API Bridge (m26)
-            backing.rawset("inspect_block_api", new HostInspectBlockApiFn());
-            backing.rawset("invoke_block_api", new HostInvokeBlockApiFn());
+            bindings.put("inspect_block_api", new HostInspectBlockApiFn());
+            bindings.put("invoke_block_api", new HostInvokeBlockApiFn());
+            // On-demand spatial surroundings (m29)
+            bindings.put("spatial_summary", new HostSpatialSummaryFn());
+
+            List<String> registeredNames = new ArrayList<>(bindings.size());
+            for (Map.Entry<String, LuaValue> entry : bindings.entrySet()) {
+                backing.rawset(entry.getKey(), entry.getValue());
+                registeredNames.add("host." + entry.getKey());
+            }
 
             LuaTable proxy = new LuaTable();
             LuaTable mt = new LuaTable();
@@ -599,7 +645,7 @@ public final class LuaSandboxEngine {
             });
             mt.rawset("__metatable", ValueFactory.valueOf("protected"));
             proxy.setMetatable(state, mt);
-            return proxy;
+            return new HostProxy(proxy, List.copyOf(registeredNames));
         }
 
         // --- Debug hook for per-tick and total instruction budgets ---
@@ -1499,6 +1545,52 @@ public final class LuaSandboxEngine {
             }
         }
 
+        private final class HostSpatialSummaryFn extends VarArgFunction {
+            @Override
+            public Varargs invoke(LuaState state, Varargs args) throws LuaError {
+                SkillHostBridge.Vec3d center = null;
+                int radius = 8;
+                boolean includeMultiblocks = true;
+                LuaValue optsVal = args.arg(1);
+                if (optsVal != null && !optsVal.isNil()) {
+                    LuaTable opts = optsVal.checkTable();
+                    center = parseOptionalVec3d(opts.rawget("center"), "center");
+                    LuaValue radiusVal = opts.rawget("radius");
+                    if (!radiusVal.isNil()) {
+                        radius = radiusVal.checkInteger();
+                    }
+                    LuaValue multiblocksVal = opts.rawget("include_multiblocks");
+                    if (!multiblocksVal.isNil()) {
+                        includeMultiblocks = multiblocksVal.checkBoolean();
+                    }
+                }
+                int line = currentLuaLine(coroutine);
+                Map<String, Object> traceArgs = new LinkedHashMap<>();
+                traceArgs.put("radius", radius);
+                traceArgs.put("include_multiblocks", includeMultiblocks);
+                if (center != null) {
+                    traceArgs.put("center", center.toMap());
+                }
+                Map<String, Object> result = bridge.spatialSummary(center, radius, includeMultiblocks);
+                if (result == null) {
+                    result = Map.of("ok", false, "error", "spatial_summary_failed");
+                }
+                boolean ok = Boolean.TRUE.equals(result.get("ok"));
+                String err = ok ? null : String.valueOf(result.getOrDefault("error", "spatial_summary_failed"));
+                Object enclosed = result.get("enclosed");
+                Object exits = result.get("exits");
+                int exitCount = exits instanceof List<?> list ? list.size() : 0;
+                stepTrace.record(
+                        elapsedTicks, line, "host.spatial_summary", traceArgs,
+                        ok, 0,
+                        ok ? ("enclosed=" + enclosed + " exits=" + exitCount) : ("failed: " + err),
+                        err,
+                        extractFailureDetails(result)
+                );
+                return LuaJsonCodec.javaToLua(state, result);
+            }
+        }
+
         private final class HostBuildBlueprintFn extends ResumableVarArgFunction<Object> {
             @Override
             protected Varargs invoke(LuaState state, DebugFrame frame, Varargs args) throws LuaError, UnwindThrowable {
@@ -1570,7 +1662,8 @@ public final class LuaSandboxEngine {
             if (immediate != null) {
                 boolean ok = Boolean.TRUE.equals(immediate.get("ok"));
                 String err = ok ? null : String.valueOf(immediate.getOrDefault("error", unavailableError));
-                stepTrace.record(elapsedTicks, line, callName, traceArgs, ok, 0, buildCallSummary(callName, immediate, null), err);
+                stepTrace.record(elapsedTicks, line, callName, traceArgs, ok, 0,
+                        buildCallSummary(callName, immediate, null), err, extractFailureDetails(immediate));
                 return LuaJsonCodec.javaToLua(state, immediate);
             }
             pendingOperation = op;

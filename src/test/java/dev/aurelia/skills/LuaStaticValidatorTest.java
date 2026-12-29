@@ -87,7 +87,7 @@ class LuaStaticValidatorTest {
 
     @Test
     void allowsAll27HostApiV2AndModApiMethods() {
-        assertEquals(27, LuaStaticValidator.ALLOWED_HOST_METHODS.size());
+        assertEquals(28, LuaStaticValidator.ALLOWED_HOST_METHODS.size());
         String lua = """
                 function run(params)
                     host.inspect_block(0, 64, 0, { include_nbt = false })
@@ -102,6 +102,7 @@ class LuaStaticValidatorTest {
                     host.build_blueprint({ inline_blueprint = { primitives = {} }, origin = { x = 0, y = 64, z = 0 } })
                     host.inspect_block_api(0, 64, 0, { include_menu = true })
                     host.invoke_block_api(0, 64, 0, "setActive", { true })
+                    host.spatial_summary({ radius = 8, include_multiblocks = true })
                     return { ok = true }
                 end
                 """;

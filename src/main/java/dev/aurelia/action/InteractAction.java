@@ -37,6 +37,7 @@ import java.util.Map;
 public final class InteractAction implements CompanionAction {
 
     private static final double SURVIVAL_REACH = 4.5;
+    private static final int MAX_REACH_RETRIES = 4;
 
     private final String id;
     @Nullable
@@ -59,6 +60,7 @@ public final class InteractAction implements CompanionAction {
 
     private boolean navigating = false;
     private boolean collectingDrops = false;
+    private int reachRetries = 0;
     @Nullable
     private MineAction.BoundedDropCollector dropCollector;
     @Nullable
@@ -227,22 +229,53 @@ public final class InteractAction implements CompanionAction {
         }
 
         Vec3 targetCenter = Vec3.atCenterOf(blockTarget);
-        if (companion.getEyePosition().distanceTo(targetCenter) > SURVIVAL_REACH) {
+        if (companion.getEyePosition().distanceTo(targetCenter) > SURVIVAL_REACH
+                || !LocomotionController.hasInteractionAccess(companion, companion.getEyePosition(), targetCenter, blockTarget, null)) {
+            if (reachRetries >= MAX_REACH_RETRIES) {
+                ctx.locomotion().stop(companion);
+                return navigationFailure(ctx, companion, "out_of_reach",
+                        "Block remains outside survival reach or line of sight after retries",
+                        blockTarget, targetCenter, blockId);
+            }
             if (!navigating) {
-                ctx.locomotion().setTarget(targetCenter, 3.2, false, true, true, confirmationId);
+                ctx.locomotion().setReachTarget(
+                        targetCenter,
+                        0.35,
+                        feet -> {
+                            Vec3 eye = new Vec3(feet.x, feet.y + companion.getEyeHeight(), feet.z);
+                            return eye.distanceTo(targetCenter) <= SURVIVAL_REACH
+                                    && LocomotionController.hasInteractionAccess(
+                                    companion, eye, targetCenter, blockTarget, null);
+                        },
+                        confirmationId,
+                        true
+                );
                 navigating = true;
             }
             LocomotionController.TickOutcome outcome = ctx.locomotion().tick(companion);
             if (outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED) {
                 navigating = false;
+                if (companion.getEyePosition().distanceTo(targetCenter) > SURVIVAL_REACH
+                        || !LocomotionController.hasInteractionAccess(companion, companion.getEyePosition(), targetCenter, blockTarget, null)) {
+                    reachRetries++;
+                    if (reachRetries >= MAX_REACH_RETRIES) {
+                        ctx.locomotion().stop(companion);
+                        return navigationFailure(ctx, companion, "out_of_reach",
+                                "Arrived near block but eye reach or interaction ray is still blocked",
+                                blockTarget, targetCenter, blockId);
+                    }
+                }
             } else if (outcome.status() == LocomotionController.TickOutcome.Status.FAILED) {
                 navigating = false;
-                if (companion.getEyePosition().distanceTo(targetCenter) > SURVIVAL_REACH) {
-                    return ActionTickResult.failed(
-                            outcome.errorCode() != null ? outcome.errorCode() : "target_unreachable",
-                            outcome.message() != null ? outcome.message() : "Could not reach block to interact",
-                            summary()
-                    );
+                if (companion.getEyePosition().distanceTo(targetCenter) > SURVIVAL_REACH
+                        || !LocomotionController.hasInteractionAccess(companion, companion.getEyePosition(), targetCenter, blockTarget, null)) {
+                    String code = "trapped_in_enclosure".equals(outcome.errorCode())
+                            ? "trapped_in_enclosure"
+                            : "target_unreachable";
+                    String reason = outcome.message() != null
+                            ? outcome.message()
+                            : "Could not reach block to interact";
+                    return navigationFailure(ctx, companion, code, reason, blockTarget, targetCenter, blockId);
                 }
             }
             return ActionTickResult.running();
@@ -379,8 +412,23 @@ public final class InteractAction implements CompanionAction {
         }
 
         if (companion.getEyePosition().distanceTo(target.getEyePosition()) > SURVIVAL_REACH) {
+            if (reachRetries >= MAX_REACH_RETRIES) {
+                ctx.locomotion().stop(companion);
+                return navigationFailure(ctx, companion, "out_of_reach",
+                        "Entity remains outside survival reach after retries",
+                        target.blockPosition(), target.getEyePosition(), null);
+            }
             if (!navigating) {
-                ctx.locomotion().setTarget(target.position(), 3.0, false, true, true, confirmationId);
+                ctx.locomotion().setReachTarget(
+                        target.position(),
+                        0.35,
+                        feet -> {
+                            Vec3 eye = new Vec3(feet.x, feet.y + companion.getEyeHeight(), feet.z);
+                            return eye.distanceTo(target.getEyePosition()) <= SURVIVAL_REACH;
+                        },
+                        confirmationId,
+                        true
+                );
                 navigating = true;
             } else {
                 ctx.locomotion().updateGoal(target.position());
@@ -388,14 +436,26 @@ public final class InteractAction implements CompanionAction {
             LocomotionController.TickOutcome outcome = ctx.locomotion().tick(companion);
             if (outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED) {
                 navigating = false;
+                if (companion.getEyePosition().distanceTo(target.getEyePosition()) > SURVIVAL_REACH) {
+                    reachRetries++;
+                    if (reachRetries >= MAX_REACH_RETRIES) {
+                        ctx.locomotion().stop(companion);
+                        return navigationFailure(ctx, companion, "out_of_reach",
+                                "Arrived near entity but still outside survival reach",
+                                target.blockPosition(), target.getEyePosition(), null);
+                    }
+                }
             } else if (outcome.status() == LocomotionController.TickOutcome.Status.FAILED) {
                 navigating = false;
                 if (companion.getEyePosition().distanceTo(target.getEyePosition()) > SURVIVAL_REACH) {
-                    return ActionTickResult.failed(
-                            outcome.errorCode() != null ? outcome.errorCode() : "target_unreachable",
-                            outcome.message() != null ? outcome.message() : "Could not reach entity to interact",
-                            summary()
-                    );
+                    String code = "trapped_in_enclosure".equals(outcome.errorCode())
+                            ? "trapped_in_enclosure"
+                            : "target_unreachable";
+                    String reason = outcome.message() != null
+                            ? outcome.message()
+                            : "Could not reach entity to interact";
+                    return navigationFailure(ctx, companion, code, reason,
+                            target.blockPosition(), target.getEyePosition(), null);
                 }
             }
             return ActionTickResult.running();
@@ -424,6 +484,35 @@ public final class InteractAction implements CompanionAction {
         details.put("result", result.name().toLowerCase(java.util.Locale.ROOT));
         details.put("consumes_action", result.consumesAction());
         return ActionTickResult.completed(details);
+    }
+
+    private static ActionTickResult navigationFailure(
+            ActionContext ctx,
+            SyntheticPlayer companion,
+            String code,
+            String reason,
+            BlockPos targetPos,
+            Vec3 aimPoint,
+            @Nullable String blockId
+    ) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("ok", false);
+        details.put("error", code);
+        details.put("reason", reason);
+        details.put("target_pos", Map.of("x", targetPos.getX(), "y", targetPos.getY(), "z", targetPos.getZ()));
+        details.put("distance", Math.round(companion.getEyePosition().distanceTo(aimPoint) * 100.0) / 100.0);
+        details.put("max_reach", SURVIVAL_REACH);
+        try {
+            details.put("blockage", LocomotionController.summarizeTargetBlockage(
+                    companion, targetPos, ctx.safetyGuard(), null, reason
+            ).toMap());
+        } catch (Throwable ignored) {
+            details.put("blockage", null);
+        }
+        if (blockId != null) {
+            details.put("block_id", blockId);
+        }
+        return ActionTickResult.failed(code, reason, details);
     }
 
     private static boolean isWorldModifyingItem(ItemStack stack) {

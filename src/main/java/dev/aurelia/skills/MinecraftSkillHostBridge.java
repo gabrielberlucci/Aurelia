@@ -743,6 +743,16 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
     }
 
     @Override
+    public Map<String, Object> spatialSummary(
+            @Nullable Vec3d center,
+            int radius,
+            boolean includeMultiblocks
+    ) {
+        Vec3 requested = center != null ? new Vec3(center.x(), center.y(), center.z()) : null;
+        return WorldScanner.spatialSummary(companion, requested, radius, includeMultiblocks);
+    }
+
+    @Override
     public PendingHostOperation startBuildBlueprint(BuildBlueprintSpec spec) {
         if (blueprintManager == null) {
             return immediateResultOperation(Map.of(
@@ -892,14 +902,20 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
                 }
                 case FAILED -> {
                     Map<String, Object> out = new LinkedHashMap<>();
-                    out.put("ok", false);
-                    out.put("error", res.errorCode() != null ? res.errorCode() : "action_failed");
-                    out.put("reason", res.message() != null ? res.message() : "Action failed");
-                    if (craftResultFormat) {
-                        out.put("crafted", 0);
-                    }
                     if (res.details() != null) {
                         out.putAll(res.details());
+                    }
+                    Object detailError = out.get("error");
+                    Object detailReason = out.get("reason");
+                    out.put("ok", false);
+                    out.put("error", res.errorCode() != null
+                            ? res.errorCode()
+                            : (detailError != null ? String.valueOf(detailError) : "action_failed"));
+                    out.put("reason", res.message() != null
+                            ? res.message()
+                            : (detailReason != null ? String.valueOf(detailReason) : "Action failed"));
+                    if (craftResultFormat && !out.containsKey("crafted")) {
+                        out.put("crafted", 0);
                     }
                     yield OperationTickResult.completed(out);
                 }

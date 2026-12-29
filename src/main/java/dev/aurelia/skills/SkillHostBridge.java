@@ -2,6 +2,7 @@ package dev.aurelia.skills;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Map;
@@ -119,6 +120,16 @@ public interface SkillHostBridge {
 
     default PendingHostOperation startPlaceBlock(PlaceSpec spec) {
         return unavailableOperation("place_block_unavailable");
+    }
+
+    // --- On-demand spatial surroundings (m29) ---
+
+    default Map<String, Object> spatialSummary(
+            @Nullable Vec3d center,
+            int radius,
+            boolean includeMultiblocks
+    ) {
+        return Map.of("ok", false, "error", "spatial_summary_unavailable");
     }
 
     default PendingHostOperation startMineBlock(MineSpec spec) {

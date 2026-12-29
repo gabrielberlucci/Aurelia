@@ -113,9 +113,10 @@ class LuaHostApiV2Test {
 
     @Test
     void modApiHostBindingsValidateAndRecordStepTrace() throws Exception {
-        assertEquals(27, LuaStaticValidator.ALLOWED_HOST_METHODS.size());
+        assertEquals(28, LuaStaticValidator.ALLOWED_HOST_METHODS.size());
         assertTrue(LuaStaticValidator.ALLOWED_HOST_METHODS.contains("inspect_block_api"));
         assertTrue(LuaStaticValidator.ALLOWED_HOST_METHODS.contains("invoke_block_api"));
+        assertTrue(LuaStaticValidator.ALLOWED_HOST_METHODS.contains("spatial_summary"));
 
         String lua = """
                 function run(params)
@@ -167,9 +168,11 @@ class LuaHostApiV2Test {
                     local x = host.interact_block({ x = 0, y = 64, z = 0 })
                     local u = host.use_item()
                     local b = host.build_blueprint({ blueprint_id = "test", origin = { x = 0, y = 64, z = 0 } })
+                    local ss = host.spatial_summary()
                     return {
                         ok = (not i.ok) and (not c.ok) and (not s.ok) and (not d.ok) and (not r.ok)
                             and (not p.ok) and (not m.ok) and (not x.ok) and (not u.ok) and (not b.ok)
+                            and (not ss.ok)
                     }
                 end
                 """;

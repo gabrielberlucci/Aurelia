@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 1.11.1
+  version: 1.12.0
   description: >
     Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
     Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Serve (or Funnel),
@@ -47,7 +47,11 @@ info:
     and Phase 5 (m26) Dynamic Mod API Bridge (/world/inspect_block_api, /world/invoke_block_api,
     /mod_api/approvals) with anti-RCE reflection policy, 1-hop Optional unwrapping, clickable
     first-time chat approval persisted in approved_mod_methods.json, safe read-only getters,
-    auto block-sync, mod_api_* events, /aurelia modapi commands, and 27 Lua host.* bindings.
+    auto block-sync, mod_api_* events, /aurelia modapi commands, and 27 Lua host.* bindings,
+    and Phase 5 (m29) on-demand multiblock/machine/cable scan grouping (POST /world/scan
+    include_multiblocks), compact on-demand surroundings summary (POST /world/spatial_summary),
+    explicit structured place_block/mine/interact failures with host_failures surfacing, and
+    28 documented host.* bindings served by GET /skills/host_api.
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -389,8 +393,12 @@ paths:
       summary: Bounded 3D world perception scan for notable blocks and entities
       description: >
         Scans loaded chunks within a clamped radius around Muse (or `center`), returning notable blocks/POIs
-        (ores, containers, stations, portals, beds, hazards, logs, or exact block IDs) and nearby entities
-        (players, mobs, vehicles/mounts, items) sorted by distance and capped for TPS safety.
+        (ores, containers, stations, portals, beds, hazards, logs, machines, pipes_cables, or exact block IDs)
+        and nearby entities (players, mobs, vehicles/mounts, items) sorted by distance and capped for TPS
+        safety. Optional `include_multiblocks: true` (also auto-enabled when `multiblocks` is in
+        `block_filters`) clusters connected structural blocks sharing a namespace/family into compact
+        `multiblocks` records (bounds, counts, ports/controllers, optional read-only formed state) and
+        deduplicates raw casing/glass entries from `blocks`. Never force-loads chunks.
       requestBody:
         required: false
         content:
@@ -404,6 +412,39 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorldScanResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /world/spatial_summary:
+    post:
+      operationId: spatialSummary
+      summary: On-demand compact spatial surroundings summary
+      description: >
+        Returns a bounded, token-efficient surroundings snapshot without force-loading chunks:
+        enclosure status and bounds, nearest physical exits with walk vs hover clearance,
+        6-direction obstruction reports (`open|wall|cable|machine|multiblock|hazard|door`),
+        immediate clearance flags (`can_walk_out`, `can_hover_out`, `standing_space`), compact
+        nearby obstacles summary for pipes/cables, machines, and hazards, and grouped multiblocks
+        intersecting or adjacent to the scan sphere. Reuses m28 traversal/enclosure primitives
+        and is strictly on-demand (never serialized into `GET /world/state`).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SpatialSummaryRequest"
+      responses:
+        "200":
+          description: Compact spatial surroundings summary.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpatialSummaryResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -678,10 +719,13 @@ paths:
       summary: Place a block item at an explicit position or auto-selected nearby spot
       description: >
         Places a block item from inventory (or storage when pull_from_storage is true) at an explicit
-        pos or auto-selected nearby air/replaceable spot around self or a player. Rejects entity AABB
-        overlap, fluids/lava/fire, and SafetyGuard PLACE denials; sidesteps if the companion overlaps
-        the target hitbox; sneaks on interactive support blocks; and verifies the target block state
-        actually changed post-placement.
+        pos or auto-selected nearby air/replaceable spot around self or a player. Uses grounded+hover
+        `setReachTarget` navigation checking live eye-to-hit survival reach (4.5) and an unobstructed
+        interaction ray, caps post-arrival retries, rejects entity AABB overlap, fluids/lava/fire, and
+        SafetyGuard PLACE denials; sidesteps if the companion overlaps the target hitbox; sneaks on
+        interactive support blocks; verifies the target block state actually changed; and returns
+        structured failure fields (`ok=false`, `error`, `reason`, `distance`, `max_reach`,
+        `target_pos`, and compact `blockage`).
       requestBody:
         required: true
         content:
@@ -1815,7 +1859,7 @@ paths:
       summary: Validate and persist a reusable global Lua 5.2 skill
       description: >
         Runs static pre-validation (Cobalt syntax check, forbidden sandbox API scan, canonical
-        `function run(params)` entry-point check, 25-method Host API v2 allow-list check) and atomically
+        `function run(params)` entry-point check, 28-method Host API v2 allow-list check) and atomically
         persists the skill under `config/aurelia/skills/` keyed by `(mod_id, mod_version, skill_id)`.
         Host API v2 adds `inspect_block`, `click_menu_button`, `select_slot`, `drop_item`,
         `knowledge_recipe`, `place_block`, `mine_block`, `interact_block`, `use_item`, and
@@ -1906,8 +1950,10 @@ paths:
         tick-sliced `SkillRunAction` inside `ActionRunner` (or returns static validation results
         only when `dry_validate_only: true`). Emits `skill_started`, `skill_completed`,
         `skill_failed` (with line number, source snippet, step-trace, and live world/capability/slot
-        diagnostics), or `skill_cancelled` events on `GET /events/wait`.
-        Supports all 25 Host API v2 `host.*` methods: 15 v1 methods (`log`, `chat`, `inventory_count`,
+        diagnostics), or `skill_cancelled` events on `GET /events/wait`. Completion payloads include
+        a bounded `host_failures` list (call, line, error code, reason, key args/result details) and
+        `step_trace` so ignored failed `host.*` calls remain visible.
+        Supports all 28 Host API v2 `host.*` methods: 15 v1 methods (`log`, `chat`, `inventory_count`,
         `storage_search`, `find_blocks`, `move_to`, `container_inspect`,
         `container_transfer(from_pos, to_pos, filter?, max_count?)` with positional endpoints
         `'inventory'` or `{ x = int, y = int, z = int }`, optional `filter` table
@@ -1918,7 +1964,8 @@ paths:
         methods (`place_block`, `mine_block` max 64 targets, `interact_block` with `face`/`hand`/`sneak`/
         `hit_offset`/`entity_id`/`ultimine`, `use_item` hold_ticks 0..200, and `build_blueprint` for
         saved `blueprint_id` or `inline_blueprint` gated by `[skills].directBlueprintMaxBlocks`,
-        default 64, returning `confirmation_required` with a Ghost Preview when exceeded and untrusted).
+        default 64, returning `confirmation_required` with a Ghost Preview when exceeded and untrusted),
+        plus `inspect_block_api`/`invoke_block_api` and synchronous `spatial_summary(opts?)`.
       requestBody:
         required: true
         content:
@@ -1942,6 +1989,40 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "409":
           $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /skills/host_api:
+    get:
+      operationId: getSkillHostApi
+      summary: List machine-readable host.* signatures documented by SkillHostApiCatalog
+      description: >
+        Returns the single-source `SkillHostApiCatalog` metadata for all 28 registered `host.*`
+        Lua bindings (params, types, defaults, constraints, returns, error codes, and Lua examples),
+        optionally filtered by `category` or `method`.
+      parameters:
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [utility, world, storage, movement, actions, crafting, knowledge, mod_api, state]
+        - name: method
+          in: query
+          required: false
+          schema:
+            type: string
+            description: Method name with or without host. prefix (e.g. spatial_summary or host.spatial_summary)
+      responses:
+        "200":
+          description: Documented host.* method catalog.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkillHostApiResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /build/blueprint/create:
@@ -3136,10 +3217,14 @@ components:
           type: array
           items:
             type: string
-          description: Exact block IDs (e.g. minecraft:iron_ore) or categories (ores, containers, hazards, stations, portals, beds, logs).
+          description: Exact block IDs (e.g. minecraft:iron_ore) or categories (ores, containers, hazards, stations, portals, beds, logs, machines, pipes_cables, multiblocks).
         include_entities:
           type: boolean
           default: true
+        include_multiblocks:
+          type: boolean
+          default: false
+          description: Group connected structural blocks into whole multiblock records and deduplicate their raw casing blocks. Auto-enabled when `multiblocks` is in `block_filters`.
     ScannedBlock:
       type: object
       required:
@@ -3238,6 +3323,185 @@ components:
           type: integer
         entities_truncated:
           type: boolean
+        multiblocks:
+          type: array
+          description: Present when include_multiblocks=true (or multiblocks filter requested).
+          items:
+            $ref: "#/components/schemas/MultiblockRecord"
+        deduplicated_multiblock_blocks:
+          type: integer
+          description: Number of raw structural casing/glass blocks folded into grouped multiblocks.
+    MultiblockBounds:
+      type: object
+      properties:
+        min:
+          $ref: "#/components/schemas/BlockPos"
+        max:
+          $ref: "#/components/schemas/BlockPos"
+        size:
+          $ref: "#/components/schemas/BlockPos"
+    MultiblockRecord:
+      type: object
+      required:
+        - family
+        - mod_id
+        - block_count
+        - bounds
+        - companion_inside
+        - block_types
+        - ports_and_controllers
+      properties:
+        family:
+          type: string
+        mod_id:
+          type: string
+        formed:
+          type: ["boolean", "null"]
+          description: Optional read-only reflection probe (null when unknown/unsupported).
+        block_count:
+          type: integer
+        bounds:
+          $ref: "#/components/schemas/MultiblockBounds"
+        companion_inside:
+          type: boolean
+        block_types:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              count:
+                type: integer
+        ports_and_controllers:
+          type: array
+          items:
+            type: object
+            properties:
+              block_id:
+                type: string
+              pos:
+                $ref: "#/components/schemas/BlockPos"
+              exposed_faces:
+                type: array
+                items:
+                  type: string
+                  enum: [north, south, east, west, up, down]
+    SpatialSummaryRequest:
+      type: object
+      properties:
+        center:
+          $ref: "#/components/schemas/Vec3"
+        radius:
+          type: integer
+          default: 8
+          description: Clamped to 3..16.
+        include_multiblocks:
+          type: boolean
+          default: true
+    SpatialSummaryResponse:
+      type: object
+      required:
+        - ok
+        - dimension
+        - center
+        - radius
+        - enclosed
+        - enclosure_bounds
+        - exits
+        - directions
+        - clearance
+        - obstacles_summary
+        - multiblocks
+      properties:
+        ok:
+          type: boolean
+        dimension:
+          type: string
+        center:
+          $ref: "#/components/schemas/Vec3"
+        radius:
+          type: integer
+        loaded:
+          type: boolean
+        enclosed:
+          type: boolean
+        enclosure_bounds:
+          oneOf:
+            - $ref: "#/components/schemas/MultiblockBounds"
+            - type: "null"
+        exits:
+          type: array
+          items:
+            type: object
+            properties:
+              pos:
+                $ref: "#/components/schemas/BlockPos"
+              kind:
+                type: string
+                enum: [door, gap, ceiling_opening, open_sky]
+              clearance:
+                type: string
+                enum: [walk, hover]
+              distance:
+                type: number
+        directions:
+          type: object
+          properties:
+            north:
+              $ref: "#/components/schemas/SpatialDirectionReport"
+            south:
+              $ref: "#/components/schemas/SpatialDirectionReport"
+            east:
+              $ref: "#/components/schemas/SpatialDirectionReport"
+            west:
+              $ref: "#/components/schemas/SpatialDirectionReport"
+            up:
+              $ref: "#/components/schemas/SpatialDirectionReport"
+            down:
+              $ref: "#/components/schemas/SpatialDirectionReport"
+        clearance:
+          type: object
+          properties:
+            can_walk_out:
+              type: boolean
+            can_hover_out:
+              type: boolean
+            standing_space:
+              type: boolean
+        obstacles_summary:
+          type: object
+          properties:
+            pipes_cables:
+              $ref: "#/components/schemas/SpatialObstacleSummary"
+            machines:
+              $ref: "#/components/schemas/SpatialObstacleSummary"
+            hazards:
+              $ref: "#/components/schemas/SpatialObstacleSummary"
+        multiblocks:
+          type: array
+          items:
+            $ref: "#/components/schemas/MultiblockRecord"
+    SpatialDirectionReport:
+      type: object
+      properties:
+        clear_distance:
+          type: integer
+        obstructed:
+          type: boolean
+        block_id:
+          type: ["string", "null"]
+        obstruction:
+          type: string
+          enum: [open, wall, cable, machine, multiblock, hazard, door]
+    SpatialObstacleSummary:
+      type: object
+      properties:
+        count:
+          type: integer
+        nearest:
+          type: ["object", "null"]
+          additionalProperties: true
     SafetyConfirmationRequest:
       type: object
       required:
@@ -5317,6 +5581,98 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SkillValidationIssue"
+        host_failures:
+          type: array
+          description: Bounded failed host.* call summaries surfaced on skill_completed events.
+          items:
+            type: object
+            additionalProperties: true
+        step_trace:
+          type: array
+          description: Bounded host.* step trace entries; failed calls include error_code and reason.
+          items:
+            type: object
+            additionalProperties: true
+    SkillHostApiResponse:
+      type: object
+      required:
+        - ok
+        - api_version
+        - method_count
+        - methods
+      properties:
+        ok:
+          type: boolean
+        api_version:
+          type: string
+          example: "2.0"
+        category:
+          type: ["string", "null"]
+        method:
+          type: ["string", "null"]
+        method_count:
+          type: integer
+        methods:
+          type: array
+          items:
+            $ref: "#/components/schemas/SkillHostApiMethod"
+    SkillHostApiMethod:
+      type: object
+      required:
+        - name
+        - category
+        - yielding
+        - signature
+        - summary
+        - params
+        - returns
+        - errors
+        - example
+      properties:
+        name:
+          type: string
+          example: host.spatial_summary
+        category:
+          type: string
+          enum: [utility, world, storage, movement, actions, crafting, knowledge, mod_api, state]
+        yielding:
+          type: boolean
+        signature:
+          type: string
+        summary:
+          type: string
+        params:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              type:
+                type: string
+              required:
+                type: boolean
+              default:
+                type: ["object", "string", "number", "boolean", "null"]
+              constraints:
+                type: string
+        returns:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              type:
+                type: string
+              description:
+                type: string
+        errors:
+          type: array
+          items:
+            type: string
+        example:
+          type: string
     SkillFailedEventPayload:
       type: object
       description: >
@@ -5374,6 +5730,12 @@ components:
         environment_diagnostics:
           type: object
           additionalProperties: true
+        host_failures:
+          type: array
+          description: Bounded failed host.* call summary list when present.
+          items:
+            type: object
+            additionalProperties: true
     VisionCaptureRequest:
       type: object
       additionalProperties: false

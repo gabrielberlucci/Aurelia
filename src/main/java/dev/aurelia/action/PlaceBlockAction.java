@@ -42,9 +42,11 @@ import java.util.Set;
  */
 public final class PlaceBlockAction implements CompanionAction {
 
-    private static final double SURVIVAL_REACH = 4.5;
+    private static final double SURVIVAL_REACH = ReachDiagnostics.SURVIVAL_REACH;
     private static final int MAX_SIDESTEP_TICKS = 40;
     private static final int MAX_PULL_ATTEMPTS = 2;
+    private static final int MAX_REACH_RETRIES = ReachDiagnostics.MAX_REACH_RETRIES;
+    private static final double REACH_TOLERANCE = ReachDiagnostics.REACH_TOLERANCE;
 
     private final String id;
     private final String itemId;
@@ -67,6 +69,7 @@ public final class PlaceBlockAction implements CompanionAction {
     private boolean navigating;
     private boolean sidestepping;
     private int sidestepTicks;
+    private int reachRetries;
     private int pullAttempts;
     private boolean pulledFromStorage;
     @Nullable
@@ -118,11 +121,12 @@ public final class PlaceBlockAction implements CompanionAction {
         // 1. Validate item exists and is a BlockItem
         ResourceLocation itemKey = ResourceLocation.tryParse(itemId);
         if (itemKey == null || !BuiltInRegistries.ITEM.containsKey(itemKey)) {
-            return ActionTickResult.failed("item_not_found", "Unknown item ID: " + itemId, summary());
+            return fail(ctx, companion, "item_not_found", "Unknown item ID: " + itemId, explicitPos, null, null, null);
         }
         Item item = BuiltInRegistries.ITEM.get(itemKey);
         if (!(item instanceof BlockItem blockItem)) {
-            return ActionTickResult.failed("not_a_block_item", "Item " + itemId + " cannot be placed as a block", summary());
+            return fail(ctx, companion, "not_a_block_item", "Item " + itemId + " cannot be placed as a block",
+                    explicitPos, null, null, null);
         }
 
         // 2. Finish any pending base-chest storage pull first
@@ -139,7 +143,8 @@ public final class PlaceBlockAction implements CompanionAction {
                     return pullStep;
                 }
             }
-            return ActionTickResult.failed("item_not_found", "Item " + itemId + " not found in inventory", summary());
+            return fail(ctx, companion, "item_not_found", "Item " + itemId + " not found in inventory",
+                    explicitPos, null, null, null);
         }
 
         ItemStack stack = companion.getInventory().items.get(invSlot);
@@ -147,11 +152,14 @@ public final class PlaceBlockAction implements CompanionAction {
                 itemId, stack.getRarity().name(), confirmationId
         );
         if (!rareDecision.allowed()) {
-            return ActionTickResult.failed(rareDecision.code(), rareDecision.reason(), Map.of(
-                    "item_id", itemId,
-                    "requires_confirmation", true,
-                    "scope", SafetyGuard.itemScopeKey(itemId)
-            ));
+            Map<String, Object> details = failureDetails(
+                    ctx, companion, rareDecision.code(), rareDecision.reason(),
+                    explicitPos, null, null, null
+            );
+            details.put("item_id", itemId);
+            details.put("requires_confirmation", true);
+            details.put("scope", SafetyGuard.itemScopeKey(itemId));
+            return ActionTickResult.failed(rareDecision.code(), rareDecision.reason(), details);
         }
 
         // 4. Resolve placement target and support face
@@ -168,7 +176,8 @@ public final class PlaceBlockAction implements CompanionAction {
         Direction clickFace = toDirection(candidate.face());
 
         if (!level.isLoaded(targetPos) || !level.isLoaded(supportPos)) {
-            return ActionTickResult.failed("chunk_unloaded", "Placement target is in an unloaded chunk", summary());
+            return fail(ctx, companion, "chunk_unloaded", "Placement target is in an unloaded chunk",
+                    targetPos, supportPos, clickFace, null);
         }
 
         // Re-check SafetyGuard PLACE permission
@@ -186,35 +195,66 @@ public final class PlaceBlockAction implements CompanionAction {
                 confirmationId
         );
         if (!placeDecision.allowed()) {
-            return ActionTickResult.failed(placeDecision.code(), placeDecision.reason(), Map.of(
-                    "hard_denied", placeDecision.hardDenied(),
-                    "requires_confirmation", placeDecision.requiresConfirmation(),
-                    "scope", SafetyGuard.blockScopeKey(dim, targetPos.getX(), targetPos.getY(), targetPos.getZ())
-            ));
+            Map<String, Object> details = failureDetails(
+                    ctx, companion, placeDecision.code(), placeDecision.reason(),
+                    targetPos, supportPos, clickFace, null
+            );
+            details.put("hard_denied", placeDecision.hardDenied());
+            details.put("requires_confirmation", placeDecision.requiresConfirmation());
+            details.put("scope", SafetyGuard.blockScopeKey(dim, targetPos.getX(), targetPos.getY(), targetPos.getZ()));
+            return ActionTickResult.failed(placeDecision.code(), placeDecision.reason(), details);
         }
 
-        // 5. Navigate within survival reach of support click point
+        // 5. Navigate within live survival reach (eye -> hit point <= 4.5 + unobstructed ray)
         Vec3 hitVec = Vec3.atCenterOf(supportPos).add(
                 clickFace.getStepX() * 0.5,
                 clickFace.getStepY() * 0.5,
                 clickFace.getStepZ() * 0.5
         );
-        if (!sidestepping && companion.getEyePosition().distanceTo(hitVec) > SURVIVAL_REACH) {
+        if (!sidestepping && !isReachableForPlacement(companion, hitVec, supportPos, targetPos)) {
             if (!navigating) {
-                ctx.locomotion().setTarget(Vec3.atCenterOf(targetPos), 3.0, false, true, true, confirmationId);
+                if (reachRetries >= MAX_REACH_RETRIES) {
+                    ctx.locomotion().stop(companion);
+                    return fail(ctx, companion, "out_of_reach",
+                            "Companion remains outside survival reach / line of sight after " + reachRetries + " retries",
+                            targetPos, supportPos, clickFace, hitVec);
+                }
+                Vec3 accessGoal = hitVec;
+                ctx.locomotion().setReachTarget(
+                        accessGoal,
+                        REACH_TOLERANCE,
+                        feet -> {
+                            Vec3 eye = new Vec3(feet.x, feet.y + companion.getEyeHeight(), feet.z);
+                            return eye.distanceTo(hitVec) <= SURVIVAL_REACH
+                                    && LocomotionController.hasInteractionAccess(
+                                    companion, eye, hitVec, supportPos, targetPos);
+                        },
+                        confirmationId,
+                        reachRetries == 0
+                );
                 navigating = true;
             }
             LocomotionController.TickOutcome outcome = ctx.locomotion().tick(companion);
             if (outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED) {
                 navigating = false;
+                if (!isReachableForPlacement(companion, hitVec, supportPos, targetPos)) {
+                    reachRetries++;
+                    if (reachRetries >= MAX_REACH_RETRIES) {
+                        ctx.locomotion().stop(companion);
+                        return fail(ctx, companion, "out_of_reach",
+                                "Arrived near placement target but eye reach or interaction ray is still blocked",
+                                targetPos, supportPos, clickFace, hitVec);
+                    }
+                }
             } else if (outcome.status() == LocomotionController.TickOutcome.Status.FAILED) {
                 navigating = false;
-                if (companion.getEyePosition().distanceTo(hitVec) > SURVIVAL_REACH) {
-                    return ActionTickResult.failed(
-                            outcome.errorCode() != null ? outcome.errorCode() : "target_unreachable",
-                            outcome.message() != null ? outcome.message() : "Could not reach placement position",
-                            posDetails(targetPos, supportPos, clickFace)
-                    );
+                if (!isReachableForPlacement(companion, hitVec, supportPos, targetPos)) {
+                    String code = mapNavigationFailureCode(outcome.errorCode());
+                    String reason = outcome.message() != null
+                            ? outcome.message()
+                            : "Could not reach placement position";
+                    return fail(ctx, companion, code, reason,
+                            targetPos, supportPos, clickFace, hitVec);
                 }
             }
             return ActionTickResult.running();
@@ -224,26 +264,29 @@ public final class PlaceBlockAction implements CompanionAction {
             ctx.locomotion().stop(companion);
             navigating = false;
         }
+        if (!isReachableForPlacement(companion, hitVec, supportPos, targetPos)) {
+            String code = companion.getEyePosition().distanceTo(hitVec) > SURVIVAL_REACH
+                    ? "out_of_reach" : "target_unreachable";
+            return fail(ctx, companion, code,
+                    "Placement support face is no longer reachable",
+                    targetPos, supportPos, clickFace, hitVec);
+        }
 
         // 6. Sidestep if companion AABB overlaps the target block hitbox
         AABB targetBox = new AABB(targetPos);
         if (companion.getBoundingBox().intersects(targetBox)) {
             if (sidestepTicks >= MAX_SIDESTEP_TICKS) {
                 ctx.locomotion().stop(companion);
-                return ActionTickResult.failed(
-                        "blocked_by_entity",
+                return fail(ctx, companion, "blocked_by_entity",
                         "Companion could not move clear of target block hitbox",
-                        posDetails(targetPos, supportPos, clickFace)
-                );
+                        targetPos, supportPos, clickFace, hitVec);
             }
             if (!sidestepping) {
                 Vec3 sidestepGoal = chooseSidestepGoal(companion, level, targetPos);
                 if (sidestepGoal == null) {
-                    return ActionTickResult.failed(
-                            "blocked_by_entity",
+                    return fail(ctx, companion, "blocked_by_entity",
                             "No clear adjacent spot to sidestep out of target block",
-                            posDetails(targetPos, supportPos, clickFace)
-                    );
+                            targetPos, supportPos, clickFace, hitVec);
                 }
                 ctx.locomotion().setTarget(sidestepGoal, 0.4, false, false, false, confirmationId);
                 sidestepping = true;
@@ -265,27 +308,24 @@ public final class PlaceBlockAction implements CompanionAction {
         // Reject if any nearby player overlaps target block
         for (ServerPlayer player : level.players()) {
             if (player.getId() != companion.getId() && player.getBoundingBox().intersects(targetBox)) {
-                return ActionTickResult.failed(
-                        "blocked_by_entity",
+                return fail(ctx, companion, "blocked_by_entity",
                         "Player " + player.getGameProfile().getName() + " is standing inside target block",
-                        posDetails(targetPos, supportPos, clickFace)
-                );
+                        targetPos, supportPos, clickFace, hitVec);
             }
         }
 
         // Reject fluids/lava/fire appearing right before placement
         if (isFluidOrHazard(level, targetPos) || !beforeState.canBeReplaced()) {
-            return ActionTickResult.failed(
-                    "placement_blocked",
+            return fail(ctx, companion, "placement_rejected",
                     "Target position is occupied or hazardous",
-                    posDetails(targetPos, supportPos, clickFace)
-            );
+                    targetPos, supportPos, clickFace, hitVec);
         }
 
         // 7. Move block item to MAIN_HAND
         int currentSlot = findItemSlot(companion.getInventory(), itemId);
         if (currentSlot < 0) {
-            return ActionTickResult.failed("item_not_found", "Item " + itemId + " disappeared from inventory", summary());
+            return fail(ctx, companion, "item_not_found", "Item " + itemId + " disappeared from inventory",
+                    targetPos, supportPos, clickFace, hitVec);
         }
         swapToMainHand(companion.getInventory(), currentSlot);
         ItemStack held = companion.getMainHandItem();
@@ -311,11 +351,10 @@ public final class PlaceBlockAction implements CompanionAction {
         // 9. Verify the block state at targetPos actually changed
         BlockState afterState = level.getBlockState(targetPos);
         if (afterState.equals(beforeState) || afterState.isAir()) {
-            return ActionTickResult.failed(
-                    "placement_rejected",
-                    "Server rejected placing " + itemId + " at (" + targetPos.getX() + ", " + targetPos.getY() + ", " + targetPos.getZ() + ")",
-                    posDetails(targetPos, supportPos, clickFace)
-            );
+            return fail(ctx, companion, "placement_rejected",
+                    "Server rejected placing " + itemId + " at ("
+                            + targetPos.getX() + ", " + targetPos.getY() + ", " + targetPos.getZ() + ")",
+                    targetPos, supportPos, clickFace, hitVec);
         }
 
         Map<String, Object> details = new LinkedHashMap<>();
@@ -351,7 +390,8 @@ public final class PlaceBlockAction implements CompanionAction {
         if (explicitPos != null) {
             autoSelected = false;
             if (!level.isLoaded(explicitPos)) {
-                return ActionTickResult.failed("chunk_unloaded", "Target block is in an unloaded chunk", summary());
+                return fail(ctx, companion, "chunk_unloaded", "Target block is in an unloaded chunk",
+                        explicitPos, null, null, null);
             }
             BlockState existing = level.getBlockState(explicitPos);
             String existingId = BuiltInRegistries.BLOCK.getKey(existing.getBlock()).toString();
@@ -366,17 +406,24 @@ public final class PlaceBlockAction implements CompanionAction {
                     confirmationId
             );
             if (!safety.allowed()) {
-                return ActionTickResult.failed(safety.code(), safety.reason(), Map.of(
-                        "hard_denied", safety.hardDenied(),
-                        "requires_confirmation", safety.requiresConfirmation(),
-                        "scope", SafetyGuard.blockScopeKey(dim, explicitPos.getX(), explicitPos.getY(), explicitPos.getZ())
-                ));
+                Map<String, Object> details = failureDetails(
+                        ctx, companion, safety.code(), safety.reason(),
+                        explicitPos, null, null, null
+                );
+                details.put("hard_denied", safety.hardDenied());
+                details.put("requires_confirmation", safety.requiresConfirmation());
+                details.put("scope", SafetyGuard.blockScopeKey(dim, explicitPos.getX(), explicitPos.getY(), explicitPos.getZ()));
+                return ActionTickResult.failed(safety.code(), safety.reason(), details);
             }
             if (isFluidOrHazard(level, explicitPos)) {
-                return ActionTickResult.failed("hazardous_position", "Cannot place block inside fluid, lava, or fire", summary());
+                return fail(ctx, companion, "placement_rejected",
+                        "Cannot place block inside fluid, lava, or fire",
+                        explicitPos, null, null, null);
             }
             if (!existing.canBeReplaced()) {
-                return ActionTickResult.failed("position_occupied", "Target position is already occupied by " + existingId, summary());
+                return fail(ctx, companion, "position_occupied",
+                        "Target position is already occupied by " + existingId,
+                        explicitPos, null, null, null);
             }
             // For explicit pos, allow companion to overlap temporarily so step 6 can sidestep!
             BlockPlacementSelector.WorldView view = createWorldView(level, ctx.safetyGuard(), dim, List.of());
@@ -384,11 +431,10 @@ public final class PlaceBlockAction implements CompanionAction {
                     explicitPos.getX(), explicitPos.getY(), explicitPos.getZ(), wallAttachable, preferredFace, view
             );
             if (opt.isEmpty()) {
-                return ActionTickResult.failed(
-                        "no_support_face",
-                        "No solid adjacent support face found at (" + explicitPos.getX() + ", " + explicitPos.getY() + ", " + explicitPos.getZ() + ")",
-                        summary()
-                );
+                return fail(ctx, companion, "no_support_face",
+                        "No solid adjacent support face found at ("
+                                + explicitPos.getX() + ", " + explicitPos.getY() + ", " + explicitPos.getZ() + ")",
+                        explicitPos, null, null, null);
             }
             resolvedCandidate = opt.get();
             return null;
@@ -400,7 +446,9 @@ public final class PlaceBlockAction implements CompanionAction {
         if ("player".equals(near)) {
             ServerPlayer targetPlayer = findTargetPlayer(level, companion, playerName);
             if (targetPlayer == null) {
-                return ActionTickResult.failed("player_not_found", "No target player found for near='player' placement", summary());
+                return fail(ctx, companion, "player_not_found",
+                        "No target player found for near='player' placement",
+                        null, null, null, null);
             }
             anchorPos = targetPlayer.blockPosition();
         } else {
@@ -413,11 +461,9 @@ public final class PlaceBlockAction implements CompanionAction {
                 anchorPos.getX(), anchorPos.getY(), anchorPos.getZ(), wallAttachable, preferredFace, view
         );
         if (opt.isEmpty()) {
-            return ActionTickResult.failed(
-                    "no_valid_placement_spot",
+            return fail(ctx, companion, "no_valid_placement_spot",
                     "No valid safe spot found within radius 1-4 to place " + itemId,
-                    summary()
-            );
+                    null, null, null, null);
         }
         resolvedCandidate = opt.get();
         return null;
@@ -560,7 +606,18 @@ public final class PlaceBlockAction implements CompanionAction {
         Vec3 center = Vec3.atCenterOf(chestPos);
         if (companion.getEyePosition().distanceTo(center) > SURVIVAL_REACH) {
             if (!navigating) {
-                ctx.locomotion().setTarget(center, 3.0, false, true, true, confirmationId);
+                ctx.locomotion().setReachTarget(
+                        center,
+                        REACH_TOLERANCE,
+                        feet -> {
+                            Vec3 eye = new Vec3(feet.x, feet.y + companion.getEyeHeight(), feet.z);
+                            return eye.distanceTo(center) <= SURVIVAL_REACH
+                                    && LocomotionController.hasInteractionAccess(
+                                    companion, eye, center, chestPos, null);
+                        },
+                        confirmationId,
+                        true
+                );
                 navigating = true;
             }
             LocomotionController.TickOutcome outcome = ctx.locomotion().tick(companion);
@@ -588,6 +645,111 @@ public final class PlaceBlockAction implements CompanionAction {
         }
         pendingPullChestPos = null;
         return ActionTickResult.running();
+    }
+
+    private boolean isReachableForPlacement(
+            SyntheticPlayer companion,
+            Vec3 hitVec,
+            BlockPos supportPos,
+            BlockPos targetPos
+    ) {
+        Vec3 eye = companion.getEyePosition();
+        return eye.distanceTo(hitVec) <= SURVIVAL_REACH
+                && LocomotionController.hasInteractionAccess(
+                companion, eye, hitVec, supportPos, targetPos);
+    }
+
+    static String mapNavigationFailureCode(@Nullable String outcomeCode) {
+        return ReachDiagnostics.mapNavigationFailureCode(outcomeCode);
+    }
+
+    static boolean shouldStopReachRetries(int retries) {
+        return ReachDiagnostics.shouldStopReachRetries(retries);
+    }
+
+    static Map<String, Object> diagnosticPayload(
+            String code,
+            String reason,
+            double distance,
+            double maxReach,
+            @Nullable Map<String, Object> targetPos,
+            @Nullable Map<String, Object> blockage
+    ) {
+        return ReachDiagnostics.diagnosticPayload(code, reason, distance, maxReach, targetPos, blockage);
+    }
+
+    private Map<String, Object> failureDetails(
+            ActionContext ctx,
+            SyntheticPlayer companion,
+            String code,
+            String reason,
+            @Nullable BlockPos targetPos,
+            @Nullable BlockPos supportPos,
+            @Nullable Direction face,
+            @Nullable Vec3 hitVec
+    ) {
+        Vec3 eye = companion.getEyePosition();
+        Vec3 reference = hitVec;
+        if (reference == null && targetPos != null) {
+            reference = Vec3.atCenterOf(targetPos);
+        }
+        double distance = reference != null ? eye.distanceTo(reference) : 0.0;
+        Map<String, Object> targetMap = targetPos != null ? blockMap(targetPos) : null;
+        Map<String, Object> blockageMap = null;
+        if (targetPos != null) {
+            try {
+                blockageMap = LocomotionController.summarizeTargetBlockage(
+                        companion, targetPos, ctx.safetyGuard(), confirmationId, reason
+                ).toMap();
+            } catch (Throwable ignored) {
+                blockageMap = null;
+            }
+        }
+        Map<String, Object> details = diagnosticPayload(
+                code, reason, distance, SURVIVAL_REACH, targetMap, blockageMap
+        );
+        if (supportPos != null) {
+            details.put("support_pos", blockMap(supportPos));
+        }
+        if (face != null) {
+            details.put("face", face.getName());
+        }
+        if (targetPos != null) {
+            details.put("x", targetPos.getX());
+            details.put("y", targetPos.getY());
+            details.put("z", targetPos.getZ());
+        }
+        details.putAll(summary());
+        return details;
+    }
+
+    private ActionTickResult fail(
+            ActionContext ctx,
+            SyntheticPlayer companion,
+            String code,
+            String reason,
+            @Nullable BlockPos targetPos,
+            @Nullable BlockPos supportPos,
+            @Nullable Direction face,
+            @Nullable Vec3 hitVec
+    ) {
+        return ActionTickResult.failed(
+                code,
+                reason,
+                failureDetails(ctx, companion, code, reason, targetPos, supportPos, face, hitVec)
+        );
+    }
+
+    private static Map<String, Object> blockMap(BlockPos pos) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("x", pos.getX());
+        map.put("y", pos.getY());
+        map.put("z", pos.getZ());
+        return map;
+    }
+
+    private static double round2(double value) {
+        return ReachDiagnostics.round2(value);
     }
 
     static boolean isFluidOrHazard(ServerLevel level, BlockPos pos) {

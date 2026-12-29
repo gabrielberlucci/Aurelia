@@ -272,13 +272,40 @@ class BrainBridgeServerTest {
 
             @Override
             public Map<String, Object> scanWorld(BridgeState.WorldScanRequest request) {
-                return Map.of(
-                        "ok", true,
-                        "dimension", "minecraft:overworld",
-                        "radius", request.radius(),
-                        "blocks", List.of(),
-                        "entities", List.of()
-                );
+                Map<String, Object> out = new java.util.LinkedHashMap<>();
+                out.put("ok", true);
+                out.put("dimension", "minecraft:overworld");
+                out.put("radius", request.radius());
+                out.put("blocks", List.of());
+                out.put("entities", List.of());
+                out.put("include_multiblocks", request.includeMultiblocks());
+                out.put("block_filters", request.blockFilters());
+                if (request.includeMultiblocks()) {
+                    out.put("multiblocks", List.of(Map.of(
+                            "family", "sps",
+                            "mod_id", "mekanism",
+                            "block_count", 218,
+                            "companion_inside", true
+                    )));
+                }
+                return out;
+            }
+
+            @Override
+            public Map<String, Object> spatialSummary(BridgeState.SpatialSummaryRequest request) {
+                Map<String, Object> out = new java.util.LinkedHashMap<>();
+                out.put("ok", true);
+                out.put("dimension", "minecraft:overworld");
+                out.put("radius", Math.clamp(request.radius(), 3, 16));
+                out.put("include_multiblocks", request.includeMultiblocks());
+                out.put("enclosed", true);
+                out.put("enclosure_bounds", null);
+                out.put("exits", List.of());
+                out.put("directions", Map.of());
+                out.put("clearance", Map.of("can_walk_out", false, "can_hover_out", true, "standing_space", true));
+                out.put("obstacles_summary", Map.of());
+                out.put("multiblocks", List.of());
+                return out;
             }
 
             @Override
@@ -982,6 +1009,11 @@ class BrainBridgeServerTest {
         assertTrue(response.body().contains("/identity:"));
         assertTrue(response.body().contains("/adapters/list:"));
         assertTrue(response.body().contains("/world/scan:"));
+        assertTrue(response.body().contains("/world/spatial_summary:"));
+        assertTrue(response.body().contains("/skills/host_api:"));
+        assertTrue(response.body().contains("SpatialSummaryResponse:"));
+        assertTrue(response.body().contains("MultiblockRecord:"));
+        assertTrue(response.body().contains("SkillHostApiResponse:"));
         assertTrue(response.body().contains("/safety/request_confirmation:"));
         assertTrue(response.body().contains("/action/move:"));
         assertTrue(response.body().contains("/action/follow:"));
@@ -2274,7 +2306,7 @@ class BrainBridgeServerTest {
                 "/health", "/openapi.yaml",
                 "/session/join", "/session/leave", "/identity", "/autonomy",
                 "/events/wait", "/chat/send", "/safety/request_confirmation",
-                "/world/state", "/world/scan", "/vision/capture_player_view",
+                "/world/state", "/world/scan", "/world/spatial_summary", "/vision/capture_player_view",
                 "/storage/search", "/container/inspect", "/container/transfer",
                 "/action/move", "/action/follow", "/action/board_vehicle", "/action/teleport",
                 "/action/mine", "/action/place", "/action/attack", "/action/drop", "/action/eat",
@@ -2285,10 +2317,10 @@ class BrainBridgeServerTest {
                 "/quests/chapters", "/quests/progress", "/quests/claim",
                 "/build/blueprint/create", "/build/schematic/upload", "/build/schematic/list",
                 "/build/bom", "/build/preview", "/build/execute", "/build/checkpoint",
-                "/skills/save", "/skills/run", "/skills/list", "/memory/world",
+                "/skills/save", "/skills/run", "/skills/list", "/skills/host_api", "/memory/world",
                 "/adapters/list", "/adapters/call"
         );
-        assertEquals(50, expectedRoutes.size());
+        assertEquals(52, expectedRoutes.size());
         for (String route : expectedRoutes) {
             assertTrue(yaml.contains("  " + route + ":"), "Missing OpenAPI route: " + route);
         }
@@ -2639,6 +2671,99 @@ class BrainBridgeServerTest {
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(400, inputEmpty.statusCode());
+    }
+
+    @Test
+    void m29ScanMultiblocksSpatialSummaryAndHostApiRoutesWork() throws Exception {
+        // POST /world/scan with explicit include_multiblocks
+        HttpResponse<String> scan = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/scan"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString(
+                                "{\"radius\":12,\"block_filters\":[\"machines\",\"pipes_cables\",\"multiblocks\"],\"include_multiblocks\":true}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, scan.statusCode());
+        JsonObject scanJson = JsonParser.parseString(scan.body()).getAsJsonObject();
+        assertTrue(scanJson.get("include_multiblocks").getAsBoolean());
+        assertEquals(1, scanJson.getAsJsonArray("multiblocks").size());
+        assertEquals("sps", scanJson.getAsJsonArray("multiblocks").get(0).getAsJsonObject().get("family").getAsString());
+
+        // POST /world/scan auto-enables grouping when multiblocks filter is present
+        HttpResponse<String> autoScan = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/scan"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"block_filters\":[\"multiblocks\"]}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, autoScan.statusCode());
+        assertTrue(JsonParser.parseString(autoScan.body()).getAsJsonObject()
+                .get("include_multiblocks").getAsBoolean());
+
+        // POST /world/spatial_summary clamps radius and defaults include_multiblocks=true
+        HttpResponse<String> spatial = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/spatial_summary"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString(
+                                "{\"center\":{\"x\":10.5,\"y\":64.0,\"z\":-4.5},\"radius\":99}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, spatial.statusCode());
+        JsonObject spatialJson = JsonParser.parseString(spatial.body()).getAsJsonObject();
+        assertTrue(spatialJson.get("ok").getAsBoolean());
+        assertEquals(16, spatialJson.get("radius").getAsInt());
+        assertTrue(spatialJson.get("include_multiblocks").getAsBoolean());
+        assertTrue(spatialJson.get("enclosed").getAsBoolean());
+
+        HttpResponse<String> spatialNoMultiblocks = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/spatial_summary"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"include_multiblocks\":false}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, spatialNoMultiblocks.statusCode());
+        assertFalse(JsonParser.parseString(spatialNoMultiblocks.body()).getAsJsonObject()
+                .get("include_multiblocks").getAsBoolean());
+
+        // GET /skills/host_api full catalog and filters
+        HttpResponse<String> hostApi = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/skills/host_api"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, hostApi.statusCode());
+        JsonObject hostApiJson = JsonParser.parseString(hostApi.body()).getAsJsonObject();
+        assertEquals("2.0", hostApiJson.get("api_version").getAsString());
+        assertEquals(28, hostApiJson.get("method_count").getAsInt());
+        assertEquals(28, hostApiJson.getAsJsonArray("methods").size());
+
+        HttpResponse<String> filtered = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/skills/host_api?category=world&method=spatial_summary"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, filtered.statusCode());
+        JsonObject filteredJson = JsonParser.parseString(filtered.body()).getAsJsonObject();
+        assertEquals(1, filteredJson.get("method_count").getAsInt());
+        assertEquals("host.spatial_summary",
+                filteredJson.getAsJsonArray("methods").get(0).getAsJsonObject().get("name").getAsString());
+
+        HttpResponse<String> badCategory = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/skills/host_api?category=bogus"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badCategory.statusCode());
     }
 
     @Test

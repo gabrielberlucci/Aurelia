@@ -102,6 +102,8 @@ public final class SkillRunAction implements CompanionAction {
                 payload.put("instructions", step.totalInstructions());
                 payload.put("steps", session.stepCount());
                 payload.put("result", resultMap);
+                payload.put("host_failures", session.hostFailures());
+                payload.put("step_trace", session.stepTrace().toResponseList());
                 eventQueue.publish("skill_completed", payload);
                 yield ActionTickResult.completed(payload);
             }
@@ -134,6 +136,7 @@ public final class SkillRunAction implements CompanionAction {
                     payload.put("error_code", code);
                     payload.put("error_message", message);
                 }
+                payload.put("host_failures", session.hostFailures());
                 eventQueue.publish("skill_failed", payload);
                 yield ActionTickResult.failed(code, message, payload);
             }
@@ -165,6 +168,7 @@ public final class SkillRunAction implements CompanionAction {
         payload.put("instructions", session.totalInstructions());
         payload.put("steps", session.stepCount());
         payload.put("step_trace", session.stepTrace().toResponseList());
+        payload.put("host_failures", session.hostFailures());
         eventQueue.publish("skill_cancelled", payload);
     }
 

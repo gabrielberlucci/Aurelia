@@ -38,37 +38,7 @@ public final class LuaStaticValidator {
             "getfenv"
     );
 
-    public static final Set<String> ALLOWED_HOST_METHODS = Set.of(
-            "log",
-            "chat",
-            "inventory_count",
-            "storage_search",
-            "find_blocks",
-            "move_to",
-            "container_inspect",
-            "container_transfer",
-            "craft",
-            "adapter_call",
-            "sleep_ticks",
-            "state_get",
-            "state_set",
-            "empty_array",
-            "abort",
-            // Host API v2
-            "inspect_block",
-            "click_menu_button",
-            "select_slot",
-            "drop_item",
-            "knowledge_recipe",
-            "place_block",
-            "mine_block",
-            "interact_block",
-            "use_item",
-            "build_blueprint",
-            // Dynamic Mod API Bridge (m26)
-            "inspect_block_api",
-            "invoke_block_api"
-    );
+    public static final Set<String> ALLOWED_HOST_METHODS = SkillHostApiCatalog.shortMethodNames();
 
     private static final Pattern COMPILE_LINE_PATTERN = Pattern.compile(":(\\d+):");
 

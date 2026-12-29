@@ -3,7 +3,7 @@ type: milestone
 title: "m29: On-Demand Spatial & Multiblock Perception and Lua Host API Reliability"
 phase: "5"
 description: "Add on-demand multiblock/machine/cable grouping and compact spatial surroundings queries for Muse, eliminate silent Lua place_block failures, and expose documented host.* signatures"
-status: planned
+status: done
 ---
 
 # m29-spatial-perception-multiblocks-lua - on-demand world awareness and explicit Lua host API
@@ -26,4 +26,4 @@ Give Muse on-demand spatial and multiblock awareness without bloating routine `/
 
 ## Next Step
 
-After [m28-baritone-grade-navigation](../m28-baritone-grade-navigation/CONTEXT.md) finishes, run [01_spec](../../stages/01_spec/CONTEXT.md) to draft `spec.md` for owner light check.
+Completed and owner-accepted after live ATM10 testing (multiblock, water, and expanded perception verified). Known follow-up for a later milestone/change: blueprint/placement targeting inside multiblock shells such as the Mekanism SPS currently attempts interior placement; revisit reach/face selection outside the shell.
