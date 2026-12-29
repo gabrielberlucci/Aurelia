@@ -75,8 +75,9 @@ public final class CompanionInventoryScreen extends AbstractContainerScreen<Comp
                 "artifacts:lucky_scarf"
         );
 
-        int btnX = this.leftPos + this.imageWidth + 4;
         int btnSize = 24;
+        int leftOffset = (this.menu.tab() == CompanionTab.BACKPACK && this.menu.backpackUpgradeSlotCount() > 0) ? 30 : 4;
+        int btnX = this.leftPos - btnSize - leftOffset;
         int startY = this.topPos + 12;
 
         addIconTabButton(btnX, startY, btnSize, "Inventory", CompanionTab.INVENTORY, true, this.invIcon);
@@ -92,18 +93,22 @@ public final class CompanionInventoryScreen extends AbstractContainerScreen<Comp
 
         if (this.menu.totalPages() > 1) {
             int pageY = startY + 116;
-            Button prev = Button.builder(Component.literal("<"), b -> sendButton(CompanionInventoryMenu.BUTTON_PREV_PAGE))
-                    .bounds(btnX, pageY, 24, 18)
-                    .tooltip(Tooltip.create(Component.literal("Previous page")))
-                    .build();
+            PageButton prev = new PageButton(
+                    btnX, pageY, btnSize, 18,
+                    Component.literal("<"),
+                    b -> sendButton(CompanionInventoryMenu.BUTTON_PREV_PAGE)
+            );
             prev.active = this.menu.page() > 0;
+            prev.setTooltip(Tooltip.create(Component.literal("Previous page")));
             this.addRenderableWidget(prev);
 
-            Button next = Button.builder(Component.literal(">"), b -> sendButton(CompanionInventoryMenu.BUTTON_NEXT_PAGE))
-                    .bounds(btnX, pageY + 20, 24, 18)
-                    .tooltip(Tooltip.create(Component.literal("Next page")))
-                    .build();
+            PageButton next = new PageButton(
+                    btnX, pageY + 20, btnSize, 18,
+                    Component.literal(">"),
+                    b -> sendButton(CompanionInventoryMenu.BUTTON_NEXT_PAGE)
+            );
             next.active = this.menu.page() + 1 < this.menu.totalPages();
+            next.setTooltip(Tooltip.create(Component.literal("Next page")));
             this.addRenderableWidget(next);
         }
     }
@@ -403,6 +408,29 @@ public final class CompanionInventoryScreen extends AbstractContainerScreen<Comp
             if (!icon.isEmpty()) {
                 graphics.renderItem(icon, x + (w - 16) / 2, y + (h - 16) / 2);
             }
+        }
+    }
+
+    private final class PageButton extends Button {
+        private PageButton(int x, int y, int width, int height, Component message, OnPress onPress) {
+            super(x, y, width, height, message, onPress, DEFAULT_NARRATION);
+        }
+
+        @Override
+        protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+            int x = this.getX();
+            int y = this.getY();
+            int w = this.getWidth();
+            int h = this.getHeight();
+
+            int bg = !this.active ? TAB_DISABLED_BG : (this.isHovered() ? 0xFFB8B8B8 : TAB_INACTIVE_BG);
+            graphics.fill(x - 1, y - 1, x + w + 1, y + h + 1, BORDER_DARK);
+            graphics.fill(x, y, x + w, y + h, bg);
+
+            int textColor = this.active ? 0xFF202020 : 0xFFA0A0A0;
+            int textX = x + (w - CompanionInventoryScreen.this.font.width(this.getMessage())) / 2;
+            int textY = y + (h - CompanionInventoryScreen.this.font.lineHeight) / 2 + 1;
+            graphics.drawString(CompanionInventoryScreen.this.font, this.getMessage(), textX, textY, textColor, false);
         }
     }
 }
