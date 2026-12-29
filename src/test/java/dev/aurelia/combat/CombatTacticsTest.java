@@ -98,4 +98,22 @@ class CombatTacticsTest {
         assertTrue(CombatTactics.shouldKeepCurrentTarget(true, true, 10.0, 16.0, false, 19));
         assertFalse(CombatTactics.shouldKeepCurrentTarget(true, true, 10.0, 16.0, false, 20));
     }
+
+    @Test
+    void excludesOccludedGlassWallMobsAndPassiveEnemiesFromCombatAndRetreat() {
+        // Enemy visible through glass/fence (hasLineOfSight=true) but physically occluded (physicallyClear=false):
+        // must NOT trigger fresh combat engagement or survival retreat!
+        assertFalse(CombatTactics.shouldConsiderThreat(false, false, false, true, true, true, false, false));
+        assertFalse(CombatTactics.shouldContributeToSurvivalRetreat(false, false, false, true, true, false, false));
+        // Even a creeper sealed behind glass cannot trigger phantom retreat
+        assertFalse(CombatTactics.shouldContributeToSurvivalRetreat(false, false, false, true, true, true, false));
+
+        // Neutral/passive modded Enemy not targeting companion/owner and not aggressive: must NOT trigger retreat
+        assertFalse(CombatTactics.shouldContributeToSurvivalRetreat(false, false, false, true, false, false, true));
+
+        // Reachable actively hostile attacker or imminent reachable creeper STILL triggers retreat
+        assertTrue(CombatTactics.shouldContributeToSurvivalRetreat(false, true, false, true, true, false, true));
+        assertTrue(CombatTactics.shouldContributeToSurvivalRetreat(false, false, false, true, false, true, true));
+        assertTrue(CombatTactics.shouldContributeToSurvivalRetreat(true, false, false, true, true, false, true));
+    }
 }

@@ -50,7 +50,12 @@ public final class MekanismAdapter implements MuseModAdapter, MuseModAdapter.Pro
     private static final String SIDE_CONFIG_TILE_CLASS = "mekanism.common.tile.interfaces.ISideConfiguration";
     private static final String MODULE_CONTAINER_ITEM_CLASS = "mekanism.common.content.gear.IModuleContainerItem";
     private static final String MODULE_HELPER_CLASS = "mekanism.api.gear.IModuleHelper";
+    private static final String MEKANISM_CAPABILITIES_CLASS = "mekanism.common.capabilities.Capabilities";
+    private static final String MEKANISM_MAIN_CLASS = "mekanism.common.Mekanism";
+    private static final String MEKANISM_KEY_SYNC_CLASS = "mekanism.common.base.KeySync";
 
+    @Nullable
+    private AdapterRegistry adapterRegistry;
     @Nullable
     private SafetyGuard safetyGuard;
     private DoubleSupplier landingReserveRatioSupplier = () -> 0.15;
@@ -87,6 +92,7 @@ public final class MekanismAdapter implements MuseModAdapter, MuseModAdapter.Pro
 
     @Override
     public void registerProviders(ProviderContext context) {
+        this.adapterRegistry = context.adapterRegistry();
         this.safetyGuard = context.safetyGuard();
         this.landingReserveRatioSupplier = context.jetpackLandingReserveRatio();
         this.requireEndgameConfirmSupplier = context.requireConfirmationForEndgameUpgrades();
@@ -488,6 +494,11 @@ public final class MekanismAdapter implements MuseModAdapter, MuseModAdapter.Pro
 
     private final class MekanismFlightProvider implements FlightProvider {
 
+        private static final double DEFAULT_VERTICAL_SPEED = 0.50;
+        private static final double DEFAULT_HORIZONTAL_SPEED = 0.54;
+        private static final int DEFAULT_FE_DRAIN_PER_TICK = 60;
+        private static final long DEFAULT_CHEMICAL_DRAIN_PER_TICK = 1L;
+
         @Override
         public String id() {
             return FLIGHT_PROVIDER_ID;
@@ -508,11 +519,11 @@ public final class MekanismAdapter implements MuseModAdapter, MuseModAdapter.Pro
             if (player == null) {
                 return false;
             }
-            ItemStack chest = player.getItemBySlot(EquipmentSlot.CHEST);
-            if (!isMekanismFlightChest(chest)) {
+            ItemStack chest = findEquippedFlightItem(player);
+            if (chest.isEmpty()) {
                 return false;
             }
-            double ratio = fuelRatio(player);
+            double ratio = readFuelRatio(chest);
             if (player.onGround()) {
                 return JetpackFlightSupport.canTakeOffOrAscend(ratio, landingReserveRatioSupplier.getAsDouble());
             }
@@ -524,15 +535,8 @@ public final class MekanismAdapter implements MuseModAdapter, MuseModAdapter.Pro
             if (player == null) {
                 return 0.0;
             }
-            ItemStack chest = player.getItemBySlot(EquipmentSlot.CHEST);
-            if (!isMekanismFlightChest(chest)) {
-                return 0.0;
-            }
-            IEnergyStorage energy = chest.getCapability(Capabilities.EnergyStorage.ITEM);
-            if (energy != null) {
-                return JetpackFlightSupport.computeFuelRatio(energy.getEnergyStored(), energy.getMaxEnergyStored());
-            }
-            return 0.0;
+            ItemStack chest = findEquippedFlightItem(player);
+            return chest.isEmpty() ? 0.0 : readFuelRatio(chest);
         }
 
         @Override
@@ -540,31 +544,202 @@ public final class MekanismAdapter implements MuseModAdapter, MuseModAdapter.Pro
             if (player == null || target == null) {
                 return false;
             }
-            ItemStack chest = player.getItemBySlot(EquipmentSlot.CHEST);
-            if (!isMekanismFlightChest(chest)) {
+            ItemStack chest = findEquippedFlightItem(player);
+            if (chest.isEmpty()) {
                 return false;
             }
+
+            player.zza = 0.0f;
+            player.xxa = 0.0f;
+            player.setSprinting(false);
+            dev.aurelia.locomotion.LocomotionController.facePoint(player, target);
+
             Vec3 delta = target.subtract(player.position());
             JetpackFlightSupport.ThrustResult thrust = JetpackFlightSupport.computeThrustVector(
                     delta.x, delta.y, delta.z,
                     player.onGround(),
                     true,
-                    fuelRatio(player),
+                    readFuelRatio(chest),
                     landingReserveRatioSupplier.getAsDouble(),
-                    0.46,
-                    0.44
+                    DEFAULT_VERTICAL_SPEED,
+                    DEFAULT_HORIZONTAL_SPEED
             );
-            player.setDeltaMovement(thrust.vx(), thrust.vy(), thrust.vz());
+
+            boolean holdSpace = thrust.holdingAscendKey();
+            player.setJumping(holdSpace);
+            tryUpdateMekanismAscendKey(player, holdSpace);
+
+            Vec3 prev = player.getDeltaMovement();
+            double vx = player.onGround() ? thrust.vx() : (prev.x * 0.30 + thrust.vx() * 0.70);
+            double vz = player.onGround() ? thrust.vz() : (prev.z * 0.30 + thrust.vz() * 0.70);
+            if (player.onGround() && thrust.vy() > 0.15) {
+                player.setOnGround(false);
+            }
+            player.queueFlightMotion(new Vec3(vx, thrust.vy(), vz));
             if (thrust.consumingFuel()) {
-                IEnergyStorage energy = chest.getCapability(Capabilities.EnergyStorage.ITEM);
-                if (energy != null && energy.canExtract()) {
-                    energy.extractEnergy(60, false);
-                }
+                drainFuel(chest);
             }
             if (thrust.landingDescent() || thrust.consumingFuel()) {
                 player.resetFallDistance();
             }
             return true;
+        }
+
+        @Override
+        public void stop(SyntheticPlayer player) {
+            if (player != null) {
+                player.clearFlightMotion();
+                tryUpdateMekanismAscendKey(player, false);
+                player.zza = 0.0f;
+                player.xxa = 0.0f;
+                player.setJumping(false);
+                player.setDeltaMovement(Vec3.ZERO);
+                player.hasImpulse = true;
+            }
+        }
+
+        private ItemStack findEquippedFlightItem(SyntheticPlayer player) {
+            ItemStack chest = player.getItemBySlot(EquipmentSlot.CHEST);
+            if (isMekanismFlightChest(chest)) {
+                return chest;
+            }
+            if (adapterRegistry != null && adapterRegistry.hasCuriosAccess()) {
+                for (MuseModAdapter.CurioSlotEntry curio : adapterRegistry.listCurioSlots(player)) {
+                    if (!curio.cosmetic() && curio.stack() != null && isMekanismFlightChest(curio.stack())) {
+                        return curio.stack();
+                    }
+                }
+            }
+            return ItemStack.EMPTY;
+        }
+
+        private static double readFuelRatio(ItemStack stack) {
+            double best = 0.0;
+            IEnergyStorage energy = stack.getCapability(Capabilities.EnergyStorage.ITEM);
+            if (energy != null && energy.getMaxEnergyStored() > 0) {
+                best = Math.max(best, JetpackFlightSupport.computeFuelRatio(energy.getEnergyStored(), energy.getMaxEnergyStored()));
+            }
+            Object strictEnergy = lookupMekanismItemCapability(stack, "STRICT_ENERGY", "ENERGY");
+            JetpackFlightSupport.ChemicalFuelSnapshot strictSnap = JetpackFlightSupport.inspectStrictEnergyHandler(strictEnergy);
+            if (strictSnap.present()) {
+                best = Math.max(best, strictSnap.ratio());
+            }
+            Object chemHandler = lookupMekanismItemCapability(stack, "CHEMICAL", "GAS", "CHEMICAL_HANDLER", "GAS_HANDLER");
+            JetpackFlightSupport.ChemicalFuelSnapshot chem = JetpackFlightSupport.inspectChemicalHandler(chemHandler);
+            if (chem.present()) {
+                best = Math.max(best, chem.ratio());
+            }
+            // Fallback via Mekanism's own IJetpackItem.hasJetpackFuel(ItemStack) if capability layout differs
+            if (best <= 0.0 && hasMekanismJetpackFuelReflectively(stack)) {
+                best = 0.5;
+            }
+            return best;
+        }
+
+        private static boolean hasMekanismJetpackFuelReflectively(ItemStack stack) {
+            try {
+                Method hasFuel = JetpackFlightSupport.findCallableMethod(
+                        stack.getItem().getClass(), "hasJetpackFuel", ItemStack.class);
+                if (hasFuel != null && Boolean.TRUE.equals(hasFuel.invoke(stack.getItem(), stack))) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+            return false;
+        }
+
+        private static void tryUpdateMekanismAscendKey(SyntheticPlayer player, boolean pressed) {
+            try {
+                Class<?> mekClass = Class.forName(MEKANISM_MAIN_CLASS);
+                Object keyMap = mekClass.getField("keyMap").get(null);
+                if (keyMap == null) {
+                    return;
+                }
+                Class<?> keySyncClass = Class.forName(MEKANISM_KEY_SYNC_CLASS);
+                Object ascend = null;
+                for (Object constant : keySyncClass.getEnumConstants()) {
+                    if ("ASCEND".equals(String.valueOf(constant))) {
+                        ascend = constant;
+                        break;
+                    }
+                }
+                if (ascend == null) {
+                    return;
+                }
+                Method update = JetpackFlightSupport.findCallableMethod(
+                        keyMap.getClass(), "update", java.util.UUID.class, int.class, boolean.class);
+                if (update != null) {
+                    int ordinal = ((Enum<?>) ascend).ordinal();
+                    update.invoke(keyMap, player.getUUID(), ordinal, pressed);
+                    return;
+                }
+                Method updateEnum = JetpackFlightSupport.findCallableMethod(
+                        keyMap.getClass(), "update", java.util.UUID.class, keySyncClass, boolean.class);
+                if (updateEnum != null) {
+                    updateEnum.invoke(keyMap, player.getUUID(), ascend, pressed);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        private static void drainFuel(ItemStack stack) {
+            Object chemHandler = lookupMekanismItemCapability(stack, "CHEMICAL", "GAS", "CHEMICAL_HANDLER", "GAS_HANDLER");
+            JetpackFlightSupport.ChemicalFuelSnapshot chem = JetpackFlightSupport.inspectChemicalHandler(chemHandler);
+            String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+            boolean prefersChemical = id.contains("jetpack");
+            if (prefersChemical && chem.present() && chem.stored() > 0L) {
+                if (JetpackFlightSupport.extractChemicalFuel(chemHandler, DEFAULT_CHEMICAL_DRAIN_PER_TICK) > 0L) {
+                    return;
+                }
+            }
+            IEnergyStorage energy = stack.getCapability(Capabilities.EnergyStorage.ITEM);
+            if (energy != null && energy.canExtract() && energy.getEnergyStored() > 0) {
+                energy.extractEnergy(DEFAULT_FE_DRAIN_PER_TICK, false);
+                return;
+            }
+            Object strictEnergy = lookupMekanismItemCapability(stack, "STRICT_ENERGY", "ENERGY");
+            if (strictEnergy != null && JetpackFlightSupport.extractStrictEnergy(strictEnergy, DEFAULT_FE_DRAIN_PER_TICK) > 0L) {
+                return;
+            }
+            if (chem.present() && chem.stored() > 0L) {
+                JetpackFlightSupport.extractChemicalFuel(chemHandler, DEFAULT_CHEMICAL_DRAIN_PER_TICK);
+            }
+        }
+
+        @Nullable
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        private static Object lookupMekanismItemCapability(ItemStack stack, String... fieldNames) {
+            try {
+                Class<?> capsClass = Class.forName(MEKANISM_CAPABILITIES_CLASS);
+                for (String fieldName : fieldNames) {
+                    try {
+                        Object fieldVal = capsClass.getField(fieldName).get(null);
+                        if (fieldVal == null) {
+                            continue;
+                        }
+                        if (fieldVal instanceof net.neoforged.neoforge.capabilities.ItemCapability cap) {
+                            Object found = stack.getCapability(cap);
+                            if (found != null) {
+                                return found;
+                            }
+                            continue;
+                        }
+                        Method itemMethod = JetpackFlightSupport.findCallableMethod(fieldVal.getClass(), "item");
+                        if (itemMethod != null) {
+                            Object itemCap = itemMethod.invoke(fieldVal);
+                            if (itemCap instanceof net.neoforged.neoforge.capabilities.ItemCapability cap) {
+                                Object found = stack.getCapability(cap);
+                                if (found != null) {
+                                    return found;
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            return null;
         }
 
         private static boolean isMekanismFlightChest(@Nullable ItemStack stack) {

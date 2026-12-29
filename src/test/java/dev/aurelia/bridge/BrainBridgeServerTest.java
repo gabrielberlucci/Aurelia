@@ -299,7 +299,9 @@ class BrainBridgeServerTest {
                         "action_id", "act-1",
                         "type", "move",
                         "status", "moving",
-                        "target_x", request.target().x()
+                        "target_x", request.target().x(),
+                        "flight_mode", request.flightMode(),
+                        "allow_flight", request.allowFlight()
                 );
             }
 
@@ -310,7 +312,9 @@ class BrainBridgeServerTest {
                         "action_id", "act-2",
                         "type", "follow",
                         "status", "following",
-                        "player", request.player() != null ? request.player() : ""
+                        "player", request.player() != null ? request.player() : "",
+                        "flight_mode", request.flightMode(),
+                        "allow_flight", request.allowFlight()
                 );
             }
 
@@ -1477,16 +1481,38 @@ class BrainBridgeServerTest {
         assertEquals(200, okConfirm.statusCode());
         assertEquals("c1", JsonParser.parseString(okConfirm.body()).getAsJsonObject().get("confirmation_id").getAsString());
 
-        // /action/move
+        // /action/move + flight_mode
         HttpResponse<String> okMove = client.send(
                 HttpRequest.newBuilder(URI.create(baseUrl + "/action/move"))
                         .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
-                        .POST(HttpRequest.BodyPublishers.ofString("{\"target\":{\"x\":12.5,\"y\":64,\"z\":-3.0},\"destructive\":true}"))
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"target\":{\"x\":12.5,\"y\":64,\"z\":-3.0},\"destructive\":true,\"flight_mode\":\"prefer_flight\"}"))
                         .build(),
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(200, okMove.statusCode());
-        assertEquals("move", JsonParser.parseString(okMove.body()).getAsJsonObject().get("type").getAsString());
+        var okMoveJson = JsonParser.parseString(okMove.body()).getAsJsonObject();
+        assertEquals("move", okMoveJson.get("type").getAsString());
+        assertEquals("prefer_flight", okMoveJson.get("flight_mode").getAsString());
+        assertTrue(okMoveJson.get("allow_flight").getAsBoolean());
+
+        HttpResponse<String> legacyGroundMove = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/move"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"target\":{\"x\":12.5,\"y\":64,\"z\":-3.0},\"allow_flight\":false}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, legacyGroundMove.statusCode());
+        assertEquals("ground_only", JsonParser.parseString(legacyGroundMove.body()).getAsJsonObject().get("flight_mode").getAsString());
+
+        HttpResponse<String> badFlightMode = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/move"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"target\":{\"x\":1,\"y\":64,\"z\":1},\"flight_mode\":\"warp\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badFlightMode.statusCode());
 
         // /action/follow validation
         HttpResponse<String> badFollow = client.send(
@@ -1501,12 +1527,15 @@ class BrainBridgeServerTest {
         HttpResponse<String> okFollow = client.send(
                 HttpRequest.newBuilder(URI.create(baseUrl + "/action/follow"))
                         .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
-                        .POST(HttpRequest.BodyPublishers.ofString("{\"player\":\"Alice\",\"min_distance\":2.0,\"max_distance\":5.0}"))
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"player\":\"Alice\",\"min_distance\":2.0,\"max_distance\":5.0,\"flight_mode\":\"ground_only\"}"))
                         .build(),
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(200, okFollow.statusCode());
-        assertEquals("follow", JsonParser.parseString(okFollow.body()).getAsJsonObject().get("type").getAsString());
+        var okFollowJson = JsonParser.parseString(okFollow.body()).getAsJsonObject();
+        assertEquals("follow", okFollowJson.get("type").getAsString());
+        assertEquals("ground_only", okFollowJson.get("flight_mode").getAsString());
+        assertFalse(okFollowJson.get("allow_flight").getAsBoolean());
 
         // /action/board_vehicle
         HttpResponse<String> badBoard = client.send(

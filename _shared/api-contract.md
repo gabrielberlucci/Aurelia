@@ -7,7 +7,7 @@ status: active
 
 # REST & OpenAPI Contract - Muse ↔ Minecraft bridge surface
 
-HTTP server embedded in the mod listening on `127.0.0.1:<port>`, exposed at a fixed HTTPS URL via **Tailscale Serve** (tailnet-only, or **Tailscale Funnel** if reaching from outside the tailnet) and authenticated with `X-Muse-Api-Key`. All world mutations dispatch onto `server.execute(...)` via `CompletableFuture`. Canonical OpenAPI 3.1.0 schema: `src/main/resources/openapi/aurelia-openapi.yaml` (version `1.7.0`, 64 HTTP paths / 65 routes).
+HTTP server embedded in the mod listening on `127.0.0.1:<port>`, exposed at a fixed HTTPS URL via **Tailscale Serve** (tailnet-only, or **Tailscale Funnel** if reaching from outside the tailnet) and authenticated with `X-Muse-Api-Key`. All world mutations dispatch onto `server.execute(...)` via `CompletableFuture`. Canonical OpenAPI 3.1.0 schema: `src/main/resources/openapi/aurelia-openapi.yaml` (version `1.10.0`, 64 HTTP paths / 65 routes).
 
 See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md](subsystems-core.md) for event loop and autonomy rules.
 
@@ -34,12 +34,12 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `POST /vision/capture_player_view`
 * **Storage & Containers:**
   * `GET /storage/search` (unified search: inventory + backpack + network + base chest map)
-  * `POST /container/inspect` (returns slots and `mayPlace`/UpgradeSlots, or starts an idempotent approach to a reachable face)
+  * `POST /container/inspect` (returns slots and `mayPlace`/UpgradeSlots, or starts an idempotent ground/hover multi-face approach; attaches compact `blockage` summary on terminal failure)
   * `POST /container/click_button` (guarded `AbstractContainerMenu.clickMenuButton` with `button_id` in `0..1024`)
   * `POST /container/transfer`
 * **Vanilla Actions, Magic & Locomotion:**
-  * `POST /action/move` (tests live arrival within tolerance after collision-aware routing)
-  * `POST /action/follow` (starts beyond `max_distance` and settles at `min_distance`)
+  * `POST /action/move` (unified ground↔hover 3D A*, off-center micro-offsets, continuous steering, long-range swept hover corridors, optional `flight_mode`: `auto` | `prefer_flight` | `ground_only` with `allow_flight: false` mapped to `ground_only`, and non-destructive enclosure escape returning `trapped_in_enclosure` + compact `blockage` summary when sealed)
+  * `POST /action/follow` (starts beyond `max_distance` and settles at `min_distance`; supports `flight_mode` with automatic owner-flight mirroring under `auto`, silent internal replans, and terminal `trapped_in_enclosure` + `blockage` reporting)
   * `POST /action/board_vehicle`
   * `POST /action/teleport` (via `TeleportProvider`)
   * `POST /action/mine`
@@ -76,7 +76,7 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `GET /build/schematic/list`
   * `POST /build/bom`
   * `POST /build/preview`
-  * `POST /build/execute` (pauses an unreachable placement with the navigation cause and coordinates in the checkpoint)
+  * `POST /build/execute` (ground/hover multi-face reach; pauses an unreachable placement with coordinates, cause, and compact `blockage` summary in the checkpoint)
   * `GET /build/checkpoint`
 * **Skills & Memory:**
   * `POST /skills/save`

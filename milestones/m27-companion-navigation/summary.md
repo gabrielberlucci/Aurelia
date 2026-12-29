@@ -24,5 +24,10 @@ Brief: [CONTEXT.md](CONTEXT.md) · Spec: [spec.md](spec.md) · Check: [check.md]
 
 ## Deviations & Follow-Ups
 
-- The milestone remains `in-progress`. Real modded cable and hover jetpack cases, including low-energy behavior and provider loss, require a matching live fixture before the verification gate can pass.
-- The live owner fixture used a moving entity. Player-specific boat and portal paths and foreign claims remain unverified live.
+- Closed by owner decision after shipping the v1.10.0 baseline and local pursuit fix (`779eae4`).
+- Real ATM10 playtesting exposed structural limitations that unit tests and the isolated near-vanilla server fixture did not catch:
+  - Center-of-block-only planning with per-step `brake()` calls and momentum resets before jumps causes robotic stop-start motion, random hops, and `path_unreachable` failures near thin cables/pipes and ledges.
+  - `JetpackFlightSupport` hover vertical thrust (`<= 0.08`) is cancelled by Minecraft gravity (`-0.08/tick`), causing jetpacks to hop and trigger `flight_stuck`; Mekanism hydrogen jetpacks also lacked gas-fuel reading, and follow never mirrored owner flight speed.
+  - `FollowAction` and `MoveAction` emitted `action_stuck` on every normal internal replan, while `SurvivalReflexController` triggered `ESCAPE_SUFFOCATION` on brief `isInWall()` grazing and `CombatController` treated non-threatening/occluded `Enemy` entities as retreat triggers.
+  - Enclosures such as a Mekanism SPS had no non-destructive 3D exit solver, and `ContainerInspectAction` pinned a single grounded stance (`±1` Y, `0.7` tolerance) rather than accepting any valid grounded or hover reach stance.
+- All navigation, flight, escape, follow, inspect, build, and reflex fixes are consolidated into [m28-baritone-grade-navigation](../m28-baritone-grade-navigation/CONTEXT.md). On-demand spatial/multiblock perception and Lua Host API fixes/docs are deferred to [m29-spatial-perception-multiblocks-lua](../m29-spatial-perception-multiblocks-lua/CONTEXT.md).

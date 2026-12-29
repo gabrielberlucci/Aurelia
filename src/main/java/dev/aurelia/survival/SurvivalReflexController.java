@@ -15,6 +15,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -97,11 +99,11 @@ public final class SurvivalReflexController {
     private int activePotionCountBefore = 0;
     private int drinkTimeoutTicks = 0;
 
-    // Suffocation mining and debounce state
+    // Suffocation mining and sustained eye-overlap state
     @Nullable
     private BlockPos suffocationBreakPos = null;
     private float suffocationBreakProgress = 0.0f;
-    private int consecutiveInWallTicks = 0;
+    private int consecutiveEyeOverlapTicks = 0;
     private int suffocationStuckTicks = 0;
     @Nullable
     private Vec3 suffocationAnchorPos = null;
@@ -161,7 +163,7 @@ public final class SurvivalReflexController {
         }
         clearSuffocationBreak(companion);
         releaseSuffocationCrouch(companion);
-        consecutiveInWallTicks = 0;
+        consecutiveEyeOverlapTicks = 0;
         suffocationStuckTicks = 0;
         suffocationAnchorPos = null;
         powderSnowStuckTicks = 0;
@@ -214,20 +216,18 @@ public final class SurvivalReflexController {
         boolean inLava = companion.isInLava();
         boolean onFire = companion.isOnFire();
         boolean eyeSuffocating = isEyeBlockSuffocating(companion, level);
-        boolean inWall = companion.isInWall();
-        if (inWall) {
-            consecutiveInWallTicks++;
+        boolean takingSuffocationDamage = isTakingSuffocationDamage(companion);
+        if (eyeSuffocating) {
+            consecutiveEyeOverlapTicks++;
         } else {
-            consecutiveInWallTicks = 0;
-            suffocationStuckTicks = 0;
-            suffocationAnchorPos = null;
+            consecutiveEyeOverlapTicks = 0;
+            if (!takingSuffocationDamage) {
+                suffocationStuckTicks = 0;
+                suffocationAnchorPos = null;
+            }
         }
         boolean suffocating = SurvivalReflexEvaluator.shouldTriggerSuffocation(
-                eyeSuffocating, inWall, consecutiveInWallTicks);
-        // Gently recenter out of borderline wall-edge grazing before preempting active actions
-        if (!suffocating && inWall && !eyeSuffocating && !inLava) {
-            tryNudgeOutOfWallEdge(companion, level);
-        }
+                takingSuffocationDamage, eyeSuffocating, consecutiveEyeOverlapTicks);
         boolean hasFireResEffect = companion.hasEffect(MobEffects.FIRE_RESISTANCE);
         boolean hasRegenEffect = companion.hasEffect(MobEffects.REGENERATION);
 
@@ -892,31 +892,6 @@ public final class SurvivalReflexController {
         }
     }
 
-    private void tryNudgeOutOfWallEdge(SyntheticPlayer companion, ServerLevel level) {
-        BlockPos origin = companion.blockPosition();
-        double eyeY = companion.getEyeY();
-        double centerX = origin.getX() + 0.5;
-        double centerZ = origin.getZ() + 0.5;
-        if (!wouldEyeSuffocateAt(companion, level, centerX, eyeY, centerZ)) {
-            double dx = centerX - companion.getX();
-            double dz = centerZ - companion.getZ();
-            double dist = Math.hypot(dx, dz);
-            if (dist > 0.04) {
-                Vec3 vel = companion.getDeltaMovement();
-                double nudge = Math.min(0.14, dist * 0.45);
-                companion.setDeltaMovement(vel.x + (dx / dist) * nudge, vel.y, vel.z + (dz / dist) * nudge);
-                companion.hasImpulse = true;
-                return;
-            }
-        }
-        Vec3 pushAway = computePushOutVector(companion, level, eyeY);
-        if (pushAway != null) {
-            Vec3 vel = companion.getDeltaMovement();
-            companion.setDeltaMovement(vel.x + pushAway.x * 0.12, vel.y, vel.z + pushAway.z * 0.12);
-            companion.hasImpulse = true;
-        }
-    }
-
     private void releaseSuffocationCrouch(@Nullable SyntheticPlayer companion) {
         if (suffocationCrouching) {
             if (companion != null) {
@@ -1206,19 +1181,28 @@ public final class SurvivalReflexController {
         return out;
     }
 
+    private static boolean isTakingSuffocationDamage(SyntheticPlayer companion) {
+        if (companion.hurtTime <= 0) {
+            return false;
+        }
+        DamageSource last = companion.getLastDamageSource();
+        return last != null && last.is(DamageTypes.IN_WALL);
+    }
+
     private static boolean isEyeBlockSuffocating(SyntheticPlayer companion, ServerLevel level) {
         BlockPos eyePos = BlockPos.containing(companion.getX(), companion.getEyeY(), companion.getZ());
         if (!level.isLoaded(eyePos)) {
             return false;
         }
         BlockState eyeState = level.getBlockState(eyePos);
-        if (!eyeState.isSuffocating(level, eyePos)) {
+        if (!eyeState.isSuffocating(level, eyePos) || !eyeState.isCollisionShapeFullBlock(level, eyePos)) {
             return false;
         }
         Point eye = new Point(companion.getX() - eyePos.getX(), companion.getEyeY() - eyePos.getY(),
                 companion.getZ() - eyePos.getZ());
         for (AABB box : eyeState.getCollisionShape(level, eyePos, CollisionContext.of(companion)).toAabbs()) {
-            if (new Box(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ).containsInterior(eye)) {
+            if (new Box(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ)
+                    .containsInteriorWithMargin(eye, 0.05)) {
                 return true;
             }
         }

@@ -35,8 +35,9 @@ public final class JetpackAdapter implements MuseModAdapter, MuseModAdapter.Prov
     public static final int PRIORITY = FlightHierarchy.PRIORITY_JETPACK_SLOT;
 
     private static final String JETPACK_UTILS_CLASS = "com.blakebr0.ironjetpacks.util.JetpackUtils";
-    private static final double DEFAULT_VERTICAL_SPEED = 0.42;
-    private static final double DEFAULT_HORIZONTAL_SPEED = 0.40;
+    private static final String INPUT_HANDLER_CLASS = "com.blakebr0.ironjetpacks.handler.InputHandler";
+    private static final double DEFAULT_VERTICAL_SPEED = 0.48;
+    private static final double DEFAULT_HORIZONTAL_SPEED = 0.52;
     private static final int DEFAULT_FE_DRAIN_PER_TICK = 40;
 
     @Nullable
@@ -116,6 +117,13 @@ public final class JetpackAdapter implements MuseModAdapter, MuseModAdapter.Prov
         double reserve = landingReserveRatioSupplier.getAsDouble();
         Vec3 delta = target.subtract(player.position());
 
+        ensureEngineEnabled(stack);
+
+        player.zza = 0.0f;
+        player.xxa = 0.0f;
+        player.setSprinting(false);
+        dev.aurelia.locomotion.LocomotionController.facePoint(player, target);
+
         JetpackFlightSupport.ThrustResult thrust = JetpackFlightSupport.computeThrustVector(
                 delta.x,
                 delta.y,
@@ -128,7 +136,19 @@ public final class JetpackAdapter implements MuseModAdapter, MuseModAdapter.Prov
                 DEFAULT_HORIZONTAL_SPEED
         );
 
-        player.setDeltaMovement(thrust.vx(), thrust.vy(), thrust.vz());
+        boolean holdSpace = thrust.holdingAscendKey();
+        boolean holdDown = thrust.landingDescent() || thrust.vy() < -0.05;
+        boolean holdForward = Math.hypot(delta.x, delta.z) > 0.25;
+        player.setJumping(holdSpace);
+        tryUpdateIronJetpacksInput(player, holdSpace, holdDown, holdForward);
+
+        Vec3 prev = player.getDeltaMovement();
+        double vx = player.onGround() ? thrust.vx() : (prev.x * 0.30 + thrust.vx() * 0.70);
+        double vz = player.onGround() ? thrust.vz() : (prev.z * 0.30 + thrust.vz() * 0.70);
+        if (player.onGround() && thrust.vy() > 0.15) {
+            player.setOnGround(false);
+        }
+        player.queueFlightMotion(new Vec3(vx, thrust.vy(), vz));
         if (thrust.consumingFuel()) {
             drainEnergy(stack, DEFAULT_FE_DRAIN_PER_TICK);
         }
@@ -141,7 +161,13 @@ public final class JetpackAdapter implements MuseModAdapter, MuseModAdapter.Prov
     @Override
     public void stop(SyntheticPlayer player) {
         if (player != null) {
+            player.clearFlightMotion();
+            tryUpdateIronJetpacksInput(player, false, false, false);
+            player.zza = 0.0f;
+            player.xxa = 0.0f;
+            player.setJumping(false);
             player.setDeltaMovement(Vec3.ZERO);
+            player.hasImpulse = true;
         }
     }
 
@@ -220,7 +246,7 @@ public final class JetpackAdapter implements MuseModAdapter, MuseModAdapter.Prov
         }
         if (adapterRegistry != null && adapterRegistry.hasCuriosAccess()) {
             for (MuseModAdapter.CurioSlotEntry curio : adapterRegistry.listCurioSlots(player)) {
-                if (curio.stack() != null && isJetpackItem(curio.stack())) {
+                if (!curio.cosmetic() && curio.stack() != null && isJetpackItem(curio.stack())) {
                     return curio.stack();
                 }
             }
@@ -238,10 +264,92 @@ public final class JetpackAdapter implements MuseModAdapter, MuseModAdapter.Prov
 
     private static double readFuelRatio(ItemStack stack) {
         IEnergyStorage energy = stack.getCapability(Capabilities.EnergyStorage.ITEM);
-        if (energy != null) {
+        if (energy != null && energy.getMaxEnergyStored() > 0) {
             return JetpackFlightSupport.computeFuelRatio(energy.getEnergyStored(), energy.getMaxEnergyStored());
         }
+        // Creative / unlimited tier Iron Jetpacks expose no finite FE cap (or capacity == 0)
+        if (isCreativeJetpack(stack)) {
+            return 1.0;
+        }
         return 0.0;
+    }
+
+    private static boolean isCreativeJetpack(ItemStack stack) {
+        String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().toLowerCase(Locale.ROOT);
+        if (id.contains("creative")) {
+            return true;
+        }
+        // Iron Jetpacks stores the tier ID (e.g. ironjetpacks:creative) in DataComponents
+        String compStr = String.valueOf(stack.getComponents()).toLowerCase(Locale.ROOT);
+        if (compStr.contains("creative")) {
+            return true;
+        }
+        try {
+            Class<?> utils = Class.forName(JETPACK_UTILS_CLASS);
+            Method getJetpack = JetpackFlightSupport.findCallableMethod(utils, "getJetpack", ItemStack.class);
+            if (getJetpack != null) {
+                Object jetpack = getJetpack.invoke(null, stack);
+                if (jetpack != null) {
+                    Method creative = JetpackFlightSupport.findCallableMethod(jetpack.getClass(), "isCreative");
+                    if (creative != null && Boolean.TRUE.equals(creative.invoke(jetpack))) {
+                        return true;
+                    }
+                    try {
+                        var field = jetpack.getClass().getField("creative");
+                        if (Boolean.TRUE.equals(field.get(jetpack))) {
+                            return true;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    Method usage = JetpackFlightSupport.findCallableMethod(jetpack.getClass(), "getUsage");
+                    if (usage != null && usage.invoke(jetpack) instanceof Number n && n.intValue() == 0) {
+                        return true;
+                    }
+                    try {
+                        var usageField = jetpack.getClass().getField("usage");
+                        if (usageField.get(jetpack) instanceof Number n && n.intValue() == 0) {
+                            return true;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static void ensureEngineEnabled(ItemStack stack) {
+        try {
+            Class<?> utils = Class.forName(JETPACK_UTILS_CLASS);
+            Method isEngineOn = JetpackFlightSupport.findCallableMethod(utils, "isEngineOn", ItemStack.class);
+            if (isEngineOn != null && Boolean.FALSE.equals(isEngineOn.invoke(null, stack))) {
+                tryInvokeToggle(stack, "toggleEngine", true);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void tryUpdateIronJetpacksInput(
+            SyntheticPlayer player,
+            boolean up,
+            boolean down,
+            boolean forwards
+    ) {
+        try {
+            Class<?> handler = Class.forName(INPUT_HANDLER_CLASS);
+            for (Method m : handler.getMethods()) {
+                if (!m.getName().equals("update")) {
+                    continue;
+                }
+                Class<?>[] params = m.getParameterTypes();
+                if (params.length == 7 && params[0].isAssignableFrom(SyntheticPlayer.class)) {
+                    m.invoke(null, player, up, down, forwards, false, false, false);
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void drainEnergy(ItemStack stack, int amount) {

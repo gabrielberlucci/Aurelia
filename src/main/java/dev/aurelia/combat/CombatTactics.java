@@ -84,13 +84,67 @@ public final class CombatTactics {
             boolean hasLineOfSight,
             boolean onReengageCooldown
     ) {
-        if (recentAttacker || targetingCompanion) {
+        return shouldConsiderThreat(
+                recentAttacker,
+                targetingCompanion,
+                targetingRealPlayer,
+                isHostile,
+                autoCombat,
+                hasLineOfSight,
+                hasLineOfSight,
+                onReengageCooldown
+        );
+    }
+
+    /**
+     * Collider-aware threat qualification: prevents glass/fence/wall-occluded entities (which pass
+     * visual line-of-sight through transparent glass or bars) from triggering combat or phantom
+     * retreat unless they directly attacked the companion.
+     */
+    public static boolean shouldConsiderThreat(
+            boolean recentAttacker,
+            boolean targetingCompanion,
+            boolean targetingRealPlayer,
+            boolean isHostile,
+            boolean autoCombat,
+            boolean hasLineOfSight,
+            boolean physicallyClear,
+            boolean onReengageCooldown
+    ) {
+        if (recentAttacker) {
             return true;
+        }
+        if (targetingCompanion) {
+            return physicallyClear || !hasLineOfSight;
         }
         if (!autoCombat || onReengageCooldown) {
             return false;
         }
-        return (isHostile || targetingRealPlayer) && hasLineOfSight;
+        return (isHostile || targetingRealPlayer) && hasLineOfSight && physicallyClear;
+    }
+
+    /**
+     * Decides whether an entity should contribute to survival retreat / phantom-fear checks.
+     * Excludes mobs sealed behind solid glass, walls, or fences as well as passive/neutral
+     * modded {@code Enemy} entities that are neither targeting the companion/owner nor actively
+     * aggressive/swelling.
+     */
+    public static boolean shouldContributeToSurvivalRetreat(
+            boolean recentAttacker,
+            boolean targetingCompanion,
+            boolean targetingRealPlayer,
+            boolean isHostile,
+            boolean activelyHostile,
+            boolean swellingCreeper,
+            boolean physicallyClear
+    ) {
+        if (!physicallyClear) {
+            return recentAttacker;
+        }
+        if (recentAttacker || targetingCompanion || targetingRealPlayer || swellingCreeper) {
+            return true;
+        }
+        return isHostile && activelyHostile;
     }
 
     /**

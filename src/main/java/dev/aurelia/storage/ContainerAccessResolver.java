@@ -24,8 +24,8 @@ public final class ContainerAccessResolver {
     private static final double PREFERRED_FACE_BONUS = 1.2;
     private static final double BLOCK_FACING_BONUS = 0.8;
     private static final double HORIZONTAL_FACE_BONUS = 0.4;
-    private static final int SEARCH_HORIZ_RADIUS = 2;
-    private static final int SEARCH_VERT_RADIUS = 1;
+    private static final int SEARCH_HORIZ_RADIUS = 3;
+    private static final int SEARCH_VERT_RADIUS = 2;
     private static final double RAY_STEP = 0.1;
 
     private ContainerAccessResolver() {
@@ -111,8 +111,22 @@ public final class ContainerAccessResolver {
             boolean exposed,
             boolean clearLineOfSight,
             double eyeToFaceDistance,
-            double standDistance
+            double standDistance,
+            boolean hoverStance
     ) {
+        public AccessTarget(
+                NodePos targetPos,
+                Face face,
+                Point3 hitPoint,
+                NodePos standPos,
+                boolean exposed,
+                boolean clearLineOfSight,
+                double eyeToFaceDistance,
+                double standDistance
+        ) {
+            this(targetPos, face, hitPoint, standPos, exposed, clearLineOfSight, eyeToFaceDistance, standDistance, false);
+        }
+
         public Point3 standCenterPoint() {
             return new Point3(standPos.x() + 0.5, standPos.y(), standPos.z() + 0.5);
         }
@@ -204,12 +218,35 @@ public final class ContainerAccessResolver {
             @Nullable Face blockFacing,
             double maxReach
     ) {
+        return resolve(grid, primaryPos, secondaryPos, companionEye, companionFeet,
+                preferredFace, blockFacing, maxReach, false);
+    }
+
+    /**
+     * Resolves the best accessible exposed face and nearby grounded (or hover, when permitted)
+     * stance for reaching a container.
+     */
+    public static AccessTarget resolve(
+            PathGrid grid,
+            NodePos primaryPos,
+            @Nullable NodePos secondaryPos,
+            Point3 companionEye,
+            Point3 companionFeet,
+            @Nullable Face preferredFace,
+            @Nullable Face blockFacing,
+            double maxReach,
+            boolean allowHover
+    ) {
         List<Candidate> exposedStandable = new ArrayList<>();
+        List<Candidate> exposedHoverable = new ArrayList<>();
         List<Candidate> exposedAny = new ArrayList<>();
         collectCandidates(grid, primaryPos, secondaryPos, companionEye, companionFeet, preferredFace, blockFacing,
-                maxReach, EYE_HEIGHT, null, exposedStandable, exposedAny);
+                maxReach, EYE_HEIGHT, null, allowHover, exposedStandable, exposedHoverable, exposedAny);
         if (!exposedStandable.isEmpty()) {
             return pickBest(exposedStandable);
+        }
+        if (allowHover && !exposedHoverable.isEmpty()) {
+            return pickBest(exposedHoverable);
         }
         if (!exposedAny.isEmpty()) {
             return pickBest(exposedAny);
@@ -241,10 +278,17 @@ public final class ContainerAccessResolver {
         return new AccessTarget(nearestBlock, nearestFace, fallbackHit, fallbackStand, false, false, nearestEyeDist, standDist);
     }
 
-    /** Orders possible stances without doing a collision or ray query for each candidate. */
     public static List<AccessTarget> candidateStances(PathGrid grid, NodePos primary, @Nullable NodePos secondary,
                                                       Point3 feet, @Nullable Face requiredFace,
                                                       @Nullable Face blockFacing, double maxReach, double eyeHeight) {
+        return candidateStances(grid, primary, secondary, feet, requiredFace, blockFacing, maxReach, eyeHeight, false);
+    }
+
+    /** Orders possible grounded (and optionally hover) stances without per-candidate ray queries. */
+    public static List<AccessTarget> candidateStances(PathGrid grid, NodePos primary, @Nullable NodePos secondary,
+                                                      Point3 feet, @Nullable Face requiredFace,
+                                                      @Nullable Face blockFacing, double maxReach, double eyeHeight,
+                                                      boolean allowHover) {
         List<Candidate> candidates = new ArrayList<>();
         for (NodePos target : containerBlocks(primary, secondary)) {
             for (Face face : Face.values()) {
@@ -258,22 +302,31 @@ public final class ContainerAccessResolver {
                 }
                 Point3 hit = faceHitPoint(target, face);
                 double bonus = facePreferenceBonus(face, requiredFace, blockFacing);
-                for (int y = -SEARCH_VERT_RADIUS; y <= SEARCH_VERT_RADIUS; y++) {
+                int minDy = allowHover ? -SEARCH_VERT_RADIUS - 1 : -SEARCH_VERT_RADIUS;
+                int maxDy = allowHover ? SEARCH_VERT_RADIUS + 1 : SEARCH_VERT_RADIUS;
+                for (int y = minDy; y <= maxDy; y++) {
                     for (int x = -SEARCH_HORIZ_RADIUS; x <= SEARCH_HORIZ_RADIUS; x++) {
                         for (int z = -SEARCH_HORIZ_RADIUS; z <= SEARCH_HORIZ_RADIUS; z++) {
                             NodePos stance = outside.offset(x, y, z);
                             if (isSameContainerBlock(stance, primary, secondary)) {
                                 continue;
                             }
-                            Point3 center = new Point3(stance.x() + 0.5, stance.y(), stance.z() + 0.5);
+                            boolean standable = isStandable(grid, stance);
+                            boolean hoverable = !standable && allowHover && isHoverable(grid, stance);
+                            if (!standable && !hoverable) {
+                                continue;
+                            }
+                            var posFeet = grid.feet(stance, hoverable);
+                            Point3 center = new Point3(posFeet.x(), posFeet.y(), posFeet.z());
                             Point3 eye = new Point3(center.x(), center.y() + eyeHeight, center.z());
                             double eyeToHit = eye.distanceTo(hit);
-                            if (!onFaceSide(eye, hit, face) || eyeToHit > maxReach + 0.6) {
+                            if (!onFaceSide(eye, hit, face) || eyeToHit > maxReach + 0.25) {
                                 continue;
                             }
                             double distance = feet.distanceTo(center);
+                            int tier = hoverable ? 1 : 0;
                             candidates.add(new Candidate(new AccessTarget(target, face, hit, stance, true, false,
-                                    eyeToHit, distance), 0, distance - bonus, eyeToHit));
+                                    eyeToHit, distance, hoverable), tier, distance - bonus, eyeToHit));
                         }
                     }
                 }
@@ -286,7 +339,9 @@ public final class ContainerAccessResolver {
     private static void collectCandidates(PathGrid grid, NodePos primaryPos, @Nullable NodePos secondaryPos,
                                           Point3 companionEye, Point3 companionFeet, @Nullable Face preferredFace,
                                           @Nullable Face blockFacing, double maxReach, double eyeHeight,
-                                          @Nullable Face requiredFace, List<Candidate> exposedStandable,
+                                          @Nullable Face requiredFace, boolean allowHover,
+                                          List<Candidate> exposedStandable,
+                                          List<Candidate> exposedHoverable,
                                           List<Candidate> exposedAny) {
         List<NodePos> blocks = containerBlocks(primaryPos, secondaryPos);
 
@@ -306,7 +361,7 @@ public final class ContainerAccessResolver {
                 double bonus = facePreferenceBonus(face, preferredFace, blockFacing);
                 double currentEyeDist = companionEye.distanceTo(hit);
 
-                // Also evaluate companion's current standing cell if in range and unobstructed
+                // Also evaluate companion's current position if in range and unobstructed
                 NodePos currentFeetNode = new NodePos(
                         (int) Math.floor(companionFeet.x()),
                         (int) Math.floor(companionFeet.y()),
@@ -315,25 +370,29 @@ public final class ContainerAccessResolver {
                 if (currentEyeDist <= maxReach
                         && hasLineOfSight(grid, companionEye, hit, primaryPos, secondaryPos)) {
                     exposedStandable.add(new Candidate(
-                            new AccessTarget(pos, face, hit, currentFeetNode, true, true, currentEyeDist, 0.0),
+                            new AccessTarget(pos, face, hit, currentFeetNode, true, true, currentEyeDist, 0.0, false),
                             0,
                             0.0 - bonus,
                             currentEyeDist
                     ));
                 }
 
-                // Search standable cells around the exposed face neighbor
-                for (int dy = -SEARCH_VERT_RADIUS; dy <= SEARCH_VERT_RADIUS; dy++) {
+                // Search grounded (and optionally hover) cells around the exposed face neighbor
+                int minDy = allowHover ? -SEARCH_VERT_RADIUS - 1 : -SEARCH_VERT_RADIUS;
+                int maxDy = allowHover ? SEARCH_VERT_RADIUS + 1 : SEARCH_VERT_RADIUS;
+                for (int dy = minDy; dy <= maxDy; dy++) {
                     for (int dx = -SEARCH_HORIZ_RADIUS; dx <= SEARCH_HORIZ_RADIUS; dx++) {
                         for (int dz = -SEARCH_HORIZ_RADIUS; dz <= SEARCH_HORIZ_RADIUS; dz++) {
                             NodePos stand = neighbor.offset(dx, dy, dz);
                             if (isSameContainerBlock(stand, primaryPos, secondaryPos)) {
                                 continue;
                             }
-                            if (!isStandable(grid, stand)) {
+                            boolean standable = isStandable(grid, stand);
+                            boolean hoverable = !standable && allowHover && isHoverable(grid, stand);
+                            if (!standable && !hoverable) {
                                 continue;
                             }
-                            var feet = grid.feet(stand, false);
+                            var feet = grid.feet(stand, hoverable);
                             Point3 standEye = new Point3(feet.x(), feet.y() + eyeHeight, feet.z());
                             double eyeToFace = standEye.distanceTo(hit);
                             if (eyeToFace > maxReach) {
@@ -344,12 +403,21 @@ public final class ContainerAccessResolver {
                             }
                             Point3 standCenter = new Point3(feet.x(), feet.y(), feet.z());
                             double standDist = companionFeet.distanceTo(standCenter);
-                            exposedStandable.add(new Candidate(
-                                    new AccessTarget(pos, face, hit, stand, true, true, eyeToFace, standDist),
-                                    0,
-                                    standDist - bonus,
-                                    eyeToFace
-                            ));
+                            if (standable) {
+                                exposedStandable.add(new Candidate(
+                                        new AccessTarget(pos, face, hit, stand, true, true, eyeToFace, standDist, false),
+                                        0,
+                                        standDist - bonus,
+                                        eyeToFace
+                                ));
+                            } else {
+                                exposedHoverable.add(new Candidate(
+                                        new AccessTarget(pos, face, hit, stand, true, true, eyeToFace, standDist, true),
+                                        1,
+                                        standDist - bonus,
+                                        eyeToFace
+                                ));
+                            }
                         }
                     }
                 }
@@ -357,14 +425,13 @@ public final class ContainerAccessResolver {
                 // Keep fallback in case face is exposed (e.g. floating chest over void) with no standable cell
                 double fallbackDist = companionFeet.distanceTo(new Point3(neighbor.x() + 0.5, neighbor.y(), neighbor.z() + 0.5));
                 exposedAny.add(new Candidate(
-                        new AccessTarget(pos, face, hit, neighbor, true, false, currentEyeDist, fallbackDist),
-                        1,
+                        new AccessTarget(pos, face, hit, neighbor, true, false, currentEyeDist, fallbackDist, false),
+                        2,
                         fallbackDist - bonus,
                         currentEyeDist
                 ));
             }
         }
-
     }
 
     /**
@@ -439,6 +506,17 @@ public final class ContainerAccessResolver {
                 && neighborCell != CellType.TALL_SOLID
                 && neighborCell != CellType.HAZARD
                 && neighborCell != CellType.PORTAL;
+    }
+
+    static boolean isHoverable(PathGrid grid, NodePos pos) {
+        Boolean exact = grid.isHoverPosition(pos);
+        if (exact != null) {
+            return exact;
+        }
+        CellType feet = grid.cellAt(pos.x(), pos.y(), pos.z());
+        CellType head = grid.cellAt(pos.x(), pos.y() + 1, pos.z());
+        return (feet == CellType.OPEN || feet == CellType.CLIMBABLE)
+                && (head == CellType.OPEN || head == CellType.CLIMBABLE);
     }
 
     static boolean isStandable(PathGrid grid, NodePos stand) {

@@ -70,11 +70,13 @@ public final class AStarPathfinder {
         private final PathOptions options;
         private final SafetyPredicate safety;
         private final boolean hover;
+        private final boolean allowHybridHover;
+        private final boolean preferHover;
         private final PriorityQueue<SearchNode> open = new PriorityQueue<>(
                 Comparator.comparingDouble((SearchNode node) -> node.fCost)
                         .thenComparingDouble(node -> node.fCost - node.gCost));
-        private final Map<NodePos, SearchNode> best = new HashMap<>();
-        private final Set<NodePos> closed = new HashSet<>();
+        private final Map<SearchKey, SearchNode> best = new HashMap<>();
+        private final Set<SearchKey> closed = new HashSet<>();
         private SearchNode closest;
         private double closestDistance;
         private SearchNode current;
@@ -85,17 +87,26 @@ public final class AStarPathfinder {
 
         public Search(PathGrid grid, NodePos start, NodePos anchor, NavigationGoal goal,
                       PathOptions options, SafetyPredicate safety, boolean hover) {
+            this(grid, start, anchor, goal, options, safety, hover, false, hover);
+        }
+
+        public Search(PathGrid grid, NodePos start, NodePos anchor, NavigationGoal goal,
+                      PathOptions options, SafetyPredicate safety, boolean startAirborne,
+                      boolean allowHybridHover, boolean preferHover) {
             this.grid = Objects.requireNonNull(grid, "grid");
             this.start = start;
             this.anchor = anchor;
             this.goal = goal;
             this.options = options;
             this.safety = safety != null ? safety : SafetyPredicate.ALLOW_ALL;
-            this.hover = hover;
-            closestDistance = goal.distance(grid.feet(start, hover));
-            closest = new SearchNode(start, null, null, 0, closestDistance);
+            this.hover = startAirborne && !allowHybridHover;
+            this.allowHybridHover = allowHybridHover;
+            this.preferHover = preferHover;
+            SearchKey startKey = new SearchKey(start, startAirborne);
+            closestDistance = goal.distance(grid.feet(start, startAirborne));
+            closest = new SearchNode(startKey, null, null, 0, closestDistance);
             open.add(closest);
-            best.put(start, closest);
+            best.put(startKey, closest);
         }
 
         public int expanded() {
@@ -104,7 +115,7 @@ public final class AStarPathfinder {
 
         /** Only hand off a useful prefix. A detour with no gain still needs its frontier. */
         PathResult pursuitPrefix() {
-            if (closest.parent == null || goal.distance(grid.feet(start, hover)) - closestDistance < 3.0) {
+            if (closest.parent == null || goal.distance(grid.feet(start, closest.key.airborne)) - closestDistance < 3.0) {
                 return null;
             }
             return new PathResult(false, true, reconstructPath(closest), expanded, "pursuit_prefix");
@@ -125,12 +136,12 @@ public final class AStarPathfinder {
                         return null;
                     }
                     SearchNode next = open.remove();
-                    if (best.get(next.pos) != next || !closed.add(next.pos)) {
+                    if (best.get(next.key) != next || !closed.add(next.key)) {
                         continue;
                     }
                     current = next;
                     expanded++;
-                    Point feet = grid.feet(next.pos, hover);
+                    Point feet = grid.feet(next.key.pos, next.key.airborne);
                     double distance = goal.distance(feet);
                     if (distance < closestDistance) {
                         closestDistance = distance;
@@ -141,17 +152,15 @@ public final class AStarPathfinder {
                     }
                     if (distance <= 1.0 && goal.connector().test(feet)) {
                         List<PathStep> steps = new ArrayList<>(reconstructPath(next));
-                        steps.add(new PathStep(anchor, hover ? StepAction.HOVER : StepAction.WALK,
+                        steps.add(new PathStep(anchor, next.key.airborne ? StepAction.HOVER : StepAction.WALK,
                                 List.of(), null, null, goal.anchor()));
                         return new PathResult(true, false, List.copyOf(steps), expanded, null);
                     }
                     nextGroup = 0;
                 } else if (nextTransition < transitions.size()) {
                     consider(transitions.get(nextTransition++));
-                } else if (nextGroup < (hover ? HOVER_NEIGHBORS.length : 9)) {
-                    transitions = hover
-                            ? hoverTransitions(current.pos, nextGroup++)
-                            : generateTransitions(grid, current.pos, anchor, options, safety, nextGroup++);
+                } else if (nextGroup < groupCountFor(current.key.airborne)) {
+                    transitions = transitionsForGroup(current.key, nextGroup++);
                     nextTransition = 0;
                 } else {
                     current = null;
@@ -160,37 +169,85 @@ public final class AStarPathfinder {
             return null;
         }
 
+        private int groupCountFor(boolean airborne) {
+            if (airborne) {
+                return allowHybridHover ? HOVER_NEIGHBORS.length + 1 : HOVER_NEIGHBORS.length;
+            }
+            return allowHybridHover ? 9 + HOVER_NEIGHBORS.length : 9;
+        }
+
+        private List<Transition> transitionsForGroup(SearchKey key, int group) {
+            if (key.airborne) {
+                if (group < HOVER_NEIGHBORS.length) {
+                    return hoverTransitions(key.pos, group, false);
+                }
+                // Landing transition: airborne -> grounded at the same cell if supported
+                if (isGroundSupportedForLanding(grid, key.pos)) {
+                    return List.of(new Transition(key.pos, false, StepAction.WALK, 0.4, List.of(), null, null));
+                }
+                return List.of();
+            }
+            if (group < 9) {
+                List<Transition> ground = generateTransitions(grid, key.pos, anchor, options, safety, group);
+                if (preferHover && allowHybridHover && !ground.isEmpty()) {
+                    List<Transition> weighted = new ArrayList<>(ground.size());
+                    for (Transition t : ground) {
+                        weighted.add(new Transition(t.target, false, t.action, t.cost * 1.25,
+                                t.blocksToBreak, t.blockToPlace, t.doorToOpen));
+                    }
+                    return weighted;
+                }
+                return ground;
+            }
+            // Takeoff transition: grounded -> airborne hover
+            return hoverTransitions(key.pos, group - 9, true);
+        }
+
         private double estimate(Point feet) {
             return goal.distance(feet) * (hover ? 1.12 : 1.0);
         }
 
-        private List<Transition> hoverTransitions(NodePos pos, int group) {
+        private List<Transition> hoverTransitions(NodePos pos, int group, boolean takeoff) {
             int[] offset = HOVER_NEIGHBORS[group];
             NodePos to = pos.offset(offset[0], offset[1], offset[2]);
-            return grid.canHover(pos, to)
-                    ? List.of(new Transition(to, StepAction.HOVER, pos.distanceTo(to), List.of(), null, null))
-                    : List.of();
+            if (!grid.canHover(pos, to)) {
+                return List.of();
+            }
+            double multiplier = (!allowHybridHover || preferHover) ? 1.0 : 1.15;
+            double takeoffPenalty = takeoff ? (preferHover ? 0.35 : 2.2) : 0.0;
+            double cost = pos.distanceTo(to) * multiplier + takeoffPenalty;
+            return List.of(new Transition(to, true, StepAction.HOVER, cost, List.of(), null, null));
         }
 
         private void consider(Transition transition) {
-            NodePos target = transition.target;
-            if (closed.contains(target)) {
+            SearchKey targetKey = new SearchKey(transition.target, transition.airborne);
+            if (closed.contains(targetKey)) {
                 return;
             }
-            double penalty = target.equals(start) ? 0 : options.nodePenalties().getOrDefault(target, 0.0);
+            double penalty = transition.target.equals(start) ? 0 : options.nodePenalties().getOrDefault(transition.target, 0.0);
             double cost = current.gCost + transition.cost + Math.max(0, penalty);
-            SearchNode previous = best.get(target);
+            SearchNode previous = best.get(targetKey);
             if (!Double.isFinite(cost) || (previous != null && cost >= previous.gCost)) {
                 return;
             }
-            PathStep step = new PathStep(target, transition.action, transition.blocksToBreak,
+            PathStep step = new PathStep(transition.target, transition.action, transition.blocksToBreak,
                     transition.blockToPlace, transition.doorToOpen);
-            if (!hover && !grid.canTraverse(current.pos, step)) {
+            if (!transition.airborne && !current.key.airborne && !grid.canTraverse(current.key.pos, step)) {
                 return;
             }
-            SearchNode next = new SearchNode(target, current, step, cost, cost + estimate(grid.feet(target, hover)));
-            best.put(target, next);
+            SearchNode next = new SearchNode(targetKey, current, step, cost,
+                    cost + estimate(grid.feet(transition.target, transition.airborne)));
+            best.put(targetKey, next);
             open.add(next);
+        }
+
+        private static boolean isGroundSupportedForLanding(PathGrid grid, NodePos pos) {
+            Boolean exact = grid.isStandingPosition(pos);
+            if (exact != null) {
+                return exact;
+            }
+            return isPassableBody(grid, pos.x(), pos.y(), pos.z(), false)
+                    && hasSupportOrWater(grid, pos.x(), pos.y(), pos.z());
         }
     }
 
@@ -427,7 +484,7 @@ public final class AStarPathfinder {
             }
         }
 
-        // E. Step-up (dy = +1)
+        // E. Step-up (dy = +1) and 2-block jump-over (clearing 1-block-wide cables/pipes/low blocks)
         boolean onPartialStep = grid.cellAt(x, y, z) == CellType.PARTIAL_STEP;
         boolean hasOriginHeadroom = (!inWater || isPassableSingle(grid, x, y + 1, z, false))
                 && isPassableSingle(grid, x, y + 2, z, false);
@@ -440,7 +497,36 @@ public final class AStarPathfinder {
                     ? WATER_MOVE_COST + 0.5
                     : (onPartialStep ? PARTIAL_STEP_UP_COST : FULL_JUMP_UP_COST);
             out.add(new Transition(new NodePos(nx, y + 1, nz), action, cost, List.of(), null, null));
-        } else if (opts.destructive()
+        }
+
+        // F. 2-block jump-over across a 1-block-wide low obstacle (cable/pipe) or 1-block floor gap
+        if (!inWater
+                && (isSolidSupport(grid.cellAt(x, y - 1, z)) || onPartialStep)
+                && hasOriginHeadroom
+                && isPassableSingle(grid, nx, y + 1, nz, false)
+                && isPassableSingle(grid, nx, y + 2, nz, false)) {
+            CellType midCell = grid.cellAt(nx, y, nz);
+            boolean midJumpable = midCell == CellType.SOLID
+                    || (midCell == CellType.OPEN && !hasSupportOrWater(grid, nx, y, nz));
+            if (midJumpable) {
+                int jx = x + (nx - x) * 2;
+                int jz = z + (nz - z) * 2;
+                NodePos midPos = new NodePos(nx, y, nz);
+                NodePos landPos = new NodePos(jx, y, jz);
+                if (isPassableBody(grid, jx, y, jz, false)
+                        && isPassableSingle(grid, jx, y + 2, jz, false)
+                        && hasSupportOrWater(grid, jx, y, jz)
+                        && grid.canJumpOver(from, midPos, landPos)) {
+                    out.add(new Transition(landPos, StepAction.JUMP_UP, 1.75, List.of(), null, null));
+                }
+            }
+        }
+
+        if (opts.destructive()
+                && !((isSolidSupport(grid.cellAt(x, y - 1, z)) || onPartialStep || inWater || onClimbable)
+                        && hasOriginHeadroom
+                        && isPassableBody(grid, nx, y + 1, nz, false)
+                        && hasSupportOrWater(grid, nx, y + 1, nz))
                 && (isSolidSupport(grid.cellAt(x, y - 1, z)) || onPartialStep || inWater)
                 && hasSupportOrWater(grid, nx, y + 1, nz)) {
             // Destructive step-up (e.g., staircase mining)
@@ -631,23 +717,37 @@ public final class AStarPathfinder {
 
     private record Transition(
             NodePos target,
+            boolean airborne,
             StepAction action,
             double cost,
             List<NodePos> blocksToBreak,
             NodePos blockToPlace,
             NodePos doorToOpen
     ) {
+        Transition(
+                NodePos target,
+                StepAction action,
+                double cost,
+                List<NodePos> blocksToBreak,
+                NodePos blockToPlace,
+                NodePos doorToOpen
+        ) {
+            this(target, false, action, cost, blocksToBreak, blockToPlace, doorToOpen);
+        }
+    }
+
+    private record SearchKey(NodePos pos, boolean airborne) {
     }
 
     private static final class SearchNode {
-        final NodePos pos;
+        final SearchKey key;
         final SearchNode parent;
         final PathStep stepFromParent;
         final double gCost;
         final double fCost;
 
-        SearchNode(NodePos pos, SearchNode parent, PathStep stepFromParent, double gCost, double fCost) {
-            this.pos = pos;
+        SearchNode(SearchKey key, SearchNode parent, PathStep stepFromParent, double gCost, double fCost) {
+            this.key = key;
             this.parent = parent;
             this.stepFromParent = stepFromParent;
             this.gCost = gCost;

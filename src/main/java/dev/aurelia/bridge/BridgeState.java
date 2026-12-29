@@ -283,8 +283,20 @@ public final class BridgeState {
             Boolean destructive,
             boolean allowFlight,
             boolean sprint,
-            String confirmationId
+            String confirmationId,
+            String flightMode
     ) {
+        public MoveActionRequest(
+                Vec3Input target,
+                double tolerance,
+                Boolean destructive,
+                boolean allowFlight,
+                boolean sprint,
+                String confirmationId
+        ) {
+            this(target, tolerance, destructive, allowFlight, sprint, confirmationId,
+                    allowFlight ? "auto" : "ground_only");
+        }
     }
 
     public record FollowActionRequest(
@@ -293,8 +305,20 @@ public final class BridgeState {
             double minDistance,
             double maxDistance,
             Boolean destructive,
-            boolean allowFlight
+            boolean allowFlight,
+            String flightMode
     ) {
+        public FollowActionRequest(
+                String player,
+                Integer entityId,
+                double minDistance,
+                double maxDistance,
+                Boolean destructive,
+                boolean allowFlight
+        ) {
+            this(player, entityId, minDistance, maxDistance, destructive, allowFlight,
+                    allowFlight ? "auto" : "ground_only");
+        }
     }
 
     public record BoardVehicleRequest(

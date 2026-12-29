@@ -552,13 +552,15 @@ paths:
   /action/move:
     post:
       operationId: actionMove
-      summary: Move Muse to target coordinates via 3D A*, vehicle steering, or FlightProvider
+      summary: Move Muse to target coordinates via unified ground/hover 3D A*, vehicle steering, or FlightProvider
       description: >
-        Starts an interruptible 20 TPS locomotion action toward `{x, y, z}`. Ground and hover planning
-        use swept player collision and verify arrival against the live tolerance. The per-search
-        cap is configured by `[locomotion].maxPathNodes` (default 4096). Supports walking, jumping,
-        safe drops, swimming, ladders/vines, portals, boat/mount steering, SafetyGuard-gated destructive
-        pathfinding, and the FlightProvider hierarchy (CREATIVE_FLIGHT -> Jetpack -> Elytra -> Scaffolding).
+        Starts an interruptible 20 TPS locomotion action toward `{x, y, z}`. Uses continuous steering,
+        off-center micro-offsets around thin modded shapes, unified ground<->hover transitions,
+        long-range swept hover corridors, and a non-destructive 3D enclosure escape solver (returning
+        terminal code `trapped_in_enclosure` with a compact `blockage` summary when hermetically sealed).
+        Supports explicit `flight_mode` (`auto`, `prefer_flight`, `ground_only`), with legacy
+        `allow_flight: false` mapped to `ground_only`. Routine internal replans remain silent while
+        live counters stay inspectable in `/world/state`.
       requestBody:
         required: true
         content:
@@ -586,9 +588,12 @@ paths:
       summary: Continuously follow a player or entity
       description: >
         Starts a continuous follow action tracking a player (by username or UUID) or entity ID.
-        Pursuit starts above max_distance and settles at or below min_distance. It coalesces ordinary
-        route refreshes, pauses briefly on player chat (social interruption), auto-boards
-        a shared boat with an open seat, and follows into nearby Nether/End portals.
+        Pursuit starts above `max_distance` and settles at or below `min_distance`. Supports
+        `flight_mode` (`auto`, `prefer_flight`, `ground_only`), mirroring owner flight automatically
+        under `auto` (including modded jetpacks and separations > 12 blocks), keeping routine internal
+        replans silent (emitting `action_stuck` only on unrecovered/terminal failures such as
+        `trapped_in_enclosure`), pausing briefly on player chat, auto-boarding shared boats, and
+        following into nearby Nether/End portals.
       requestBody:
         required: true
         content:
@@ -3286,6 +3291,44 @@ components:
         event_id:
           type: integer
           format: int64
+    FlightMode:
+      type: string
+      enum: [auto, prefer_flight, ground_only]
+      default: auto
+      description: >
+        Flight policy for navigation (`auto`: walk nearby and mirror owner flight or clear obstacles
+        via unified ground<->hover; `prefer_flight`: take off whenever a hover provider is available;
+        `ground_only`: never activate airborne flight providers). Legacy `allow_flight: false` maps to
+        `ground_only`.
+    SpatialBlockageSummary:
+      type: object
+      description: >
+        Compact spatial blockage diagnostic attached ONLY to terminal navigation, container inspect,
+        or blueprint placement failure/pause payloads (such as `trapped_in_enclosure`,
+        `container_unreachable`, or `placement_unreachable`). Never serialized into `/world/state`.
+      properties:
+        bounds:
+          type: object
+          properties:
+            min:
+              $ref: "#/components/schemas/BlockPos"
+            max:
+              $ref: "#/components/schemas/BlockPos"
+        enclosed_volume:
+          type: integer
+        dominant_blocks:
+          type: array
+          items:
+            type: string
+        blocked_directions:
+          type: array
+          items:
+            type: string
+            enum: [north, south, east, west, up, down]
+        breaking_requires_confirmation:
+          type: boolean
+        reason:
+          type: string
     MoveActionRequest:
       type: object
       properties:
@@ -3313,6 +3356,9 @@ components:
         allow_flight:
           type: boolean
           default: true
+          description: Legacy compatibility flag; setting `allow_flight: false` maps to `flight_mode: "ground_only"`.
+        flight_mode:
+          $ref: "#/components/schemas/FlightMode"
         sprint:
           type: boolean
           default: true
@@ -3343,6 +3389,9 @@ components:
         allow_flight:
           type: boolean
           default: true
+          description: Legacy compatibility flag; setting `allow_flight: false` maps to `flight_mode: "ground_only"`.
+        flight_mode:
+          $ref: "#/components/schemas/FlightMode"
     BoardVehicleRequest:
       type: object
       properties:

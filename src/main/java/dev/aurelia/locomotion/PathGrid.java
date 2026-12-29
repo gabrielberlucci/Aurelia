@@ -59,11 +59,19 @@ public interface PathGrid {
         return false;
     }
 
+    default boolean canJumpOver(NodePos from, NodePos obstacle, NodePos to) {
+        return false;
+    }
+
     default boolean canHover(NodePos from, NodePos to) {
         return false;
     }
 
     default Boolean isStandingPosition(NodePos node) {
+        return null;
+    }
+
+    default Boolean isHoverPosition(NodePos node) {
         return null;
     }
 

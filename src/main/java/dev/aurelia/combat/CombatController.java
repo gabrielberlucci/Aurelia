@@ -38,7 +38,9 @@ import net.minecraft.world.item.SwordItem;
 import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -169,9 +171,12 @@ public final class CombatController {
         AABB box = companion.getBoundingBox().inflate(scanRadius);
 
         List<LivingEntity> threats = new ArrayList<>();
+        boolean hasRetreatThreat = false;
         boolean imminentCreeper = false;
         LivingEntity bestTarget = null;
         double bestPriority = -Double.MAX_VALUE;
+        LivingEntity nearestRetreatThreat = null;
+        double nearestRetreatDistSq = Double.MAX_VALUE;
         LivingEntity nearestThreat = null;
         double nearestDistSq = Double.MAX_VALUE;
 
@@ -195,28 +200,32 @@ public final class CombatController {
                     && mob.getTarget() instanceof ServerPlayer sp
                     && !(sp instanceof SyntheticPlayer);
             boolean isHostile = entity instanceof Enemy;
+            boolean activelyHostile = entity instanceof Mob mob
+                    && (mob.isAggressive() || mob.getTarget() != null);
 
             if (!isCurrentTarget && !recentAttacker && !targetingCompanion && (!autoCombat || (!isHostile && !targetingRealPlayer))) {
                 continue;
             }
 
             boolean hasLineOfSight = companion.hasLineOfSight(entity);
+            boolean physicallyClear = hasLineOfSight && hasUnobstructedPhysicalLine(companion, entity);
             double dist = Math.sqrt(distSq);
             boolean keepCurrent = CombatTactics.shouldKeepCurrentTarget(
                     combatActive,
                     isCurrentTarget,
                     dist,
                     radius,
-                    hasLineOfSight,
+                    hasLineOfSight && physicallyClear,
                     targetLostLosTicks
             );
             boolean freshThreat = dist <= radius && CombatTactics.shouldConsiderThreat(
                     recentAttacker,
                     targetingCompanion,
                     targetingRealPlayer,
-                    isHostile,
+                    isHostile && (activelyHostile || dist <= 6.0),
                     autoCombat,
                     hasLineOfSight,
+                    physicallyClear,
                     reengageCooldownTicks > 0
             );
             if (!keepCurrent && !freshThreat) {
@@ -229,11 +238,28 @@ public final class CombatController {
                 nearestThreat = entity;
             }
 
-            boolean swellingCreeper = entity instanceof Creeper creeper
+            boolean swellingCreeper = physicallyClear
+                    && entity instanceof Creeper creeper
                     && (creeper.getSwellDir() > 0 || creeper.getSwelling(0.0f) > 0.1f)
                     && distSq <= CREEPER_IMMINENT_DISTANCE * CREEPER_IMMINENT_DISTANCE;
             if (swellingCreeper) {
                 imminentCreeper = true;
+            }
+
+            if (CombatTactics.shouldContributeToSurvivalRetreat(
+                    recentAttacker,
+                    targetingCompanion,
+                    targetingRealPlayer,
+                    isHostile,
+                    activelyHostile,
+                    swellingCreeper,
+                    physicallyClear
+            )) {
+                hasRetreatThreat = true;
+                if (distSq < nearestRetreatDistSq) {
+                    nearestRetreatDistSq = distSq;
+                    nearestRetreatThreat = entity;
+                }
             }
 
             double priority = -Math.sqrt(distSq);
@@ -252,13 +278,33 @@ public final class CombatController {
             }
         }
 
+        LivingEntity retreatSource = nearestRetreatThreat != null ? nearestRetreatThreat : nearestThreat;
         return new ThreatScan(
-                !threats.isEmpty(),
+                hasRetreatThreat || !threats.isEmpty(),
+                hasRetreatThreat,
                 threats.size(),
                 imminentCreeper,
                 bestTarget,
-                nearestThreat != null ? nearestThreat.position() : null
+                retreatSource != null ? retreatSource.position() : null
         );
+    }
+
+    /**
+     * Verifies unobstructed collider-level sight between companion and entity so mobs sealed behind
+     * glass, Mekanism Structural Glass, walls, fences, or closed doors are excluded from threats
+     * and survival retreat.
+     */
+    private static boolean hasUnobstructedPhysicalLine(SyntheticPlayer companion, LivingEntity entity) {
+        ServerLevel level = companion.serverLevel();
+        Vec3 from = companion.getEyePosition();
+        Vec3 toEye = entity.getEyePosition();
+        if (level.clip(new ClipContext(from, toEye, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, companion))
+                .getType() == HitResult.Type.MISS) {
+            return true;
+        }
+        Vec3 toCenter = entity.getBoundingBox().getCenter();
+        return level.clip(new ClipContext(from, toCenter, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, companion))
+                .getType() == HitResult.Type.MISS;
     }
 
     /**
@@ -865,13 +911,24 @@ public final class CombatController {
 
     public record ThreatScan(
             boolean hasThreat,
+            boolean hasRetreatThreat,
             int hostileCount,
             boolean imminentCreeper,
             @Nullable LivingEntity primaryTarget,
             @Nullable Vec3 nearestThreatPos
     ) {
+        public ThreatScan(
+                boolean hasThreat,
+                int hostileCount,
+                boolean imminentCreeper,
+                @Nullable LivingEntity primaryTarget,
+                @Nullable Vec3 nearestThreatPos
+        ) {
+            this(hasThreat, hasThreat, hostileCount, imminentCreeper, primaryTarget, nearestThreatPos);
+        }
+
         public static ThreatScan none() {
-            return new ThreatScan(false, 0, false, null, null);
+            return new ThreatScan(false, false, 0, false, null, null);
         }
     }
 

@@ -3,7 +3,7 @@ type: milestone
 title: "m27: Collision-Aware Ground and Flight Navigation"
 phase: "5"
 description: "Route the companion around modded geometry, stabilize follow and inspect, and surface blocked builds"
-status: in-progress
+status: done
 ---
 
 # m27-companion-navigation - navigate modded spaces safely
@@ -20,8 +20,8 @@ Give the server-side companion a bounded route to a usable position on foot or i
 
 ## Out of Scope
 
-- Spatial scan and Lua host changes (m28), new dependencies, new flight providers and client automation.
+- Spatial scan, multiblock recognition, and Lua host changes (m29), new dependencies, new flight providers and client automation.
 
 ## Next Step
 
-The owner approved [spec.md](spec.md). See [check.md](check.md) for remaining live verification and [summary.md](summary.md) for the implementation and observed results.
+Closed by owner decision as the shipped v1.10.0 baseline. Real ATM10 field gaps (jetpack gravity physics, continuous steering without per-step braking, non-destructive enclosure escape, owner-mirrored flight, silent replans, and hover-capable inspect/build) are carried forward into [m28-baritone-grade-navigation](../m28-baritone-grade-navigation/CONTEXT.md).

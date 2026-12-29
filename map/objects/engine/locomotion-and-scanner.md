@@ -5,7 +5,7 @@ description: 20 TPS 3D movement controller, pure-Java bounded A* pathfinder, and
 cluster: engine
 universe: live
 status: verified
-verified: 2026-12-28 (commit 2ec5d0f on main)
+verified: 2026-12-28 (commit 779eae4 on main)
 entity: src/main/java/dev/aurelia/locomotion/LocomotionController.java
 ---
 
@@ -20,9 +20,10 @@ The server thread adapts loaded collision shapes with player context. Pure Java 
 ## Shape
 
 - `FollowAction` calls `tickPursuit` locally each server tick. A clear, fully supported walk can start with four blocks of lookahead. For obstructed routes, an unfinished search can yield an advancing prefix after six planning ticks. An 80-tick wait with no route enters the existing failure and retry flow. These pursuit limits do not apply to independent move, inspect or build requests.
-- `LocomotionController` advances ground, vehicle, and flight routes. It sweeps the live player box against neighboring block shapes, checks fractional support and headroom, revalidates segments after world changes, and discards pending work on stop or superseding goals.
-- `AStarPathfinder.Search` resumes its frontier on subsequent ticks. Ground and hover share 256 expansions per tick and a 2 ms planning slice at work boundaries. `maxPathNodes` defaults to 4,096 per search, with at most eight advancing partial segments and three recovery replans for a stationary goal.
-- `NavigationGoal` scores distance to a near or reach region. Creative flight and hover jetpacks use clear swept segments or a three-dimensional route. Elytra, vehicles, and scaffolding retain their movement logic.
+- `LocomotionController` advances unified ground↔hover, vehicle, and flight routes under explicit `FlightMode` (`auto`, `prefer_flight`, `ground_only`). It evaluates off-center micro-offsets around thin modded shapes (cables, pipes, panes, machine collars), preserves momentum through continuous steering (only braking on sharp reversals or final stops) with strict jump gating, chains long-range swept direct hover corridors up to 64 blocks, and discards pending work on stop or superseding goals.
+- `AStarPathfinder.Search` resumes its frontier on subsequent ticks using `(NodePos, airborne)` states so a single route can walk, take off over obstacles/walls, and land cleanly back on ground. Ground and hover share 256 expansions per tick and a 2 ms planning slice at work boundaries. `maxPathNodes` defaults to 4,096 per search, with dynamic partial-segment chaining for long routes (`> 40` blocks).
+- `EnclosureEscapeSolver` runs a bounded, tick-budgeted, strictly non-destructive unbiased 3D BFS (walk, jump, drop, doors/gates, climb, swim, and hover) when routing stalls inside a confined structure (e.g., Mekanism SPS), exiting through any physical opening or halting immediately with `trapped_in_enclosure` and a compact `SpatialBlockageSummary` when hermetically sealed.
+- `NavigationGoal` scores distance to a near or multi-face reach region. `FlightHierarchy.CreativeFlightProvider` runs at owner-competitive pursuit speeds (`0.92–1.12` blocks/tick), while `JetpackFlightSupport` / `JetpackAdapter` / `MekanismAdapter.MekanismFlightProvider` apply gravity/drag-compensated thrust (`-0.08/tick` + `hasImpulse`) with FE and Mekanism hydrogen chemical fuel support.
 - `WorldScanner` serves `POST /world/scan` (clamped by `maxScanRadius`, max 48) and batch-indexes discovered `IItemHandler` containers via `BaseChestIndexer.indexPositionNoSave`.
 
 ## Connected to
@@ -46,8 +47,8 @@ The server thread adapts loaded collision shapes with player context. Pure Java 
 
 ## See
 
-- Controller: [LocomotionController.java](../../../src/main/java/dev/aurelia/locomotion/LocomotionController.java)
-- Pathfinder & Guards: [AStarPathfinder.java](../../../src/main/java/dev/aurelia/locomotion/AStarPathfinder.java), [PathGrid.java](../../../src/main/java/dev/aurelia/locomotion/PathGrid.java), [BlockGeometryClassifier.java](../../../src/main/java/dev/aurelia/locomotion/BlockGeometryClassifier.java), [GroundProgressTracker.java](../../../src/main/java/dev/aurelia/locomotion/GroundProgressTracker.java), [PartialPathGuard.java](../../../src/main/java/dev/aurelia/locomotion/PartialPathGuard.java)
+- Controller: [LocomotionController.java](../../../src/main/java/dev/aurelia/locomotion/LocomotionController.java), [FlightMode.java](../../../src/main/java/dev/aurelia/locomotion/FlightMode.java)
+- Pathfinder, Escape & Guards: [AStarPathfinder.java](../../../src/main/java/dev/aurelia/locomotion/AStarPathfinder.java), [PathGrid.java](../../../src/main/java/dev/aurelia/locomotion/PathGrid.java), [EnclosureEscapeSolver.java](../../../src/main/java/dev/aurelia/locomotion/EnclosureEscapeSolver.java), [SpatialBlockageSummary.java](../../../src/main/java/dev/aurelia/locomotion/SpatialBlockageSummary.java), [BlockGeometryClassifier.java](../../../src/main/java/dev/aurelia/locomotion/BlockGeometryClassifier.java), [GroundProgressTracker.java](../../../src/main/java/dev/aurelia/locomotion/GroundProgressTracker.java), [PartialPathGuard.java](../../../src/main/java/dev/aurelia/locomotion/PartialPathGuard.java)
 - Geometry and goals: [TraversalGeometry.java](../../../src/main/java/dev/aurelia/locomotion/TraversalGeometry.java), [NavigationGoal.java](../../../src/main/java/dev/aurelia/locomotion/NavigationGoal.java)
 - Scanner: [WorldScanner.java](../../../src/main/java/dev/aurelia/locomotion/WorldScanner.java)
-- Tests: [AStarPathfinderTest.java](../../../src/test/java/dev/aurelia/locomotion/AStarPathfinderTest.java), [LocomotionFlightGuardTest.java](../../../src/test/java/dev/aurelia/locomotion/LocomotionFlightGuardTest.java)
+- Tests: [AStarPathfinderTest.java](../../../src/test/java/dev/aurelia/locomotion/AStarPathfinderTest.java), [BaritoneNavigationFixtureTest.java](../../../src/test/java/dev/aurelia/locomotion/BaritoneNavigationFixtureTest.java), [LocomotionFlightGuardTest.java](../../../src/test/java/dev/aurelia/locomotion/LocomotionFlightGuardTest.java)

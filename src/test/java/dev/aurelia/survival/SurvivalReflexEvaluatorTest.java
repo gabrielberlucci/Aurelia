@@ -210,14 +210,21 @@ class SurvivalReflexEvaluatorTest {
     }
 
     @Test
-    void suffocationDebounceIgnoresTransientInWallGrazing() {
+    void suffocationIgnoresWallGrazingAndTriggersOnDamageOrSustainedInteriorEyeOverlap() {
+        // Wall / cable / pane / stair grazing (no damage, eye center not inside full block): NEVER triggers
         assertFalse(SurvivalReflexEvaluator.shouldTriggerSuffocation(false, false, 0));
+        assertFalse(SurvivalReflexEvaluator.shouldTriggerSuffocation(false, false, 1));
+        assertFalse(SurvivalReflexEvaluator.shouldTriggerSuffocation(false, false, 20));
+
+        // Brief 1..3 tick eye overlap debounce
         assertFalse(SurvivalReflexEvaluator.shouldTriggerSuffocation(false, true, 1));
         assertFalse(SurvivalReflexEvaluator.shouldTriggerSuffocation(
                 false, true, SurvivalReflexEvaluator.SUFFOCATION_CONFIRM_TICKS - 1));
+        // Sustained interior eye-center overlap triggers cleanly
         assertTrue(SurvivalReflexEvaluator.shouldTriggerSuffocation(
                 false, true, SurvivalReflexEvaluator.SUFFOCATION_CONFIRM_TICKS));
-        // Solid block directly at eye center triggers immediately
+
+        // Real in-wall suffocation damage triggers immediately
         assertTrue(SurvivalReflexEvaluator.shouldTriggerSuffocation(true, false, 0));
     }
 

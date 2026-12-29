@@ -1041,7 +1041,7 @@ public final class CompanionSessionManager {
                 safetyGuard,
                 coopHandler,
                 combatController.isCombatActive(),
-                threats.hasThreat(),
+                threats.hasRetreatThreat(),
                 threats.imminentCreeper(),
                 threats.nearestThreatPos()
         );
@@ -1537,7 +1537,7 @@ public final class CompanionSessionManager {
                 new Vec3(request.target().x(), request.target().y(), request.target().z()),
                 request.tolerance(),
                 destructive,
-                request.allowFlight(),
+                dev.aurelia.locomotion.FlightMode.resolve(request.flightMode(), request.allowFlight()),
                 request.sprint(),
                 request.confirmationId()
         );
@@ -1559,7 +1559,7 @@ public final class CompanionSessionManager {
                 request.minDistance(),
                 request.maxDistance(),
                 destructive,
-                request.allowFlight()
+                dev.aurelia.locomotion.FlightMode.resolve(request.flightMode(), request.allowFlight())
         );
         return formatActionStart(actionRunner.start(action, companion));
     }

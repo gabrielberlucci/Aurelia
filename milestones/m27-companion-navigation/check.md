@@ -1,4 +1,4 @@
-fail: live verification with real modded cables and a hover jetpack is incomplete
+pass: owner-approved baseline closeout (automated suite and isolated NeoForge scenarios passed; real ATM10 modded-cable, jetpack, SPS escape, and steering gaps formally carried forward to m28-baritone-grade-navigation)
 
 ## Automated checks
 
@@ -50,7 +50,7 @@ With the local pursuit fix, 303 automated tests passed. The dedicated fixture us
 
 The fixed build has not been verified against the original ATM10 player session.
 
-## Unverified
+## Unverified (Deferred to m28)
 
-- The isolated installation had no real modded cable fixture or compatible hover jetpack. Cable geometry, open and sealed jetpack passage, low-energy behavior, and provider loss with a real pack remain unverified.
+- The isolated installation had no real modded cable fixture or compatible hover jetpack. Real ATM10 playtesting subsequently confirmed remaining gaps in jetpack hover gravity physics, per-step braking/jumping, false `action_stuck` alerts on normal replans, wall-grazing suffocation triggers, non-destructive enclosure escape (e.g., Mekanism SPS), and elevated/distant inspection. All of these are scoped with a mandatory live ATM10 verification gate in [m28-baritone-grade-navigation](../m28-baritone-grade-navigation/CONTEXT.md).
 - Live pursuit used a stand-in entity. Player-specific boat and portal paths and foreign FTB Chunks claims remain unverified live.

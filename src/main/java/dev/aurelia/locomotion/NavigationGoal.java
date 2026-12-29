@@ -14,6 +14,10 @@ public record NavigationGoal(Point anchor, double radius, Predicate<Point> acces
         return new NavigationGoal(anchor, tolerance, point -> true);
     }
 
+    public static NavigationGoal reach(Point anchor, double reachRadius, Predicate<Point> access) {
+        return new NavigationGoal(anchor, reachRadius, access, point -> false);
+    }
+
     public double distance(Point feet) {
         return Math.max(0, feet.distance(anchor) - radius);
     }

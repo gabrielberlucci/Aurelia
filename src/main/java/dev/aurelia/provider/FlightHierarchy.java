@@ -224,8 +224,31 @@ public final class FlightHierarchy {
     public static final class CreativeFlightProvider implements FlightProvider {
 
         public static final String ID = "creative_flight";
-        private static final double CRUISE_SPEED = 0.45;
-        private static final double ARRIVAL_SLOW_RADIUS = 2.0;
+        public static final double CRUISE_SPEED = 0.92;
+        public static final double PURSUIT_BOOST_SPEED = 1.12;
+        public static final double PURSUIT_BOOST_DISTANCE = 10.0;
+        public static final double ARRIVAL_SLOW_RADIUS = 3.0;
+
+        /**
+         * Pure-Java velocity calculation for Creative Flight cruise, pursuit boost, and smooth arrival
+         * deceleration, testable offline without Minecraft classes.
+         */
+        public static double[] computeVelocity(double dx, double dy, double dz) {
+            double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (dist < 0.035) {
+                return new double[]{0.0, 0.0, 0.0};
+            }
+            double topSpeed = dist >= PURSUIT_BOOST_DISTANCE ? PURSUIT_BOOST_SPEED : CRUISE_SPEED;
+            double speed = dist < ARRIVAL_SLOW_RADIUS
+                    ? Math.min(dist, Math.max(0.10, topSpeed * (dist / ARRIVAL_SLOW_RADIUS)))
+                    : topSpeed;
+            double scale = speed / dist;
+            double vx = dx * scale;
+            double vz = dz * scale;
+            // Compensate slightly for Player.travel()'s 0.6 vertical damping so climbing stays brisk
+            double vy = Math.clamp(dy * scale * 1.45, -0.85, 0.90);
+            return new double[]{vx, vy, vz};
+        }
 
         @Override
         public String id() {
@@ -271,26 +294,21 @@ public final class FlightHierarchy {
 
             Vec3 current = player.position();
             Vec3 delta = target.subtract(current);
-            double dist = delta.length();
 
             faceToward(player, target);
             player.zza = 0.0f;
             player.xxa = 0.0f;
             player.setJumping(false);
 
-            if (dist < 0.035) {
-                player.setDeltaMovement(Vec3.ZERO);
-                player.resetFallDistance();
-                return true;
-            }
-
-            double speed = dist < ARRIVAL_SLOW_RADIUS
-                    ? Math.min(dist, Math.max(0.075, CRUISE_SPEED * (dist / ARRIVAL_SLOW_RADIUS)))
-                    : CRUISE_SPEED;
-            Vec3 velocity = delta.scale(speed / dist);
-            // Compensate slightly for Player.travel()'s 0.6 vertical damping so climbing stays brisk
-            double vy = Mth.clamp(velocity.y * 1.45, -0.5, 0.55);
-            player.setDeltaMovement(velocity.x, vy, velocity.z);
+            double[] vel = computeVelocity(delta.x, delta.y, delta.z);
+            Vec3 prev = player.getDeltaMovement();
+            double dist = delta.length();
+            double blend = dist < 4.0 ? 0.55 : 0.78;
+            double vx = prev.x * (1.0 - blend) + vel[0] * blend;
+            double vy = prev.y * (1.0 - blend) + vel[1] * blend;
+            double vz = prev.z * (1.0 - blend) + vel[2] * blend;
+            player.setDeltaMovement(vx, vy, vz);
+            player.hasImpulse = true;
             player.resetFallDistance();
             return true;
         }
@@ -301,7 +319,19 @@ public final class FlightHierarchy {
                 return;
             }
             player.setDeltaMovement(Vec3.ZERO);
+            player.hasImpulse = true;
             if (player.onGround() && player.getAbilities().flying) {
+                player.getAbilities().flying = false;
+                player.onUpdateAbilities();
+            }
+        }
+
+        /**
+         * Explicitly turns off creative flight even while airborne (used when {@code ground_only} /
+         * {@code allow_flight: false} is requested or when completing a landing onto solid ground).
+         */
+        public static void forceDisableCreativeFlight(SyntheticPlayer player) {
+            if (player != null && player.getAbilities().flying) {
                 player.getAbilities().flying = false;
                 player.onUpdateAbilities();
             }
@@ -686,11 +716,13 @@ public final class FlightHierarchy {
         double dy = target.y - eye.y;
         double dz = target.z - eye.z;
         double horiz = Math.hypot(dx, dz);
-        float yaw = (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0F;
-        float pitch = (float) (-(Mth.atan2(dy, Math.max(1.0e-4, horiz)) * (180.0 / Math.PI)));
-        player.setYRot(yaw);
-        player.setYHeadRot(yaw);
-        player.setYBodyRot(yaw);
+        if (horiz > 0.35) {
+            float yaw = (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0F;
+            player.setYRot(yaw);
+            player.setYHeadRot(yaw);
+            player.setYBodyRot(yaw);
+        }
+        float pitch = (float) (-(Mth.atan2(dy, Math.max(0.35, horiz)) * (180.0 / Math.PI)));
         player.setXRot(Mth.clamp(pitch, -89.0F, 89.0F));
     }
 }

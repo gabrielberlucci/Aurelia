@@ -4,6 +4,7 @@ import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.bridge.EventQueue;
 import dev.aurelia.locomotion.LocomotionController;
 import dev.aurelia.locomotion.PathGrid;
+import dev.aurelia.locomotion.SpatialBlockageSummary;
 import dev.aurelia.memory.WorldMemoryStore;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.provider.UpgradeUiProvider;
@@ -52,6 +53,7 @@ public final class ContainerInspectAction implements CompanionAction {
     private @Nullable String approachConfirmation;
     private @Nullable String navigationCode;
     private @Nullable String navigationMessage;
+    private @Nullable SpatialBlockageSummary navigationBlockage;
     private @Nullable Iterator<ContainerAccessResolver.AccessTarget> candidates;
 
     public ContainerInspectAction(
@@ -198,22 +200,22 @@ public final class ContainerInspectAction implements CompanionAction {
                 ? new PathGrid.NodePos(canonical.secondaryPos().getX(), canonical.secondaryPos().getY(), canonical.secondaryPos().getZ())
                 : null;
 
-        ContainerAccessResolver.AccessTarget direct = null;
-        ContainerAccessResolver.AccessTarget pinned = this.state.accessTarget();
-        if (!navigating) {
-            direct = ContainerAccessResolver.findDirectAccessFromEye(
-                    grid, primaryNode, secondaryNode, eye, preferredFace, blockFacing, ContainerInspector.SURVIVAL_REACH, true);
-        } else if (preferredFace == approachSide && Objects.equals(approachConfirmation, request.confirmationId())
-                && canReach(companion, companion.position(), pinned, canonical)) {
-            direct = pinned;
-        }
+        // Direct arrival check: complete immediately as soon as any permitted exposed face is in live reach.
+        ContainerAccessResolver.AccessTarget direct = ContainerAccessResolver.findDirectAccessFromEye(
+                grid, primaryNode, secondaryNode, eye, preferredFace, blockFacing,
+                ContainerInspector.SURVIVAL_REACH, preferredFace != null);
         if (direct == null) {
+            boolean canHover = ctx.flightHierarchy().selectBest(companion, true).isPresent();
             boolean requestChanged = preferredFace != approachSide
                     || !Objects.equals(approachConfirmation, request.confirmationId());
             if (requestChanged) {
                 candidates = null;
             }
-            if (navigating && (requestChanged || !Boolean.TRUE.equals(grid.isStandingPosition(pinned.standPos()))
+            ContainerAccessResolver.AccessTarget pinned = this.state.accessTarget();
+            boolean pinnedValid = pinned.hoverStance()
+                    ? (canHover && Boolean.TRUE.equals(grid.isHoverPosition(pinned.standPos())))
+                    : Boolean.TRUE.equals(grid.isStandingPosition(pinned.standPos()));
+            if (navigating && (requestChanged || !pinnedValid
                     || !canReach(companion, standPosition(grid, pinned), pinned, canonical))) {
                 ctx.locomotion().stop(companion);
                 navigating = false;
@@ -227,19 +229,31 @@ public final class ContainerInspectAction implements CompanionAction {
                     approachSide = preferredFace;
                     approachConfirmation = request.confirmationId();
                     candidates = ContainerAccessResolver.candidateStances(grid, primaryNode, secondaryNode, feet,
-                            preferredFace, blockFacing, ContainerInspector.SURVIVAL_REACH, companion.getEyeHeight()).iterator();
+                            preferredFace, blockFacing, ContainerInspector.SURVIVAL_REACH, companion.getEyeHeight(),
+                            canHover).iterator();
                 }
                 while (candidates.hasNext() && System.nanoTime() - start < 2_000_000) {
                     ContainerAccessResolver.AccessTarget next = candidates.next();
-                    if (triedStances.contains(next.standPos()) || !Boolean.TRUE.equals(grid.isStandingPosition(next.standPos()))
+                    boolean stanceOk = next.hoverStance()
+                            ? (canHover && Boolean.TRUE.equals(grid.isHoverPosition(next.standPos())))
+                            : Boolean.TRUE.equals(grid.isStandingPosition(next.standPos()));
+                    if (triedStances.contains(next.standPos()) || !stanceOk
                             || !canReach(companion, standPosition(grid, next), next, canonical)) {
                         continue;
                     }
                     boolean first = triedStances.isEmpty();
                     triedStances.add(next.standPos());
                     this.state.updateAccessTarget(next);
-                    ctx.locomotion().setReachTarget(standPosition(grid, next), STAND_ARRIVAL_TOLERANCE,
-                            position -> canReach(companion, position, next, canonical), approachConfirmation, first);
+                    // Accept any grounded or hover stance within 4.5-block live eye-to-hit reach across permitted faces.
+                    Vec3 anchor = Vec3.atCenterOf(canonical.primaryPos()).subtract(0, companion.getEyeHeight(), 0);
+                    ctx.locomotion().setReachTarget(anchor, ContainerInspector.SURVIVAL_REACH + 0.25,
+                            position -> ContainerAccessResolver.findDirectAccessFromEye(
+                                    grid, primaryNode, secondaryNode,
+                                    new ContainerAccessResolver.Point3(
+                                            position.x, position.y + companion.getEyeHeight(), position.z),
+                                    preferredFace, blockFacing, ContainerInspector.SURVIVAL_REACH,
+                                    preferredFace != null) != null,
+                            approachConfirmation, first);
                     navigating = true;
                     return ActionTickResult.running();
                 }
@@ -247,17 +261,21 @@ public final class ContainerInspectAction implements CompanionAction {
             }
 
             LocomotionController.TickOutcome outcome = ctx.locomotion().tick(companion);
-            if (outcome.status() == LocomotionController.TickOutcome.Status.MOVING) {
-                return ActionTickResult.running();
-            }
-            navigating = false;
-            navigationCode = outcome.errorCode();
-            navigationMessage = outcome.message();
             Vec3 liveEye = companion.getEyePosition();
             direct = ContainerAccessResolver.findDirectAccessFromEye(grid, primaryNode, secondaryNode,
                     new ContainerAccessResolver.Point3(liveEye.x, liveEye.y, liveEye.z), preferredFace, blockFacing,
-                    ContainerInspector.SURVIVAL_REACH, true);
+                    ContainerInspector.SURVIVAL_REACH, preferredFace != null);
             if (direct == null) {
+                if (outcome.status() == LocomotionController.TickOutcome.Status.MOVING) {
+                    return ActionTickResult.running();
+                }
+                navigating = false;
+                navigationCode = outcome.errorCode();
+                navigationMessage = outcome.message();
+                navigationBlockage = outcome.blockage();
+                if ("trapped_in_enclosure".equals(navigationCode)) {
+                    return unreachable(ctx);
+                }
                 return triedStances.size() >= MAX_STANCES ? unreachable(ctx) : ActionTickResult.running();
             }
         }
@@ -292,7 +310,7 @@ public final class ContainerInspectAction implements CompanionAction {
     }
 
     private static Vec3 standPosition(PathGrid grid, ContainerAccessResolver.AccessTarget target) {
-        var feet = grid.feet(target.standPos(), false);
+        var feet = grid.feet(target.standPos(), target.hoverStance());
         return new Vec3(feet.x(), feet.y(), feet.z());
     }
 
@@ -316,6 +334,14 @@ public final class ContainerInspectAction implements CompanionAction {
         Map<String, Object> details = errorMap(code, message);
         details.put("target_face", accessTarget().faceName());
         details.put("stand_pos", nodePosMap(accessTarget().standPos()));
+        SpatialBlockageSummary blockage = navigationBlockage != null
+                ? navigationBlockage
+                : LocomotionController.summarizeTargetBlockage(
+                        ctx.companion(), primaryPos, ctx.safetyGuard(),
+                        state.latestRequest().confirmationId(), message);
+        if (blockage != null) {
+            details.put("blockage", blockage.toMap());
+        }
         ctx.emitStuck(code, message, details);
         return ActionTickResult.failed(code, message, details);
     }

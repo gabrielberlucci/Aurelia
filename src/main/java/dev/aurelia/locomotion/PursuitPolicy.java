@@ -25,6 +25,27 @@ public final class PursuitPolicy {
         return distance > (moving ? minimum : maximum);
     }
 
+    /**
+     * Pace-aware pursuit hysteresis: while the followed player is actively walking/flying,
+     * tightens the start threshold to {@code min(maximum, minimum + 0.8)} so the companion flows
+     * continuously alongside the owner instead of braking to a dead stop until {@code maximum}.
+     * When the owner stops moving, retains the full calm hysteresis band {@code [minimum, maximum]}.
+     */
+    public static boolean shouldPursue(
+            boolean moving,
+            double distance,
+            double minimum,
+            double maximum,
+            boolean targetMoving
+    ) {
+        if (!targetMoving) {
+            return shouldPursue(moving, distance, minimum, maximum);
+        }
+        double startThreshold = Math.min(maximum, minimum + 0.8);
+        double stopThreshold = Math.max(1.0, minimum - 0.25);
+        return distance > (moving ? stopThreshold : startThreshold);
+    }
+
     public static boolean shouldRefresh(double shiftSquared, long tick, long previousRefresh, boolean searchPending) {
         return !searchPending && shiftSquared > 1.0 && tick - previousRefresh >= REFRESH_INTERVAL_TICKS;
     }

@@ -18,4 +18,14 @@ class FollowNavigationTest {
             assertFalse(PursuitPolicy.shouldPursue(false, distance, 2.5, 6.0));
         }
     }
+
+    @Test
+    void movingTargetTightensPursuitBandForSmoothContinuousFollow() {
+        // Stationary owner preserves full [2.5, 6.0] calm hysteresis
+        assertFalse(PursuitPolicy.shouldPursue(false, 4.0, 2.5, 6.0, false));
+        // Actively moving owner engages smoothly at min + 0.8 (3.3) instead of waiting until 6.0
+        assertTrue(PursuitPolicy.shouldPursue(false, 3.5, 2.5, 6.0, true));
+        assertTrue(PursuitPolicy.shouldPursue(true, 2.4, 2.5, 6.0, true));
+        assertFalse(PursuitPolicy.shouldPursue(true, 2.2, 2.5, 6.0, true));
+    }
 }

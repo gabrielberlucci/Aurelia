@@ -160,4 +160,43 @@ class ContainerAccessResolverTest {
         assertFalse(target.clearLineOfSight());
         assertEquals(Face.EAST, target.face());
     }
+
+    @Test
+    void elevatedContainerResolvesHoverStanceWithinSurvivalReachWhenHoverAllowed() {
+        InMemoryGrid grid = new InMemoryGrid(63);
+        // Elevated wall/ceiling-mounted machine/chest at Y = 71 (ground Y=64 eye=65.62 -> 5.38 > 4.5 reach),
+        // capped above at Y = 72 so standing on top of the machine is impossible.
+        NodePos elevatedChest = new NodePos(0, 71, 0);
+        grid.setCell(0, 71, 0, CellType.SOLID);
+        grid.setCell(0, 72, 0, CellType.SOLID);
+
+        // Ground-only resolve cannot find a grounded stance within 4.5 reach
+        AccessTarget groundOnly = ContainerAccessResolver.resolve(
+                grid, elevatedChest, null,
+                new Point3(0.5, 65.62, 5.5), new Point3(0.5, 64.0, 5.5),
+                null, Face.SOUTH, ContainerAccessResolver.SURVIVAL_REACH, false
+        );
+        assertFalse(groundOnly.hoverStance());
+        assertFalse(groundOnly.clearLineOfSight());
+
+        // Hover-capable resolve finds an unobstructed hover stance within 4.5 eye-to-hit reach
+        AccessTarget hoverTarget = ContainerAccessResolver.resolve(
+                grid, elevatedChest, null,
+                new Point3(0.5, 65.62, 5.5), new Point3(0.5, 64.0, 5.5),
+                null, Face.SOUTH, ContainerAccessResolver.SURVIVAL_REACH, true
+        );
+        assertTrue(hoverTarget.exposed());
+        assertTrue(hoverTarget.clearLineOfSight());
+        assertTrue(hoverTarget.hoverStance());
+        assertTrue(hoverTarget.eyeToFaceDistance() <= ContainerAccessResolver.SURVIVAL_REACH);
+        assertEquals(Face.SOUTH, hoverTarget.face());
+
+        // Candidate stances also include hover stances when allowed
+        var stances = ContainerAccessResolver.candidateStances(
+                grid, elevatedChest, null, new Point3(0.5, 64.0, 5.5),
+                null, Face.SOUTH, ContainerAccessResolver.SURVIVAL_REACH, ContainerAccessResolver.EYE_HEIGHT, true
+        );
+        assertFalse(stances.isEmpty());
+        assertTrue(stances.stream().anyMatch(AccessTarget::hoverStance));
+    }
 }

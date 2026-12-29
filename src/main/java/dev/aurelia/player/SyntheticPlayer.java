@@ -37,6 +37,8 @@ public final class SyntheticPlayer extends ServerPlayer {
     private boolean awaitingRespawn = false;
     @Nullable
     private Vec3 pendingMotion = null;
+    @Nullable
+    private Vec3 pendingFlightMotion = null;
 
     public SyntheticPlayer(
             MinecraftServer server,
@@ -146,6 +148,7 @@ public final class SyntheticPlayer extends ServerPlayer {
         this.setAirSupply(this.getMaxAirSupply());
         this.setDeltaMovement(Vec3.ZERO);
         this.pendingMotion = null;
+        this.pendingFlightMotion = null;
         this.resetFallDistance();
         this.setPose(Pose.STANDING);
     }
@@ -157,6 +160,38 @@ public final class SyntheticPlayer extends ServerPlayer {
      */
     public void queueServerMotion(double xa, double ya, double za) {
         this.pendingMotion = new Vec3(xa, ya, za);
+    }
+
+    /**
+     * Queues a server-side flight velocity vector applied inside {@link #travel(Vec3)} right after
+     * mod tick hooks ({@code PlayerTickEvent.Pre}, {@code Inventory.tick}, Curios ticks) and right
+     * before {@code LivingEntity#travel} executes {@code move(MoverType.SELF, ...)}. Prevents
+     * jetpack hover clamps from cancelling synthetic flight thrust.
+     */
+    public void queueFlightMotion(Vec3 motion) {
+        this.pendingFlightMotion = motion;
+        this.setDeltaMovement(motion);
+        this.hasImpulse = true;
+    }
+
+    public void clearFlightMotion() {
+        this.pendingFlightMotion = null;
+    }
+
+    @Override
+    public void travel(Vec3 travelVector) {
+        Vec3 flightMotion = this.pendingFlightMotion;
+        if (flightMotion != null) {
+            this.pendingFlightMotion = null;
+            this.setDeltaMovement(flightMotion);
+            this.hasImpulse = true;
+            if (flightMotion.y > 0.05) {
+                this.setOnGround(false);
+            }
+            super.travel(Vec3.ZERO);
+            return;
+        }
+        super.travel(travelVector);
     }
 
     /**
@@ -224,6 +259,7 @@ public final class SyntheticPlayer extends ServerPlayer {
         this.stopRiding();
         this.setDeltaMovement(Vec3.ZERO);
         this.pendingMotion = null;
+        this.pendingFlightMotion = null;
         this.resetFallDistance();
 
         if (targetLevel == this.serverLevel()) {

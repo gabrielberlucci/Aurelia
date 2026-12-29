@@ -17,6 +17,7 @@ import dev.aurelia.knowledge.BookIndex;
 import dev.aurelia.knowledge.RecipeIndex;
 import dev.aurelia.knowledge.RecipeTreeResolver;
 import dev.aurelia.knowledge.TextureColorExtractor;
+import dev.aurelia.locomotion.FlightMode;
 import dev.aurelia.player.IdentityValidator;
 import dev.aurelia.player.WorldStateSerializer;
 import dev.aurelia.safety.RescuePolicy;
@@ -1180,12 +1181,17 @@ public final class BrainBridgeServer implements AutoCloseable {
             throw new BadRequestException("tolerance must be between 0.25 and 16.0");
         }
         Boolean destructive = getOptionalBoolean(json, "destructive").orElse(null);
-        boolean allowFlight = getOptionalBoolean(json, "allow_flight").orElse(true);
+        Optional<Boolean> allowFlightOpt = getOptionalBoolean(json, "allow_flight");
+        Optional<String> rawFlightModeOpt = getOptionalString(json, "flight_mode")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty());
+        FlightMode flightMode = resolveRequestedFlightMode(rawFlightModeOpt, allowFlightOpt);
+        boolean allowFlight = flightMode.allowsFlight();
         boolean sprint = getOptionalBoolean(json, "sprint").orElse(true);
         String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
 
         BridgeState.MoveActionRequest req = new BridgeState.MoveActionRequest(
-                target, tolerance, destructive, allowFlight, sprint, confirmationId
+                target, tolerance, destructive, allowFlight, sprint, confirmationId, flightMode.wireName()
         );
         Map<String, Object> result = executeOnServer(() -> worldOperations.startMoveAction(req));
         sendJson(exchange, 200, result);
@@ -1204,13 +1210,35 @@ public final class BrainBridgeServer implements AutoCloseable {
             throw new BadRequestException("min_distance must be >= 1.0 and max_distance must be >= min_distance");
         }
         Boolean destructive = getOptionalBoolean(json, "destructive").orElse(null);
-        boolean allowFlight = getOptionalBoolean(json, "allow_flight").orElse(true);
+        Optional<Boolean> allowFlightOpt = getOptionalBoolean(json, "allow_flight");
+        Optional<String> rawFlightModeOpt = getOptionalString(json, "flight_mode")
+                .map(String::trim)
+                .filter(s -> !s.isEmpty());
+        FlightMode flightMode = resolveRequestedFlightMode(rawFlightModeOpt, allowFlightOpt);
+        boolean allowFlight = flightMode.allowsFlight();
 
         BridgeState.FollowActionRequest req = new BridgeState.FollowActionRequest(
-                player, entityId, minDistance, maxDistance, destructive, allowFlight
+                player, entityId, minDistance, maxDistance, destructive, allowFlight, flightMode.wireName()
         );
         Map<String, Object> result = executeOnServer(() -> worldOperations.startFollowAction(req));
         sendJson(exchange, 200, result);
+    }
+
+    private static FlightMode resolveRequestedFlightMode(
+            Optional<String> rawFlightModeOpt,
+            Optional<Boolean> allowFlightOpt
+    ) {
+        if (rawFlightModeOpt.isPresent()) {
+            FlightMode parsed = FlightMode.fromWire(rawFlightModeOpt.get())
+                    .orElseThrow(() -> new BadRequestException(
+                            "flight_mode must be one of: auto, prefer_flight, ground_only"));
+            if (allowFlightOpt.isPresent() && !allowFlightOpt.get()) {
+                return FlightMode.GROUND_ONLY;
+            }
+            return parsed;
+        }
+        boolean allowFlight = allowFlightOpt.orElse(true);
+        return allowFlight ? FlightMode.AUTO : FlightMode.GROUND_ONLY;
     }
 
     private void handleActionBoardVehicle(HttpExchange exchange) throws IOException {

@@ -1,5 +1,6 @@
 package dev.aurelia.action;
 
+import dev.aurelia.locomotion.FlightMode;
 import dev.aurelia.locomotion.LocomotionController;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -17,7 +18,7 @@ public final class MoveAction implements CompanionAction {
     private final Vec3 target;
     private final double tolerance;
     private final boolean destructive;
-    private final boolean allowFlight;
+    private final FlightMode flightMode;
     private final boolean sprint;
     @Nullable
     private final String confirmationId;
@@ -25,11 +26,10 @@ public final class MoveAction implements CompanionAction {
     private boolean initialized = false;
     private String currentStatus = "moving";
     private boolean stuck = false;
-    private int lastStepIndex = -1;
     @Nullable
-    private String lastStuckCode;
+    private String lastErrorCode;
     @Nullable
-    private String lastStuckReason;
+    private String lastErrorReason;
 
     public MoveAction(
             String id,
@@ -40,11 +40,24 @@ public final class MoveAction implements CompanionAction {
             boolean sprint,
             @Nullable String confirmationId
     ) {
+        this(id, target, tolerance, destructive,
+                allowFlight ? FlightMode.AUTO : FlightMode.GROUND_ONLY, sprint, confirmationId);
+    }
+
+    public MoveAction(
+            String id,
+            Vec3 target,
+            double tolerance,
+            boolean destructive,
+            FlightMode flightMode,
+            boolean sprint,
+            @Nullable String confirmationId
+    ) {
         this.id = id;
         this.target = target;
         this.tolerance = Math.max(0.5, tolerance);
         this.destructive = destructive;
-        this.allowFlight = allowFlight;
+        this.flightMode = flightMode != null ? flightMode : FlightMode.AUTO;
         this.sprint = sprint;
         this.confirmationId = confirmationId;
     }
@@ -67,7 +80,7 @@ public final class MoveAction implements CompanionAction {
     @Override
     public ActionTickResult tick(ActionContext ctx) {
         if (!initialized) {
-            ctx.locomotion().setTarget(target, tolerance, destructive, allowFlight, sprint, confirmationId);
+            ctx.locomotion().setTarget(target, tolerance, destructive, flightMode, sprint, confirmationId);
             initialized = true;
         }
 
@@ -81,44 +94,28 @@ public final class MoveAction implements CompanionAction {
         }
 
         double distRemaining = round2(ctx.locomotion().distanceToGoal(ctx.companion()));
-        LocomotionController.ReplanEvent replan = ctx.locomotion().consumeReplanEvent();
-        if (replan != null) {
-            stuck = true;
-            lastStuckCode = replan.code();
-            lastStuckReason = replan.message();
-            Map<String, Object> stuckDetails = new LinkedHashMap<>();
-            stuckDetails.put("target", Map.of("x", target.x, "y", target.y, "z", target.z));
-            if (distRemaining >= 0.0) {
-                stuckDetails.put("distance_remaining", distRemaining);
-            }
-            stuckDetails.put("replans", replan.replans());
-            stuckDetails.put("max_replans", replan.maxReplans());
-            stuckDetails.put("will_retry", true);
-            if (ctx.locomotion().activeFlightProviderId() != null) {
-                stuckDetails.put("flight_provider", ctx.locomotion().activeFlightProviderId());
-            }
-            ctx.emitStuck(replan.code(), replan.message(), stuckDetails);
-        } else if (outcome.status() == LocomotionController.TickOutcome.Status.MOVING) {
-            int currentStep = ctx.locomotion().stepIndex();
-            if (currentStep > lastStepIndex) {
-                lastStepIndex = currentStep;
-                stuck = false;
-            }
-        }
+        // Routine internal replans remain silent; live replan counters are exposed via progress(ctx).
+        ctx.locomotion().consumeReplanEvent();
 
         return switch (outcome.status()) {
             case MOVING -> ActionTickResult.running();
             case ARRIVED -> {
                 stuck = false;
-                lastStuckCode = null;
-                lastStuckReason = null;
+                lastErrorCode = null;
+                lastErrorReason = null;
                 Map<String, Object> details = new LinkedHashMap<>();
                 details.put("target", Map.of("x", target.x, "y", target.y, "z", target.z));
                 details.put("flight_provider", ctx.locomotion().activeFlightProviderId());
+                details.put("flight_mode", flightMode.wireName());
                 details.put("riding_vehicle", ctx.companion().isPassenger());
                 yield ActionTickResult.completed(details);
             }
             case FAILED -> {
+                stuck = true;
+                String code = outcome.errorCode() != null ? outcome.errorCode() : "move_failed";
+                String reason = outcome.message() != null ? outcome.message() : "Failed to move to target";
+                lastErrorCode = code;
+                lastErrorReason = reason;
                 Map<String, Object> details = new LinkedHashMap<>();
                 details.put("target", Map.of("x", target.x, "y", target.y, "z", target.z));
                 if (distRemaining >= 0.0) {
@@ -126,14 +123,16 @@ public final class MoveAction implements CompanionAction {
                 }
                 details.put("replans", ctx.locomotion().replans());
                 details.put("flight_provider", ctx.locomotion().activeFlightProviderId());
-                if ("player_placed_block".equals(outcome.errorCode()) || "functional_block".equals(outcome.errorCode())) {
+                details.put("flight_mode", flightMode.wireName());
+                details.put("will_retry", false);
+                if ("player_placed_block".equals(code) || "functional_block".equals(code)) {
                     details.put("requires_confirmation", true);
                 }
-                yield ActionTickResult.failed(
-                        outcome.errorCode() != null ? outcome.errorCode() : "move_failed",
-                        outcome.message() != null ? outcome.message() : "Failed to move to target",
-                        details
-                );
+                if (outcome.blockage() != null) {
+                    details.put("blockage", outcome.blockage().toMap());
+                }
+                ctx.emitStuck(code, reason, details);
+                yield ActionTickResult.failed(code, reason, details);
             }
         };
     }
@@ -149,14 +148,18 @@ public final class MoveAction implements CompanionAction {
         map.put("path_length", ctx.locomotion().pathLength());
         map.put("replans", ctx.locomotion().replans());
         map.put("stuck", stuck);
+        map.put("flight_mode", flightMode.wireName());
         if (ctx.locomotion().activeFlightProviderId() != null) {
             map.put("flight_provider", ctx.locomotion().activeFlightProviderId());
         }
-        if (stuck && lastStuckCode != null) {
-            map.put("last_error_code", lastStuckCode);
+        if (ctx.locomotion().lastReplanCode() != null) {
+            map.put("last_replan_code", ctx.locomotion().lastReplanCode());
         }
-        if (stuck && lastStuckReason != null) {
-            map.put("last_error_reason", lastStuckReason);
+        if (stuck && lastErrorCode != null) {
+            map.put("last_error_code", lastErrorCode);
+        }
+        if (stuck && lastErrorReason != null) {
+            map.put("last_error_reason", lastErrorReason);
         }
         return map;
     }
@@ -171,7 +174,8 @@ public final class MoveAction implements CompanionAction {
         map.put("target", Map.of("x", target.x, "y", target.y, "z", target.z));
         map.put("tolerance", tolerance);
         map.put("destructive", destructive);
-        map.put("allow_flight", allowFlight);
+        map.put("allow_flight", flightMode.allowsFlight());
+        map.put("flight_mode", flightMode.wireName());
         map.put("sprint", sprint);
         return map;
     }

@@ -4,6 +4,7 @@ import dev.aurelia.action.CompanionAction;
 import dev.aurelia.bridge.BridgeState;
 import dev.aurelia.bridge.EventQueue;
 import dev.aurelia.locomotion.LocomotionController;
+import dev.aurelia.locomotion.SpatialBlockageSummary;
 import dev.aurelia.memory.WorldMemoryStore;
 import dev.aurelia.network.AureliaPayloads;
 import dev.aurelia.network.GhostPreviewPayload;
@@ -677,6 +678,17 @@ public final class BuildBlueprintAction implements CompanionAction {
             String reason,
             @Nullable String missingItemId
     ) {
+        return pauseWithReason(server, companion, code, reason, missingItemId, null);
+    }
+
+    private ActionTickResult pauseWithReason(
+            MinecraftServer server,
+            SyntheticPlayer companion,
+            String code,
+            String reason,
+            @Nullable String missingItemId,
+            @Nullable SpatialBlockageSummary blockage
+    ) {
         terminalCheckpointWritten = true;
         cleanupScaffoldingImmediate(server, companion);
         flushPreviewUpdates(server);
@@ -684,6 +696,9 @@ public final class BuildBlueprintAction implements CompanionAction {
         Map<String, Object> details = new LinkedHashMap<>(cp.toPublicMap());
         details.put("code", code);
         details.put("reason", reason);
+        if (blockage != null) {
+            details.put("blockage", blockage.toMap());
+        }
         if (missingItemId != null) {
             details.put("missing_item", missingItemId);
             companion.sendSystemMessage(Component.literal(
@@ -806,6 +821,13 @@ public final class BuildBlueprintAction implements CompanionAction {
             rejectedPlacementStance = null;
         }
         var outcome = ctx.locomotion().tick(companion);
+        // Immediate multi-face live arrival check: stop and place as soon as any valid reach stance is entered.
+        if (canReachPlacement(companion, companion.position(), target)) {
+            ctx.locomotion().stop(companion);
+            activeMoveTargetPos = null;
+            rejectedPlacementStance = null;
+            return ActionTickResult.running();
+        }
         boolean reached = outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED
                 && canReachPlacement(companion, companion.position(), target);
         switch (PlacementNavigation.next(outcome.status(), reached)) {
@@ -826,10 +848,21 @@ public final class BuildBlueprintAction implements CompanionAction {
     }
 
     private static boolean canReachPlacement(SyntheticPlayer companion, Vec3 feet, BlockPos target) {
-        Vec3 hit = Vec3.atCenterOf(target);
         Vec3 eye = feet.add(0, companion.getEyeHeight(), 0);
-        return eye.distanceTo(hit) <= SURVIVAL_REACH
-                && LocomotionController.hasInteractionAccess(companion, eye, hit, target, null);
+        Vec3 center = Vec3.atCenterOf(target);
+        if (eye.distanceTo(center) <= SURVIVAL_REACH
+                && LocomotionController.hasInteractionAccess(companion, eye, center, target, null)) {
+            return true;
+        }
+        // Multi-face fallback: accept any exposed face of the target cell within 4.5-block eye-to-hit reach.
+        for (Direction dir : Direction.values()) {
+            Vec3 faceHit = center.add(dir.getStepX() * 0.48, dir.getStepY() * 0.48, dir.getStepZ() * 0.48);
+            if (eye.distanceTo(faceHit) <= SURVIVAL_REACH
+                    && LocomotionController.hasInteractionAccess(companion, eye, faceHit, target, null)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private ActionTickResult pausePlacement(ActionContext ctx, BlockPos target, LocomotionController.TickOutcome outcome,
@@ -839,7 +872,11 @@ public final class BuildBlueprintAction implements CompanionAction {
         String code = outcome.errorCode() != null ? outcome.errorCode() : "placement_unreachable";
         String reason = (outcome.message() != null ? outcome.message() : fallbackReason)
                 + " at (" + target.toShortString() + ")";
-        return pauseWithReason(ctx.server(), ctx.companion(), code, reason, null);
+        SpatialBlockageSummary blockage = outcome.blockage() != null
+                ? outcome.blockage()
+                : LocomotionController.summarizeTargetBlockage(
+                        ctx.companion(), target, ctx.safetyGuard(), confirmationId, reason);
+        return pauseWithReason(ctx.server(), ctx.companion(), code, reason, null, blockage);
     }
 
     private int remainingCountForItem(String targetItemId) {

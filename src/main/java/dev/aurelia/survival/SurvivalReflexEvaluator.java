@@ -19,7 +19,7 @@ package dev.aurelia.survival;
 public final class SurvivalReflexEvaluator {
 
     public static final double DROWNING_AIR_RATIO = 0.30;
-    public static final int SUFFOCATION_CONFIRM_TICKS = 6;
+    public static final int SUFFOCATION_CONFIRM_TICKS = 4;
     public static final int SUFFOCATION_STUCK_TICKS = 8;
     public static final double SUFFOCATION_PROGRESS_DISTANCE = 0.35;
     private static final float NATURAL_REGEN_HEALTH_THRESHOLD = 0.90f;
@@ -30,14 +30,19 @@ public final class SurvivalReflexEvaluator {
     }
 
     /**
-     * Debounces borderline {@code isInWall()} grazing while reacting immediately when the block
-     * directly containing the eye center is suffocating.
+     * Triggers suffocation escape ONLY on actual in-wall suffocation damage or sustained interior
+     * eye-center overlap inside a genuinely suffocating full-obstruction block shape — never on
+     * brief {@code Entity.isInWall()} wall, cable, glass-pane, or stair-corner grazing.
      */
-    public static boolean shouldTriggerSuffocation(boolean eyeBlockSuffocating, boolean inWall, int consecutiveInWallTicks) {
-        if (eyeBlockSuffocating) {
+    public static boolean shouldTriggerSuffocation(
+            boolean takingSuffocationDamage,
+            boolean eyeCenterInsideSuffocatingShape,
+            int consecutiveEyeOverlapTicks
+    ) {
+        if (takingSuffocationDamage) {
             return true;
         }
-        return inWall && consecutiveInWallTicks >= SUFFOCATION_CONFIRM_TICKS;
+        return eyeCenterInsideSuffocatingShape && consecutiveEyeOverlapTicks >= SUFFOCATION_CONFIRM_TICKS;
     }
 
     /**
