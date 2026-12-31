@@ -59,6 +59,34 @@ class LocomotionGuardTest {
     }
 
     @Test
+    void hoverRoutingNeverTreatsSwimmingOrClimbingAsAirborne() {
+        // Swimming in water with a hover-capable jetpack: onGround() is false, but water must
+        // use grounded/swim routing (hover treats water as a hazard and fails planning).
+        assertFalse(FlightMode.isAirborneForHoverRouting(
+                true, false, false, false, true, false));
+        assertFalse(FlightMode.isAirborneForHoverRouting(
+                true, true, false, false, true, false));
+        // Climbing a ladder with a jetpack equipped must also stay on grounded routing.
+        assertFalse(FlightMode.isAirborneForHoverRouting(
+                true, false, false, false, false, true));
+        // Explicit hover ability in water is still not treated as airborne routing.
+        assertFalse(FlightMode.isAirborneForHoverRouting(
+                true, false, true, false, true, false));
+        // Genuinely airborne (jumping/falling/flying) still uses hover routing when available.
+        assertTrue(FlightMode.isAirborneForHoverRouting(
+                true, false, false, false, false, false));
+        assertTrue(FlightMode.isAirborneForHoverRouting(
+                true, false, true, true, false, false));
+        assertTrue(FlightMode.isAirborneForHoverRouting(
+                true, true, false, true, false, false));
+        // No hover provider or standing on ground stays grounded.
+        assertFalse(FlightMode.isAirborneForHoverRouting(
+                false, false, false, false, false, false));
+        assertFalse(FlightMode.isAirborneForHoverRouting(
+                true, false, false, true, false, false));
+    }
+
+    @Test
     void groundProgressTrackerDetectsBouncingCirclingAndJumpingInPlace() {
         // Jumping in place (same X/Z) triggers horizontal stuck within 20 ticks
         GroundProgressTracker jumpTracker = new GroundProgressTracker();

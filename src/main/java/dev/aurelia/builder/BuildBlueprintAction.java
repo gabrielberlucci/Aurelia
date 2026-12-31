@@ -16,6 +16,7 @@ import dev.aurelia.storage.UnifiedStorageService;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -28,6 +29,8 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -40,6 +43,7 @@ import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -47,13 +51,19 @@ import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Interruptible 20 TPS Survival blueprint placement action executed inside {@code ActionRunner}.
@@ -133,6 +143,38 @@ public final class BuildBlueprintAction implements CompanionAction {
     private BlockPos activeMoveTargetPos;
     private boolean approachingUnloaded;
     private @Nullable Vec3 rejectedPlacementStance;
+    @Nullable
+    private BlockPos centerNudgeTarget;
+
+    // Spatial planner, dynamic scheduler, clear phase, batch restock, anti-trap state
+    private final BlueprintSpatialPlanner spatialPlanner;
+    private final BlueprintWorkScheduler scheduler;
+    private final Map<BlockPos, Integer> originalIndexByWorldPos = new HashMap<>();
+    private final Set<BlockPos> placedByThisBuild = new LinkedHashSet<>();
+    private final Set<BlockPos> protectedClearPositions = new HashSet<>();
+    @Nullable
+    private List<BlueprintSpatialPlanner.ClearTarget> clearPlan;
+    private int clearIndex = 0;
+    private boolean clearPhaseCompleted = false;
+    @Nullable
+    private BlockPos clearDisplacementPos;
+    private boolean batchRestockRan = false;
+    private boolean sidestepping = false;
+    private int sidestepTicks = 0;
+    @Nullable
+    private BlueprintWorkScheduler.ScheduledBlock currentScheduled;
+    @Nullable
+    private BlockPos evacuationGoal;
+    @Nullable
+    private BlockPos evacuationFillCell;
+    private boolean evacuationFlying = false;
+    private int evacuationTicks = 0;
+    private boolean trapEscapeActive = false;
+    private int trapEscapePhase = 0;
+    private int trapEscapeTicks = 0;
+    private int trapEscapeTargetIndex = -1;
+    @Nullable
+    private BlockPos trapEscapeEvacGoal;
 
     public BuildBlueprintAction(
             String actionId,
@@ -187,6 +229,12 @@ public final class BuildBlueprintAction implements CompanionAction {
             this.placedCount = 0;
             this.skippedCount = 0;
             this.currentLayerY = origin.getY();
+        }
+        this.spatialPlanner = BlueprintSpatialPlanner.analyze(blueprint);
+        this.scheduler = new BlueprintWorkScheduler(blueprint, placedBitmask, spatialPlanner);
+        for (BuildPlanOrderer.OrderedBlock ob : orderedBlocks) {
+            BlockPos worldPos = origin.offset(ob.x(), ob.y(), ob.z());
+            originalIndexByWorldPos.put(worldPos, ob.originalIndex());
         }
     }
 
@@ -315,21 +363,38 @@ public final class BuildBlueprintAction implements CompanionAction {
             return tickRestock(ctx, level);
         }
 
+        if (evacuationGoal != null) {
+            return tickEvacuation(ctx, level);
+        }
+        if (trapEscapeActive) {
+            return tickTrappedEscape(ctx, level);
+        }
+
         if (cooldownTicks > 0) {
             cooldownTicks--;
             return ActionTickResult.running();
         }
 
-        // Advance cursor past already-completed blocks (including resumed bitmask and world-matching blocks)
-        while (cursor < orderedBlocks.size()) {
-            BuildPlanOrderer.OrderedBlock ob = orderedBlocks.get(cursor);
-            if (BuildCheckpointStore.isBitSet(placedBitmask, ob.originalIndex())) {
-                cursor++;
-                continue;
+        if (clearObstructions && !clearPhaseCompleted) {
+            return tickClearPhase(ctx, level);
+        }
+        if (!batchRestockRan) {
+            batchRestockRan = true;
+            attemptBatchProviderPull(ctx, companion, level);
+        }
+
+        // Select the next dynamic scheduler block, auto-marking already matching world blocks.
+        BuildPlanOrderer.OrderedBlock next = null;
+        BlockState nextTargetState = null;
+        while (true) {
+            Optional<BlueprintWorkScheduler.ScheduledBlock> opt = scheduler.next(
+                    companion.getBlockX(), companion.getBlockY(), companion.getBlockZ());
+            if (opt.isEmpty()) {
+                break;
             }
-            BlockPos worldPos = origin.offset(ob.x(), ob.y(), ob.z());
+            BlueprintWorkScheduler.ScheduledBlock sb = opt.get();
+            BlockPos worldPos = origin.offset(sb.x(), sb.y(), sb.z());
             if (!level.isLoaded(worldPos)) {
-                // Move closer so the chunk loads naturally around Muse
                 lastStatusLabel = "moving";
                 if (!worldPos.equals(activeMoveTargetPos) || !approachingUnloaded) {
                     activeMoveTargetPos = worldPos;
@@ -339,39 +404,52 @@ public final class BuildBlueprintAction implements CompanionAction {
                 var outcome = ctx.locomotion().tick(companion);
                 if (outcome.status() == LocomotionController.TickOutcome.Status.FAILED
                         || outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED && !level.isLoaded(worldPos)) {
-                    return pausePlacement(ctx, worldPos, outcome, "Placement chunk is not loaded");
+                    ctx.locomotion().stop(companion);
+                    activeMoveTargetPos = null;
+                    approachingUnloaded = false;
+                    scheduler.deferForRetry(sb.originalIndex(), BlueprintWorkScheduler.FailureKind.UNREACHABLE,
+                            "Placement chunk is not loaded", null);
                 }
                 return ActionTickResult.running();
             }
 
-            BlockState targetState = resolveMinecraftBlockState(ob.state());
+            BlockState targetState = resolveMinecraftBlockState(sb.state());
             if (targetState == null) {
                 return failWithCheckpoint(ctx.server(), "unloaded_block",
-                        "Block '" + ob.state() + "' is not registered in the current modpack");
+                        "Block '" + sb.state() + "' is not registered in the current modpack");
             }
 
             BlockState currentState = level.getBlockState(worldPos);
-            if (statesMatch(currentState, targetState, ob.state())) {
-                BuildCheckpointStore.setBit(placedBitmask, ob.originalIndex());
+            if (statesMatch(currentState, targetState, sb.state())) {
+                BuildCheckpointStore.setBit(placedBitmask, sb.originalIndex());
                 skippedCount++;
+                scheduler.markPlaced(sb.originalIndex());
                 currentLayerY = worldPos.getY();
                 pendingPreviewUpdates.add(new GhostPreviewPayload.BlockEntry(
-                        ob.x(), ob.y(), ob.z(), GhostPreviewPayload.BlockEntry.FLAG_PLACED
+                        sb.x(), sb.y(), sb.z(), GhostPreviewPayload.BlockEntry.FLAG_PLACED
                 ));
                 placedSinceCheckpoint++;
                 maybeFlushCheckpointAndPreview(ctx.server());
-                cursor++;
                 continue;
             }
+            next = new BuildPlanOrderer.OrderedBlock(sb.originalIndex(), sb.x(), sb.y(), sb.z(), sb.state(), false);
+            nextTargetState = targetState;
+            currentScheduled = sb;
             break;
         }
 
-        // All blocks placed -> clean up temporary scaffolding and finish!
-        if (cursor >= orderedBlocks.size()) {
+        // All eligible blocks done: either max-progress deferred remainder or complete build.
+        if (next == null) {
+            ctx.locomotion().stop(companion);
+            if (scheduler.hasRemainingWork()) {
+                scheduler.forceTerminalizeRetries();
+                return pauseForDeferredWork(ctx.server(), companion,
+                        "placement_unreachable", "No more eligible blocks can make progress");
+            }
             if (!placedScaffolding.isEmpty()) {
                 scaffoldingCleanupQueue.clear();
                 scaffoldingCleanupQueue.addAll(placedScaffolding);
-                java.util.Collections.reverse(scaffoldingCleanupQueue);
+                scaffoldingCleanupQueue.sort(Comparator.comparingInt((BlockPos p) -> p.getY()).reversed());
                 cleaningUpScaffolding = true;
                 lastStatusLabel = "cleanup";
                 return ActionTickResult.running();
@@ -379,12 +457,20 @@ public final class BuildBlueprintAction implements CompanionAction {
             return completeBuild(ctx.server());
         }
 
-        BuildPlanOrderer.OrderedBlock next = orderedBlocks.get(cursor);
+        int originalIndex = next.originalIndex();
         BlockPos targetPos = origin.offset(next.x(), next.y(), next.z());
-        BlockState targetState = resolveMinecraftBlockState(next.state());
+        BlockState targetState = nextTargetState;
         if (targetState == null) {
-            return failWithCheckpoint(ctx.server(), "unloaded_block",
-                    "Block '" + next.state() + "' is not registered in the current modpack");
+            targetState = resolveMinecraftBlockState(next.state());
+            if (targetState == null) {
+                return failWithCheckpoint(ctx.server(), "unloaded_block",
+                        "Block '" + next.state() + "' is not registered in the current modpack");
+            }
+        }
+
+        // Clean up our own tracked scaffolding occupying the target cell even when clear_obstructions=false
+        if (placedScaffolding.contains(targetPos)) {
+            removeTrackedScaffold(level, companion, targetPos);
         }
 
         // SafetyGuard hard-deny foreign claims check
@@ -395,12 +481,30 @@ public final class BuildBlueprintAction implements CompanionAction {
                 targetBlockId, false, confirmationId
         );
         if (placeSafety.hardDenied()) {
-            return failWithCheckpoint(ctx.server(), placeSafety.code(), placeSafety.reason());
+            scheduler.deferTerminal(originalIndex, BlueprintWorkScheduler.FailureKind.SAFETY_BLOCKED,
+                    placeSafety.code() + ": " + placeSafety.reason(), null);
+            return ActionTickResult.running();
+        }
+
+        // Never place a block overlapping the companion's own live hitbox
+        if (companion.getBoundingBox().intersects(new AABB(targetPos))) {
+            return beginOrTickSidestep(ctx, level, targetPos, originalIndex);
+        }
+        if (sidestepping) {
+            ctx.locomotion().stop(companion);
+            sidestepping = false;
+            sidestepTicks = 0;
+        }
+
+        // Before sealing an enclosed cavity, clean interior scaffolding and evacuate the companion
+        ActionTickResult presealHold = tickPreSeal(ctx, level, currentScheduled);
+        if (presealHold != null) {
+            return presealHold;
         }
 
         // Reach the placement before transferring or consuming its materials.
         if (!canReachPlacement(companion, companion.position(), targetPos)) {
-            return tickPlacementApproach(ctx, targetPos);
+            return tickPlacementApproach(ctx, targetPos, originalIndex);
         }
         if (activeMoveTargetPos != null) {
             ctx.locomotion().stop(companion);
@@ -418,7 +522,9 @@ public final class BuildBlueprintAction implements CompanionAction {
             // SafetyGuard rare-item check
             SafetyGuard.SafetyDecision rare = ctx.safetyGuard().evaluateRareItem(itemId, null, confirmationId);
             if (!rare.allowed()) {
-                return pauseWithReason(ctx.server(), companion, "rare_item_protected", rare.reason(), itemId);
+                scheduler.deferTerminal(originalIndex, BlueprintWorkScheduler.FailureKind.SAFETY_BLOCKED,
+                        rare.code() + ": " + rare.reason(), null);
+                return ActionTickResult.running();
             }
 
             int have = countItemInInventory(companion.getInventory(), requiredItem);
@@ -430,25 +536,21 @@ public final class BuildBlueprintAction implements CompanionAction {
             if (have < neededItems) {
                 // Tier 4: check indexed base_chest_map chests within restockMaxDistance
                 int attempts = restockAttempts.getOrDefault(itemId, 0);
-                if (attempts < MAX_RESTOCK_ATTEMPTS_PER_ITEM) {
-                    UnifiedStorageService.ChestSourceCandidate chest = storageService.findNearestBaseChestWithItem(
-                            companion, level, Set.of(itemId), restockMaxDistance, ctx.safetyGuard(), confirmationId
-                    );
-                    if (chest != null) {
-                        restockAttempts.put(itemId, attempts + 1);
-                        int want = Math.max(neededItems, Math.min(64, remainingCountForItem(itemId)));
-                        restockTask = new RestockTask(chest.pos(), itemId, want);
-                        ctx.locomotion().setTarget(Vec3.atCenterOf(chest.pos()), 3.0, false, true, true, confirmationId);
-                        lastStatusLabel = "restocking";
-                        return ActionTickResult.running();
-                    }
+                int want = Math.max(neededItems, Math.min(64, remainingCountForItem(itemId)));
+                if (attempts < MAX_RESTOCK_ATTEMPTS_PER_ITEM
+                        && tryStartBatchChestRestock(ctx, companion, level, itemId, want)) {
+                    restockAttempts.put(itemId, attempts + 1);
+                    return ActionTickResult.running();
                 }
-                return pauseWithReason(
-                        ctx.server(), companion, "missing_materials",
-                        "Out of " + itemId + " (need " + neededItems + ", have " + have + ") for block at ("
-                                + targetPos.getX() + ", " + targetPos.getY() + ", " + targetPos.getZ() + ")",
-                        itemId
-                );
+                int missingUnits = Math.max(1, neededItems - have);
+                String reason = "Out of " + itemId + " (need " + neededItems + ", have " + have + ") for block at ("
+                        + targetPos.getX() + ", " + targetPos.getY() + ", " + targetPos.getZ() + ")";
+                scheduler.deferTerminal(originalIndex, BlueprintWorkScheduler.FailureKind.MISSING_MATERIAL,
+                        reason, itemId);
+                if (missingUnits > 1) {
+                    scheduler.recordMissingMaterial(itemId, missingUnits - 1);
+                }
+                return ActionTickResult.running();
             }
             restockAttempts.remove(itemId);
         }
@@ -458,12 +560,12 @@ public final class BuildBlueprintAction implements CompanionAction {
             if (!clearObstructions) {
                 BuildCheckpointStore.setBit(placedBitmask, next.originalIndex());
                 skippedCount++;
-                cursor++;
+                scheduler.markPlaced(originalIndex);
                 placedSinceCheckpoint++;
                 maybeFlushCheckpointAndPreview(ctx.server());
                 return ActionTickResult.running();
             }
-            return tickClearObstruction(ctx, level, targetPos, existing);
+            return tickClearObstruction(ctx, level, targetPos, existing, originalIndex);
         }
 
         clearBreakCrack(companion);
@@ -473,9 +575,10 @@ public final class BuildBlueprintAction implements CompanionAction {
         if (neededItems > 0 && requiredItem != Items.AIR) {
             placedStack = findMatchingStackCopy(companion.getInventory(), requiredItem);
             if (!consumeItems(companion.getInventory(), requiredItem, neededItems)) {
-                return pauseWithReason(ctx.server(), companion, "missing_materials",
-                        "Failed to consume " + neededItems + "x " + BuiltInRegistries.ITEM.getKey(requiredItem),
-                        BuiltInRegistries.ITEM.getKey(requiredItem).toString());
+                String itemId = BuiltInRegistries.ITEM.getKey(requiredItem).toString();
+                scheduler.deferTerminal(originalIndex, BlueprintWorkScheduler.FailureKind.MISSING_MATERIAL,
+                        "Failed to consume " + neededItems + "x " + itemId, itemId);
+                return ActionTickResult.running();
             }
         }
 
@@ -490,7 +593,9 @@ public final class BuildBlueprintAction implements CompanionAction {
         level.playSound(null, targetPos, sound.getPlaceSound(), SoundSource.BLOCKS,
                 (sound.getVolume() + 1.0F) * 0.5F, sound.getPitch() * 0.8F);
 
-        BuildCheckpointStore.setBit(placedBitmask, next.originalIndex());
+        BuildCheckpointStore.setBit(placedBitmask, originalIndex);
+        scheduler.markPlaced(originalIndex);
+        placedByThisBuild.add(targetPos.immutable());
         placedCount++;
         currentLayerY = targetPos.getY();
         placedSinceCheckpoint++;
@@ -500,13 +605,13 @@ public final class BuildBlueprintAction implements CompanionAction {
         pendingPreviewUpdates.add(new GhostPreviewPayload.BlockEntry(
                 next.x(), next.y(), next.z(), GhostPreviewPayload.BlockEntry.FLAG_PLACED
         ));
-        cursor++;
 
         maybeFlushCheckpointAndPreview(ctx.server());
         return ActionTickResult.running();
     }
 
-    private ActionTickResult tickClearObstruction(ActionContext ctx, ServerLevel level, BlockPos pos, BlockState state) {
+    private ActionTickResult tickClearObstruction(ActionContext ctx, ServerLevel level, BlockPos pos, BlockState state,
+                                                  int originalIndex) {
         SyntheticPlayer companion = ctx.companion();
         String existingId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
         boolean hasBe = level.getBlockEntity(pos) != null;
@@ -516,7 +621,9 @@ public final class BuildBlueprintAction implements CompanionAction {
                 existingId, hasBe, confirmationId
         );
         if (!breakSafety.allowed()) {
-            return pauseWithReason(ctx.server(), companion, breakSafety.code(), breakSafety.reason(), null);
+            scheduler.deferTerminal(originalIndex, BlueprintWorkScheduler.FailureKind.SAFETY_BLOCKED,
+                    breakSafety.code() + ": " + breakSafety.reason(), null);
+            return ActionTickResult.running();
         }
 
         if (!pos.equals(breakingPos)) {
@@ -528,9 +635,12 @@ public final class BuildBlueprintAction implements CompanionAction {
         breakTicks++;
         float destroySpeed = state.getDestroySpeed(level, pos);
         if (destroySpeed < 0.0f) {
-            return failWithCheckpoint(ctx.server(), "unbreakable_obstruction",
-                    "Cannot break unbreakable block " + existingId + " at (" + pos.toShortString() + ")");
+            scheduler.deferTerminal(originalIndex, BlueprintWorkScheduler.FailureKind.SAFETY_BLOCKED,
+                    "Cannot break unbreakable block " + existingId + " at (" + pos.toShortString() + ")", null);
+            clearBreakCrack(companion);
+            return ActionTickResult.running();
         }
+        LocomotionController.selectBestToolForBlock(companion, state);
         float step = Math.max(0.05f, state.getDestroyProgress(companion, level, pos));
         breakProgress += step;
         companion.swing(InteractionHand.MAIN_HAND, true);
@@ -538,7 +648,7 @@ public final class BuildBlueprintAction implements CompanionAction {
         level.destroyBlockProgress(companion.getId(), pos, stage);
 
         if (breakProgress >= 1.0f || breakTicks >= MAX_BREAK_TICKS_DEFAULT) {
-            companion.gameMode.destroyBlock(pos);
+            breakBlockWithDrops(companion, level, pos);
             clearBreakCrack(companion);
         }
         return ActionTickResult.running();
@@ -557,25 +667,29 @@ public final class BuildBlueprintAction implements CompanionAction {
                     || companion.getEyePosition().distanceTo(chestCenter) > SURVIVAL_REACH + 1.0) {
                 this.restockTask = null;
                 this.activeMoveTargetPos = null;
-                return pauseWithReason(ctx.server(), companion, "restock_unreachable",
-                        "Could not reach chest at (" + task.chestPos.toShortString() + ") for " + task.itemId,
-                        task.itemId);
+                String missingId = task.items.keySet().stream().findFirst().orElse(null);
+                scheduler.deferTerminal(currentScheduled != null ? currentScheduled.originalIndex() : -1,
+                        BlueprintWorkScheduler.FailureKind.MISSING_MATERIAL,
+                        "Could not reach restock chest at (" + task.chestPos.toShortString() + ")", missingId);
+                return ActionTickResult.running();
             }
         }
 
         ctx.locomotion().stop(companion);
-        BridgeState.ContainerTransferRequest req = new BridgeState.ContainerTransferRequest(
-                new BridgeState.BlockPosInput(task.chestPos.getX(), task.chestPos.getY(), task.chestPos.getZ()),
-                dimension,
-                "withdraw",
-                task.itemId,
-                null,
-                null,
-                task.wantCount,
-                null,
-                confirmationId
-        );
-        ContainerInspector.transfer(companion, req, ctx.safetyGuard(), memoryStore);
+        for (Map.Entry<String, Integer> entry : task.items.entrySet()) {
+            BridgeState.ContainerTransferRequest req = new BridgeState.ContainerTransferRequest(
+                    new BridgeState.BlockPosInput(task.chestPos.getX(), task.chestPos.getY(), task.chestPos.getZ()),
+                    dimension,
+                    "withdraw",
+                    entry.getKey(),
+                    null,
+                    null,
+                    entry.getValue(),
+                    null,
+                    confirmationId
+            );
+            ContainerInspector.transfer(companion, req, ctx.safetyGuard(), memoryStore);
+        }
         this.restockTask = null;
         this.lastStatusLabel = "building";
         return ActionTickResult.running();
@@ -585,6 +699,7 @@ public final class BuildBlueprintAction implements CompanionAction {
         SyntheticPlayer companion = ctx.companion();
         if (scaffoldingCleanupQueue.isEmpty()) {
             placedScaffolding.clear();
+            cleanupScaffoldingImmediate(ctx.server(), companion);
             cleaningUpScaffolding = false;
             return completeBuild(ctx.server());
         }
@@ -612,6 +727,7 @@ public final class BuildBlueprintAction implements CompanionAction {
             return;
         }
         List<BlockPos> toClean = new ArrayList<>(placedScaffolding);
+        toClean.sort(Comparator.comparingInt((BlockPos p) -> p.getY()).reversed());
         placedScaffolding.clear();
         for (BlockPos pos : toClean) {
             if (level.isLoaded(pos)) {
@@ -620,9 +736,32 @@ public final class BuildBlueprintAction implements CompanionAction {
                     Item drop = state.getBlock().asItem();
                     level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
                     if (companion != null && drop != Items.AIR) {
-                        ItemStack stack = new ItemStack(drop, 1);
-                        if (!companion.getInventory().add(stack)) {
-                            companion.drop(stack, false);
+                        giveItem(companion, new ItemStack(drop, 1));
+                    }
+                }
+            }
+        }
+        // Safety sweep: remove any untracked vanilla scaffolding left inside an enclosed cavity
+        sweepCavityScaffolding(level, companion);
+    }
+
+    private void sweepCavityScaffolding(ServerLevel level, @Nullable SyntheticPlayer companion) {
+        if (!spatialPlanner.hasEnclosedCavity()) {
+            return;
+        }
+        BlueprintSpatialPlanner.Bounds bounds = spatialPlanner.cavityBounds();
+        for (int y = bounds.maxY(); y >= bounds.minY(); y--) {
+            for (int z = bounds.minZ(); z <= bounds.maxZ(); z++) {
+                for (int x = bounds.minX(); x <= bounds.maxX(); x++) {
+                    BlockPos pos = origin.offset(x, y, z);
+                    if (placedByThisBuild.contains(pos) || !level.isLoaded(pos)) {
+                        continue;
+                    }
+                    BlockState state = level.getBlockState(pos);
+                    if (state.is(Blocks.SCAFFOLDING)) {
+                        level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                        if (companion != null) {
+                            giveItem(companion, new ItemStack(Items.SCAFFOLDING, 1));
                         }
                     }
                 }
@@ -630,35 +769,146 @@ public final class BuildBlueprintAction implements CompanionAction {
         }
     }
 
-    private void placeTemporaryScaffolding(
-            SyntheticPlayer companion,
-            ServerLevel level,
-            SafetyGuard safetyGuard
-    ) {
-        BlockPos below = companion.blockPosition();
-        if (!level.isLoaded(below) || !level.getBlockState(below).canBeReplaced()) {
+    private static final List<Item> CLEAR_SCAFFOLD_ITEMS = List.of(
+            Items.SCAFFOLDING, Items.DIRT, Items.COBBLESTONE, Items.COBBLED_DEEPSLATE,
+            Items.NETHERRACK, Items.TUFF, Items.SANDSTONE, Items.STONE,
+            Items.ANDESITE, Items.DIORITE, Items.GRANITE,
+            Items.OAK_PLANKS, Items.SPRUCE_PLANKS, Items.BIRCH_PLANKS, Items.JUNGLE_PLANKS,
+            Items.ACACIA_PLANKS, Items.DARK_OAK_PLANKS, Items.MANGROVE_PLANKS, Items.CHERRY_PLANKS,
+            Items.BAMBOO_PLANKS, Items.CRIMSON_PLANKS, Items.WARPED_PLANKS
+    );
+
+    private void removeTrackedScaffold(ServerLevel level, SyntheticPlayer companion, BlockPos pos) {
+        placedScaffolding.remove(pos);
+        if (!level.isLoaded(pos)) {
             return;
         }
-        for (Item candidate : SCAFFOLD_CANDIDATES) {
-            if (countItemInInventory(companion.getInventory(), candidate) <= 0) {
-                continue;
-            }
-            Block block = Block.byItem(candidate);
-            if (block == Blocks.AIR) {
-                continue;
-            }
-            String blockId = BuiltInRegistries.BLOCK.getKey(block).toString();
-            if (!safetyGuard.evaluateBlock(SafetyGuard.BlockOperation.PLACE, dimension,
-                    below.getX(), below.getY(), below.getZ(), blockId, false, confirmationId).allowed()) {
-                continue;
-            }
-            if (consumeItems(companion.getInventory(), candidate, 1)) {
-                level.setBlock(below, block.defaultBlockState(), Block.UPDATE_ALL);
-                placedScaffolding.add(below);
-                companion.setPos(companion.getX(), below.getY() + 1.0, companion.getZ());
-                return;
+        BlockState state = level.getBlockState(pos);
+        if (state.isAir()) {
+            return;
+        }
+        Item drop = state.getBlock().asItem();
+        level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+        if (drop != Items.AIR) {
+            giveItem(companion, new ItemStack(drop, 1));
+        }
+    }
+
+    private void breakBlockWithDrops(SyntheticPlayer companion, ServerLevel level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        if (state.isAir()) {
+            return;
+        }
+        List<ItemStack> drops = new ArrayList<>();
+        try {
+            drops.addAll(Block.getDrops(state, level, pos, level.getBlockEntity(pos),
+                    companion, companion.getMainHandItem()));
+        } catch (Throwable t) {
+            Item drop = state.getBlock().asItem();
+            if (drop != Items.AIR) {
+                drops.add(new ItemStack(drop, 1));
             }
         }
+        level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+        for (ItemStack drop : drops) {
+            if (drop != null && !drop.isEmpty()) {
+                giveItem(companion, drop);
+            }
+        }
+    }
+
+    private static void giveItem(@Nullable SyntheticPlayer companion, ItemStack stack) {
+        if (companion == null || stack == null || stack.isEmpty()) {
+            return;
+        }
+        if (!companion.getInventory().add(stack)) {
+            companion.drop(stack, false);
+        }
+    }
+
+    private Map<String, Integer> computeReservedBomCounts() {
+        return BatchRestockPlanner.remainingBom(blueprint, placedBitmask);
+    }
+
+    private void attemptBatchProviderPull(ActionContext ctx, SyntheticPlayer companion, ServerLevel level) {
+        Inventory inv = companion.getInventory();
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        int freeSlots = 0;
+        for (ItemStack stack : inv.items) {
+            if (stack == null || stack.isEmpty()) {
+                freeSlots++;
+                continue;
+            }
+            String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+            counts.merge(id, stack.getCount(), Integer::sum);
+        }
+        boolean hoverAvailable = ctx.locomotion().flightMode().allowsFlight()
+                && ctx.flightHierarchy().selectBest(companion, true).isPresent();
+        BatchRestockPlanner.BatchPlan plan = BatchRestockPlanner.plan(
+                blueprint, placedBitmask, counts, freeSlots, hoverAvailable
+        );
+        for (BatchRestockPlanner.ShoppingItem item : plan.items()) {
+            try {
+                storageService.pullFromProviders(companion, item.itemId(), Math.min(64, item.count()),
+                        ctx.safetyGuard(), confirmationId);
+            } catch (Throwable t) {
+                LOGGER.warn("Batch restock pull failed for {}: {}", item.itemId(), t.getMessage());
+            }
+        }
+    }
+
+    private boolean tryStartBatchChestRestock(ActionContext ctx, SyntheticPlayer companion, ServerLevel level,
+                                              String missingItemId, int missingWant) {
+        Inventory inv = companion.getInventory();
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        Map<String, Integer> freeSlotsNotNeeded = new HashMap<>();
+        for (ItemStack stack : inv.items) {
+            if (stack == null || stack.isEmpty()) {
+                continue;
+            }
+            String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+            counts.merge(id, stack.getCount(), Integer::sum);
+        }
+        Map<String, Integer> bom = BatchRestockPlanner.remainingBom(blueprint, placedBitmask);
+        Map<String, Integer> wants = new LinkedHashMap<>();
+        for (Map.Entry<String, Integer> entry : bom.entrySet()) {
+            int missing = entry.getValue() - counts.getOrDefault(entry.getKey(), 0);
+            if (missing > 0) {
+                wants.put(entry.getKey(), Math.min(64, missing));
+            }
+        }
+        wants.merge(missingItemId, missingWant, (a, b) -> Math.min(64, Math.max(a, b)));
+        if (wants.isEmpty()) {
+            return false;
+        }
+        UnifiedStorageService.ChestSourceCandidate chest = storageService.findNearestBaseChestWithItem(
+                companion, level, wants.keySet(), restockMaxDistance, ctx.safetyGuard(), confirmationId
+        );
+        if (chest == null) {
+            return false;
+        }
+        Map<String, Integer> chestWants = new LinkedHashMap<>();
+        for (WorldMemoryStore.ChestEntry entry : memoryStore.listChests(dimension)) {
+            if (entry.x() != chest.pos().getX() || entry.y() != chest.pos().getY()
+                    || entry.z() != chest.pos().getZ()) {
+                continue;
+            }
+            for (WorldMemoryStore.StoredItem stored : entry.items()) {
+                String id = stored.id().toLowerCase(Locale.ROOT);
+                Integer want = wants.get(id);
+                if (want != null && stored.count() > 0) {
+                    chestWants.put(id, Math.min(want, stored.count()));
+                }
+            }
+            break;
+        }
+        if (chestWants.isEmpty()) {
+            chestWants.put(missingItemId, missingWant);
+        }
+        restockTask = new RestockTask(chest.pos(), Map.copyOf(chestWants));
+        ctx.locomotion().setTarget(Vec3.atCenterOf(chest.pos()), 3.0, false, true, true, confirmationId);
+        lastStatusLabel = "restocking";
+        return true;
     }
 
     private ActionTickResult completeBuild(MinecraftServer server) {
@@ -708,6 +958,44 @@ public final class BuildBlueprintAction implements CompanionAction {
         }
         eventQueue.publish("build_paused", details);
         // Complete cleanly on ActionRunner so pause isn't reported as an unexpected crash
+        return ActionTickResult.completed(details);
+    }
+
+    private ActionTickResult pauseForDeferredWork(MinecraftServer server, SyntheticPlayer companion,
+                                                  String fallbackCode, String fallbackReason) {
+        scheduler.forceTerminalizeRetries();
+        BlueprintWorkScheduler.ProgressSummary summary = scheduler.summary(placedCount, blueprint.blockCount());
+        String code = !summary.missingMaterials().isEmpty() ? "missing_materials" : fallbackCode;
+        String reason = summary.missingMaterials().isEmpty()
+                ? fallbackReason + " (" + summary.remainingCount() + " block(s) remaining)"
+                : "Missing materials: " + summary.missingMaterials();
+        terminalCheckpointWritten = true;
+        cleanupScaffoldingImmediate(server, companion);
+        flushPreviewUpdates(server);
+        BuildCheckpointStore.BuildCheckpoint cp = saveCheckpoint(BuildCheckpointStore.STATUS_PAUSED, code + ": " + reason);
+        Map<String, Object> details = new LinkedHashMap<>(cp.toPublicMap());
+        details.put("code", code);
+        details.put("reason", reason);
+        details.put("placed_count", summary.placedCount());
+        details.put("remaining_count", summary.remainingCount());
+        details.put("missing_materials", summary.missingMaterials());
+        details.put("blocked_positions", summary.toMap().get("blocked_positions"));
+        if (!summary.missingMaterials().isEmpty()) {
+            details.put("missing_item", summary.missingMaterials().keySet().iterator().next());
+        }
+        if (!summary.blockedPositions().isEmpty() && summary.missingMaterials().isEmpty()) {
+            BlueprintWorkScheduler.BlockedPosition first = summary.blockedPositions().get(0);
+            details.put("code", first.code());
+            details.put("reason", first.reason());
+        }
+        companion.sendSystemMessage(Component.literal(
+                "[Muse] Build '" + blueprint.blueprintId() + "' paused (" + details.get("code") + "): "
+                        + summary.remainingCount() + " block(s) remaining, placed " + summary.placedCount()
+                        + ", missing " + summary.missingMaterials() + ", blocked "
+                        + summary.blockedPositions().size()
+                        + ". Resume with /aurelia build resume " + buildId
+        ));
+        eventQueue.publish("build_paused", details);
         return ActionTickResult.completed(details);
     }
 
@@ -797,27 +1085,34 @@ public final class BuildBlueprintAction implements CompanionAction {
         }
     }
 
-    private ActionTickResult tickPlacementApproach(ActionContext ctx, BlockPos target) {
+    private ActionTickResult tickPlacementApproach(ActionContext ctx, BlockPos target, int originalIndex) {
         SyntheticPlayer companion = ctx.companion();
         boolean newTarget = !target.equals(activeMoveTargetPos) || approachingUnloaded;
         if (newTarget) {
+            if (!target.equals(activeMoveTargetPos)) {
+                centerNudgeTarget = null;
+            }
             activeMoveTargetPos = target;
             approachingUnloaded = false;
             rejectedPlacementStance = null;
         }
         lastStatusLabel = "moving";
+        boolean hoverFlight = ctx.locomotion().flightMode().allowsFlight()
+                && ctx.flightHierarchy().selectBest(companion, true).isPresent();
         if (newTarget || rejectedPlacementStance != null) {
-            if (newTarget && target.getY() > companion.getBlockY() + 2
-                    && ctx.flightHierarchy().selectBest(companion, true).isEmpty()
-                    && LocomotionController.canLiftOneBlock(companion, ctx.safetyGuard(), confirmationId)) {
-                placeTemporaryScaffolding(companion, companion.serverLevel(), ctx.safetyGuard());
-            }
             Vec3 anchor = Vec3.atCenterOf(target).subtract(0, companion.getEyeHeight(), 0);
             Vec3 rejected = rejectedPlacementStance;
-            ctx.locomotion().setReachTarget(anchor, SURVIVAL_REACH + 0.25,
-                    feet -> (rejected == null || feet.distanceToSqr(rejected) > 0.25)
-                            && canReachPlacement(companion, feet, target),
-                    confirmationId, newTarget);
+            Predicate<Vec3> access = feet -> (rejected == null || feet.distanceToSqr(rejected) > 0.25)
+                    && canReachPlacement(companion, feet, target);
+            if (hoverFlight) {
+                ctx.locomotion().setReachTarget(anchor, SURVIVAL_REACH + 0.25, access, confirmationId, newTarget);
+            } else {
+                ctx.locomotion().setBuildReachTarget(anchor, SURVIVAL_REACH + 0.25, access, confirmationId, newTarget,
+                        pos -> placedScaffolding.add(pos.immutable()),
+                        computeReservedBomCounts(),
+                        node -> spatialPlanner.scaffoldingPenalty(
+                                node.x() - origin.getX(), node.y() - origin.getY(), node.z() - origin.getZ()));
+            }
             rejectedPlacementStance = null;
         }
         var outcome = ctx.locomotion().tick(companion);
@@ -830,21 +1125,626 @@ public final class BuildBlueprintAction implements CompanionAction {
         }
         boolean reached = outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED
                 && canReachPlacement(companion, companion.position(), target);
-        switch (PlacementNavigation.next(outcome.status(), reached)) {
+        if (outcome.status() == LocomotionController.TickOutcome.Status.FAILED && !reached
+                && outcome.message() != null && outcome.message().contains("No valid arrival position")
+                && !target.equals(centerNudgeTarget)) {
+            centerNudgeTarget = target;
+            ctx.locomotion().stop(companion);
+            Vec3 cellCenter = new Vec3(
+                    Math.floor(companion.getX()) + 0.5,
+                    companion.getY(),
+                    Math.floor(companion.getZ()) + 0.5
+            );
+            ctx.locomotion().setTarget(cellCenter, 0.05, false, false, false, confirmationId);
+            return ActionTickResult.running();
+        }
+        String reason = (outcome.message() != null ? outcome.message() : "Could not reach blueprint placement")
+                + " at (" + target.toShortString() + ")";
+        PlacementNavigation.Decision decision = PlacementNavigation.nextWithContext(
+                outcome.status(), reached, outcome.errorCode(), true);
+        switch (decision) {
+            case ESCAPE -> {
+                startTrappedEscape(originalIndex);
+                return tickTrappedEscape(ctx, companion.serverLevel());
+            }
+            case DEFER -> {
+                ctx.locomotion().stop(companion);
+                activeMoveTargetPos = null;
+                scheduler.deferForRetry(originalIndex, BlueprintWorkScheduler.FailureKind.UNREACHABLE, reason, null);
+            }
             case PAUSE -> {
-                return pausePlacement(ctx, target, outcome, "Could not reach blueprint placement");
+                ctx.locomotion().stop(companion);
+                activeMoveTargetPos = null;
+                scheduler.deferTerminal(originalIndex, BlueprintWorkScheduler.FailureKind.SAFETY_BLOCKED, reason, null);
             }
             case RETRY -> {
                 if (!ctx.locomotion().reserveRecovery()) {
-                    return pausePlacement(ctx, target, outcome, "Arrived outside placement reach");
+                    ctx.locomotion().stop(companion);
+                    activeMoveTargetPos = null;
+                    scheduler.deferTerminal(originalIndex, BlueprintWorkScheduler.FailureKind.UNREACHABLE,
+                            "Arrived outside placement reach at (" + target.toShortString() + ")", null);
+                } else {
+                    rejectedPlacementStance = companion.position();
                 }
-                rejectedPlacementStance = companion.position();
             }
             case CONTINUE -> {
                 // The next build tick rechecks reach before touching inventory or placement state.
             }
         }
         return ActionTickResult.running();
+    }
+
+    private ActionTickResult beginOrTickSidestep(ActionContext ctx, ServerLevel level, BlockPos targetPos,
+                                                 int originalIndex) {
+        SyntheticPlayer companion = ctx.companion();
+        if (!sidestepping) {
+            BlockPos goal = chooseClearSidestep(companion, level, targetPos);
+            if (goal == null) {
+                ctx.locomotion().stop(companion);
+                return pauseForDeferredWork(ctx.server(), companion,
+                        "blocked_by_entity", "No clear local sidestep from target block hitbox");
+            }
+            sidestepping = true;
+            sidestepTicks = 0;
+            ctx.locomotion().setTarget(Vec3.atBottomCenterOf(goal), 0.4, false, false, false, confirmationId);
+            lastStatusLabel = "sidestepping";
+        }
+        sidestepTicks++;
+        LocomotionController.TickOutcome outcome = ctx.locomotion().tick(companion);
+        boolean clear = !companion.getBoundingBox().intersects(new AABB(targetPos));
+        if (clear || outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED
+                || outcome.status() == LocomotionController.TickOutcome.Status.FAILED || sidestepTicks > 50) {
+            ctx.locomotion().stop(companion);
+            sidestepping = false;
+            sidestepTicks = 0;
+            if (!clear) {
+                scheduler.deferForRetry(originalIndex, BlueprintWorkScheduler.FailureKind.UNREACHABLE,
+                        "Could not sidestep target block hitbox", null);
+            }
+        }
+        return ActionTickResult.running();
+    }
+
+    @Nullable
+    private static BlockPos chooseClearSidestep(SyntheticPlayer companion, ServerLevel level, BlockPos targetPos) {
+        BlockPos originPos = companion.blockPosition();
+        Direction[] dirs = {Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST};
+        for (Direction d : dirs) {
+            BlockPos cand = originPos.relative(d);
+            if (cand.equals(targetPos) || !level.isLoaded(cand)) {
+                continue;
+            }
+            BlockState feet = level.getBlockState(cand);
+            BlockState head = level.getBlockState(cand.above());
+            BlockState ground = level.getBlockState(cand.below());
+            if (!feet.blocksMotion() && !head.blocksMotion() && ground.blocksMotion()
+                    && feet.getFluidState().isEmpty() && head.getFluidState().isEmpty()) {
+                return cand;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private ActionTickResult tickPreSeal(ActionContext ctx, ServerLevel level,
+                                         @Nullable BlueprintWorkScheduler.ScheduledBlock sb) {
+        if (sb == null || !spatialPlanner.isCavityRoofSeal(sb.x(), sb.y(), sb.z())) {
+            return null;
+        }
+        SyntheticPlayer companion = ctx.companion();
+        List<BlockPos> inside = new ArrayList<>();
+        for (BlockPos pos : placedScaffolding) {
+            int rx = pos.getX() - origin.getX();
+            int ry = pos.getY() - origin.getY();
+            int rz = pos.getZ() - origin.getZ();
+            if (spatialPlanner.isWithinCavityBounds(rx, ry, rz) || spatialPlanner.isEnclosedCavity(rx, ry, rz)) {
+                inside.add(pos);
+            }
+        }
+        if (!inside.isEmpty()) {
+            inside.sort(Comparator.comparingInt((BlockPos p) -> p.getY()).reversed());
+            for (BlockPos pos : inside) {
+                removeTrackedScaffold(level, companion, pos);
+            }
+            return ActionTickResult.running();
+        }
+        sweepCavityScaffolding(level, companion);
+        if (isCompanionInsideCavity(companion)) {
+            beginEvacuation(ctx, companion, level);
+            return ActionTickResult.running();
+        }
+        return null;
+    }
+
+    private boolean isCompanionInsideCavity(SyntheticPlayer companion) {
+        int rx = companion.getBlockX() - origin.getX();
+        int ry = companion.getBlockY() - origin.getY();
+        int rz = companion.getBlockZ() - origin.getZ();
+        return isInsideCavityZone(rx, ry, rz);
+    }
+
+    private boolean isInsideCavityZone(int rx, int ry, int rz) {
+        return spatialPlanner.isWithinCavityBounds(rx, ry, rz)
+                || spatialPlanner.isCavitySealing(rx, ry, rz);
+    }
+
+    private BlockPos findExteriorStance(SyntheticPlayer companion) {
+        BlockPos top = origin.offset(blueprint.sizeX() / 2, blueprint.sizeY() + 2, blueprint.sizeZ() / 2);
+        return top;
+    }
+
+    private void beginEvacuation(ActionContext ctx, SyntheticPlayer companion, ServerLevel level) {
+        evacuationGoal = findExteriorStance(companion);
+        evacuationFillCell = null;
+        evacuationTicks = 0;
+        boolean hover = ctx.locomotion().flightMode().allowsFlight()
+                && ctx.flightHierarchy().selectBest(companion, true).isPresent();
+        evacuationFlying = hover;
+        if (hover) {
+            Vec3 goalVec = Vec3.atCenterOf(evacuationGoal);
+            Predicate<Vec3> outsideAccess = feet -> {
+                int rx = (int) Math.floor(feet.x) - origin.getX();
+                int ry = (int) Math.floor(feet.y) - origin.getY();
+                int rz = (int) Math.floor(feet.z) - origin.getZ();
+                return !isInsideCavityZone(rx, ry, rz);
+            };
+            ctx.locomotion().setReachTarget(goalVec, 1.0, outsideAccess, confirmationId, true);
+        } else {
+            ctx.locomotion().stop(companion);
+        }
+    }
+
+    private ActionTickResult tickEvacuation(ActionContext ctx, ServerLevel level) {
+        SyntheticPlayer companion = ctx.companion();
+        if (evacuationGoal == null) {
+            return ActionTickResult.running();
+        }
+        if (!isCompanionInsideCavity(companion) && (companion.onGround() || evacuationFlying)) {
+            ctx.locomotion().stop(companion);
+            evacuationGoal = null;
+            evacuationFillCell = null;
+            evacuationFlying = false;
+            evacuationTicks = 0;
+            lastStatusLabel = "building";
+            return ActionTickResult.running();
+        }
+        evacuationTicks++;
+        if (evacuationTicks > 600) {
+            ctx.locomotion().stop(companion);
+            evacuationGoal = null;
+            evacuationFillCell = null;
+            evacuationFlying = false;
+            evacuationTicks = 0;
+            return ActionTickResult.running();
+        }
+        if (evacuationFlying) {
+            LocomotionController.TickOutcome outcome = ctx.locomotion().tick(companion);
+            if (outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED
+                    || outcome.status() == LocomotionController.TickOutcome.Status.FAILED
+                    || !isCompanionInsideCavity(companion)) {
+                ctx.locomotion().stop(companion);
+                evacuationGoal = null;
+                evacuationFillCell = null;
+                evacuationFlying = false;
+                evacuationTicks = 0;
+                lastStatusLabel = "building";
+            }
+            return ActionTickResult.running();
+        }
+        if (evacuationFillCell == null) {
+            if (!companion.onGround()) {
+                return ActionTickResult.running();
+            }
+            int cellY = (int) Math.floor(companion.getY());
+            BlockPos fill = new BlockPos(companion.getBlockX(), cellY, companion.getBlockZ());
+            if (!level.getBlockState(fill).canBeReplaced()) {
+                fill = fill.above();
+            }
+            evacuationFillCell = fill;
+        }
+        BlockPos targetPos = evacuationFillCell;
+        boolean clear = companion.getY() >= targetPos.getY() + 0.85
+                || !companion.getBoundingBox().intersects(new AABB(targetPos));
+        if (!clear) {
+            if (companion.onGround()) {
+                companion.setDeltaMovement(0.0, 0.42, 0.0);
+                companion.setJumping(true);
+            }
+            return ActionTickResult.running();
+        }
+        FlightHierarchy.ScaffoldingFlightProvider provider = new FlightHierarchy.ScaffoldingFlightProvider(
+                ctx.safetyGuard(), computeReservedBomCounts(),
+                pos -> placedScaffolding.add(pos.immutable()));
+        if (provider.tryPlaceDisposableBlock(companion, targetPos, confirmationId, false)) {
+            companion.setJumping(false);
+            evacuationFillCell = null;
+            lastStatusLabel = "evacuating";
+        }
+        return ActionTickResult.running();
+    }
+
+    private void startTrappedEscape(int originalIndex) {
+        trapEscapeActive = true;
+        trapEscapePhase = 0;
+        trapEscapeTicks = 0;
+        trapEscapeTargetIndex = originalIndex;
+        trapEscapeEvacGoal = null;
+    }
+
+    private void resetTrappedEscape() {
+        trapEscapeActive = false;
+        trapEscapePhase = 0;
+        trapEscapeTicks = 0;
+        trapEscapeTargetIndex = -1;
+        trapEscapeEvacGoal = null;
+    }
+
+    private void setTrapEscapeGoal(ActionContext ctx, SyntheticPlayer companion) {
+        BlockPos goalPos = findExteriorStance(companion);
+        trapEscapeEvacGoal = goalPos;
+        Vec3 goalVec = Vec3.atCenterOf(goalPos);
+        Predicate<Vec3> outsideAccess = feet -> {
+            int rx = (int) Math.floor(feet.x) - origin.getX();
+            int ry = (int) Math.floor(feet.y) - origin.getY();
+            int rz = (int) Math.floor(feet.z) - origin.getZ();
+            return !isInsideCavityZone(rx, ry, rz);
+        };
+        boolean hover = ctx.locomotion().flightMode().allowsFlight()
+                && ctx.flightHierarchy().selectBest(companion, true).isPresent();
+        if (hover) {
+            ctx.locomotion().setReachTarget(goalVec, 1.0, outsideAccess, confirmationId, true);
+        } else {
+            ctx.locomotion().setBuildReachTarget(goalVec, 1.0, outsideAccess, confirmationId, true,
+                    pos -> placedScaffolding.add(pos.immutable()),
+                    computeReservedBomCounts(),
+                    node -> spatialPlanner.scaffoldingPenalty(
+                            node.x() - origin.getX(), node.y() - origin.getY(), node.z() - origin.getZ()));
+        }
+    }
+
+    private ActionTickResult tickTrappedEscape(ActionContext ctx, ServerLevel level) {
+        SyntheticPlayer companion = ctx.companion();
+        trapEscapeTicks++;
+        if (trapEscapeTicks > 240) {
+            scheduler.deferTerminal(trapEscapeTargetIndex, BlueprintWorkScheduler.FailureKind.SAFETY_BLOCKED,
+                    "trapped_in_enclosure escape timed out", null);
+            resetTrappedEscape();
+            return ActionTickResult.running();
+        }
+        if (trapEscapePhase == 0) {
+            List<BlockPos> near = new ArrayList<>();
+            BlockPos compPos = companion.blockPosition();
+            for (BlockPos pos : placedScaffolding) {
+                if (pos.distSqr(compPos) <= 9.0) {
+                    near.add(pos);
+                }
+            }
+            if (!near.isEmpty()) {
+                near.sort(Comparator.comparingInt((BlockPos p) -> p.getY()).reversed());
+                for (BlockPos pos : near) {
+                    removeTrackedScaffold(level, companion, pos);
+                }
+                trapEscapePhase = 1;
+                trapEscapeTicks = 0;
+                return ActionTickResult.running();
+            }
+            trapEscapePhase = 1;
+            trapEscapeTicks = 0;
+        }
+        if (trapEscapePhase == 1) {
+            if (trapEscapeEvacGoal == null) {
+                setTrapEscapeGoal(ctx, companion);
+            }
+            LocomotionController.TickOutcome outcome = ctx.locomotion().tick(companion);
+            if (!isCompanionInsideCavity(companion)
+                    || outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED) {
+                ctx.locomotion().stop(companion);
+                resetTrappedEscape();
+                return ActionTickResult.running();
+            }
+            if (outcome.status() == LocomotionController.TickOutcome.Status.FAILED || trapEscapeTicks > 90) {
+                ctx.locomotion().stop(companion);
+                trapEscapeEvacGoal = null;
+                trapEscapePhase = 2;
+                trapEscapeTicks = 0;
+            }
+            return ActionTickResult.running();
+        }
+        if (trapEscapePhase == 2) {
+            List<BuildEscapePolicy.Candidate> candidates = collectTrappedBreachCandidates(ctx, level, companion);
+            boolean silkTouch = hasSilkTouch(companion.getMainHandItem());
+            List<BuildEscapePolicy.Candidate> chosen = BuildEscapePolicy.selectBreachCandidates(candidates, silkTouch, 2);
+            if (chosen.isEmpty()) {
+                scheduler.deferTerminal(trapEscapeTargetIndex, BlueprintWorkScheduler.FailureKind.SAFETY_BLOCKED,
+                        "trapped_in_enclosure with no safe self-placed breach blocks", null);
+                resetTrappedEscape();
+                return ActionTickResult.running();
+            }
+            boolean brokeAny = false;
+            for (BuildEscapePolicy.Candidate candidate : chosen) {
+                BlockPos pos = new BlockPos(candidate.x(), candidate.y(), candidate.z());
+                BlockState state = level.getBlockState(pos);
+                if (state.isAir()) {
+                    continue;
+                }
+                String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+                SafetyGuard.SafetyDecision br = ctx.safetyGuard().evaluateBlock(
+                        SafetyGuard.BlockOperation.BREAK, dimension,
+                        pos.getX(), pos.getY(), pos.getZ(), id,
+                        level.getBlockEntity(pos) != null, confirmationId
+                );
+                if (!br.allowed()) {
+                    continue;
+                }
+                breakBlockWithDrops(companion, level, pos);
+                placedByThisBuild.remove(pos);
+                Integer orig = originalIndexByWorldPos.get(pos);
+                if (orig != null) {
+                    BuildCheckpointStore.clearBit(placedBitmask, orig);
+                    placedCount = Math.max(0, placedCount - 1);
+                    scheduler.requeue(orig);
+                }
+                brokeAny = true;
+            }
+            if (brokeAny) {
+                trapEscapePhase = 3;
+                trapEscapeTicks = 0;
+                trapEscapeEvacGoal = null;
+                setTrapEscapeGoal(ctx, companion);
+            } else {
+                scheduler.deferTerminal(trapEscapeTargetIndex, BlueprintWorkScheduler.FailureKind.SAFETY_BLOCKED,
+                        "trapped_in_enclosure breach blocks were rejected by SafetyGuard", null);
+                resetTrappedEscape();
+            }
+            return ActionTickResult.running();
+        }
+        // Phase 3: navigate out through the temporary breach to an exterior stance
+        if (trapEscapeEvacGoal == null) {
+            setTrapEscapeGoal(ctx, companion);
+        }
+        LocomotionController.TickOutcome outcome = ctx.locomotion().tick(companion);
+        if (!isCompanionInsideCavity(companion)
+                || outcome.status() == LocomotionController.TickOutcome.Status.ARRIVED
+                || outcome.status() == LocomotionController.TickOutcome.Status.FAILED
+                || trapEscapeTicks > 120) {
+            ctx.locomotion().stop(companion);
+            resetTrappedEscape();
+        }
+        return ActionTickResult.running();
+    }
+
+    private List<BuildEscapePolicy.Candidate> collectTrappedBreachCandidates(ActionContext ctx, ServerLevel level,
+                                                                            SyntheticPlayer companion) {
+        List<BuildEscapePolicy.Candidate> candidates = new ArrayList<>();
+        BlockPos feet = companion.blockPosition();
+        Direction[] dirs = {Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST};
+        for (Direction dir : dirs) {
+            for (int dy = 0; dy <= 1; dy++) {
+                BlockPos pos = feet.relative(dir).above(dy);
+                if (!placedByThisBuild.contains(pos)) {
+                    continue;
+                }
+                BlockState state = level.getBlockState(pos);
+                if (state.isAir()) {
+                    continue;
+                }
+                String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+                boolean hasBe = level.getBlockEntity(pos) != null;
+                boolean safetyAllowed = ctx.safetyGuard().evaluateBlock(
+                        SafetyGuard.BlockOperation.BREAK, dimension,
+                        pos.getX(), pos.getY(), pos.getZ(), id, hasBe, confirmationId
+                ).allowed();
+                candidates.add(new BuildEscapePolicy.Candidate(
+                        pos.getX(), pos.getY(), pos.getZ(), id, true, hasBe, safetyAllowed
+                ));
+            }
+        }
+        return candidates;
+    }
+
+    private static boolean hasSilkTouch(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return false;
+        }
+        ItemEnchantments enchants = stack.getOrDefault(DataComponents.ENCHANTMENTS, ItemEnchantments.EMPTY);
+        for (var holder : enchants.keySet()) {
+            if (holder.is(Enchantments.SILK_TOUCH)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private ActionTickResult tickClearPhase(ActionContext ctx, ServerLevel level) {
+        SyntheticPlayer companion = ctx.companion();
+        if (clearPlan == null) {
+            clearPlan = spatialPlanner.buildClearPlan(blueprint, new BlueprintSpatialPlanner.ClearProbe() {
+                @Override
+                public boolean isBlueprintObstruction(int x, int y, int z, String expectedState) {
+                    BlockPos pos = origin.offset(x, y, z);
+                    if (!level.isLoaded(pos)) {
+                        return false;
+                    }
+                    BlockState state = level.getBlockState(pos);
+                    if (state.isAir() || state.canBeReplaced()) {
+                        return false;
+                    }
+                    BlockState desired = resolveMinecraftBlockState(expectedState);
+                    if (desired == null) {
+                        return true;
+                    }
+                    return !statesMatch(state, desired, expectedState);
+                }
+
+                @Override
+                public boolean isIntrusiveBlock(int x, int y, int z) {
+                    BlockPos pos = origin.offset(x, y, z);
+                    if (!level.isLoaded(pos)) {
+                        return false;
+                    }
+                    BlockState state = level.getBlockState(pos);
+                    return !state.isAir() && !state.canBeReplaced();
+                }
+
+                @Override
+                public boolean isFluidSource(int x, int y, int z) {
+                    BlockPos pos = origin.offset(x, y, z);
+                    if (!level.isLoaded(pos)) {
+                        return false;
+                    }
+                    BlockState state = level.getBlockState(pos);
+                    return !state.getFluidState().isEmpty() && state.getFluidState().isSource();
+                }
+
+                @Override
+                public String blockIdAt(int x, int y, int z) {
+                    BlockPos pos = origin.offset(x, y, z);
+                    if (!level.isLoaded(pos)) {
+                        return "";
+                    }
+                    return BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock()).toString();
+                }
+            });
+            clearIndex = 0;
+            clearDisplacementPos = null;
+        }
+        while (clearIndex < clearPlan.size()) {
+            BlueprintSpatialPlanner.ClearTarget target = clearPlan.get(clearIndex);
+            BlockPos pos = origin.offset(target.x(), target.y(), target.z());
+            if (!level.isLoaded(pos)) {
+                lastStatusLabel = "moving";
+                if (!pos.equals(activeMoveTargetPos)) {
+                    activeMoveTargetPos = pos;
+                    ctx.locomotion().setTarget(Vec3.atCenterOf(pos), 3.0, false, true, true, confirmationId);
+                }
+                ctx.locomotion().tick(companion);
+                return ActionTickResult.running();
+            }
+            if (clearDisplacementPos != null && clearDisplacementPos.equals(pos)) {
+                BlockState displaced = level.getBlockState(pos);
+                if (!displaced.isAir()) {
+                    Item drop = displaced.getBlock().asItem();
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                    if (drop != Items.AIR) {
+                        giveItem(companion, new ItemStack(drop, 1));
+                    }
+                }
+                clearDisplacementPos = null;
+                clearIndex++;
+                continue;
+            }
+            BlockState state = level.getBlockState(pos);
+            if (target.kind() == BlueprintSpatialPlanner.ClearKind.OBSTRUCTION) {
+                BlockState desired = resolveMinecraftBlockState(target.expectedState());
+                if (state.isAir() || state.canBeReplaced()
+                        || (desired != null && statesMatch(state, desired, target.expectedState()))) {
+                    clearIndex++;
+                    continue;
+                }
+                return tickClearSolid(ctx, level, pos, target, originalIndexByWorldPos.getOrDefault(pos, -1));
+            }
+            if (target.kind() == BlueprintSpatialPlanner.ClearKind.INTRUSIVE_BLOCK) {
+                if (state.isAir() || state.canBeReplaced()) {
+                    clearIndex++;
+                    continue;
+                }
+                return tickClearSolid(ctx, level, pos, target, -1);
+            }
+            // FLUID_SOURCE inside an enclosed cavity: displace with a tracked disposable block then clear
+            if (state.getFluidState().isEmpty() || !state.getFluidState().isSource()) {
+                clearIndex++;
+                continue;
+            }
+            String existingId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+            SafetyGuard.SafetyDecision placeDecision = ctx.safetyGuard().evaluateBlock(
+                    SafetyGuard.BlockOperation.PLACE, dimension,
+                    pos.getX(), pos.getY(), pos.getZ(), existingId, false, confirmationId
+            );
+            if (!placeDecision.allowed()) {
+                protectedClearPositions.add(pos);
+                clearIndex++;
+                continue;
+            }
+            Item disposable = findDisposableForBuild(companion);
+            if (disposable == null) {
+                scheduler.recordMissingMaterial("minecraft:scaffolding", 1);
+                clearIndex++;
+                continue;
+            }
+            Block block = Block.byItem(disposable);
+            if (block == Blocks.AIR || !consumeItems(companion.getInventory(), disposable, 1)) {
+                clearIndex++;
+                continue;
+            }
+            level.setBlock(pos, block.defaultBlockState(), Block.UPDATE_ALL);
+            clearDisplacementPos = pos;
+            return ActionTickResult.running();
+        }
+        clearPlan = null;
+        clearPhaseCompleted = true;
+        clearIndex = 0;
+        lastStatusLabel = "building";
+        return ActionTickResult.running();
+    }
+
+    private ActionTickResult tickClearSolid(ActionContext ctx, ServerLevel level, BlockPos pos,
+                                            BlueprintSpatialPlanner.ClearTarget target, int originalIndex) {
+        SyntheticPlayer companion = ctx.companion();
+        BlockState state = level.getBlockState(pos);
+        String existingId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+        boolean hasBe = level.getBlockEntity(pos) != null;
+        SafetyGuard.SafetyDecision breakSafety = ctx.safetyGuard().evaluateBlock(
+                SafetyGuard.BlockOperation.BREAK, dimension,
+                pos.getX(), pos.getY(), pos.getZ(), existingId, hasBe, confirmationId
+        );
+        float destroySpeed = state.getDestroySpeed(level, pos);
+        if (!breakSafety.allowed() || destroySpeed < 0.0f) {
+            if (originalIndex >= 0) {
+                scheduler.deferTerminal(originalIndex, BlueprintWorkScheduler.FailureKind.SAFETY_BLOCKED,
+                        breakSafety.allowed() ? "Unbreakable clear target " + existingId
+                                : breakSafety.code() + ": " + breakSafety.reason(), null);
+            } else {
+                protectedClearPositions.add(pos);
+            }
+            clearIndex++;
+            return ActionTickResult.running();
+        }
+        if (!pos.equals(breakingPos)) {
+            clearBreakCrack(companion);
+            breakingPos = pos;
+            breakProgress = 0.0f;
+            breakTicks = 0;
+        }
+        breakTicks++;
+        LocomotionController.selectBestToolForBlock(companion, state);
+        float step = Math.max(0.05f, state.getDestroyProgress(companion, level, pos));
+        breakProgress += step;
+        companion.swing(InteractionHand.MAIN_HAND, true);
+        int stage = Math.min(9, (int) (breakProgress * 10.0f));
+        level.destroyBlockProgress(companion.getId(), pos, stage);
+        if (breakProgress >= 1.0f || breakTicks >= MAX_BREAK_TICKS_DEFAULT) {
+            breakBlockWithDrops(companion, level, pos);
+            clearBreakCrack(companion);
+            clearIndex++;
+        }
+        return ActionTickResult.running();
+    }
+
+    @Nullable
+    private Item findDisposableForBuild(SyntheticPlayer companion) {
+        Map<String, Integer> reserved = computeReservedBomCounts();
+        for (Item candidate : CLEAR_SCAFFOLD_ITEMS) {
+            String id = BuiltInRegistries.ITEM.getKey(candidate).toString();
+            if (!FlightHierarchy.ScaffoldingFlightProvider.DISPOSABLE_BLOCK_IDS.contains(id)) {
+                continue;
+            }
+            int have = countItemInInventory(companion.getInventory(), candidate);
+            int reservedCount = reserved.getOrDefault(id, 0);
+            if (have > reservedCount) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     private static boolean canReachPlacement(SyntheticPlayer companion, Vec3 feet, BlockPos target) {
@@ -1088,6 +1988,6 @@ public final class BuildBlueprintAction implements CompanionAction {
         return null;
     }
 
-    private record RestockTask(BlockPos chestPos, String itemId, int wantCount) {
+    private record RestockTask(BlockPos chestPos, Map<String, Integer> items) {
     }
 }

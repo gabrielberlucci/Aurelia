@@ -188,7 +188,12 @@ public final class AStarPathfinder {
                 return List.of();
             }
             if (group < 9) {
-                List<Transition> ground = generateTransitions(grid, key.pos, anchor, options, safety, group);
+                boolean virtualSupportBelow = current.stepFromParent != null
+                        && current.stepFromParent.blockToPlace() != null
+                        && current.stepFromParent.blockToPlace().equals(new NodePos(
+                                current.key.pos.x(), current.key.pos.y() - 1, current.key.pos.z()));
+                List<Transition> ground = generateTransitions(grid, key.pos, anchor, options, safety, group,
+                        virtualSupportBelow);
                 if (preferHover && allowHybridHover && !ground.isEmpty()) {
                     List<Transition> weighted = new ArrayList<>(ground.size());
                     for (Transition t : ground) {
@@ -225,7 +230,14 @@ public final class AStarPathfinder {
                 return;
             }
             double penalty = transition.target.equals(start) ? 0 : options.nodePenalties().getOrDefault(transition.target, 0.0);
-            double cost = current.gCost + transition.cost + Math.max(0, penalty);
+            double placementPenalty = 0.0;
+            if (transition.blockToPlace() != null && options.placementCost() != null) {
+                double preferred = options.placementCost().applyAsDouble(transition.blockToPlace());
+                if (Double.isFinite(preferred) && preferred > 0.0) {
+                    placementPenalty = preferred;
+                }
+            }
+            double cost = current.gCost + transition.cost + Math.max(0, penalty) + placementPenalty;
             SearchNode previous = best.get(targetKey);
             if (!Double.isFinite(cost) || (previous != null && cost >= previous.gCost)) {
                 return;
@@ -273,7 +285,8 @@ public final class AStarPathfinder {
             NodePos goal,
             PathOptions opts,
             SafetyPredicate safety,
-            int group
+            int group,
+            boolean virtualSupportBelow
     ) {
         List<Transition> out = new ArrayList<>(16);
         int x = pos.x();
@@ -284,13 +297,15 @@ public final class AStarPathfinder {
         CellType hereBelow = grid.cellAt(x, y - 1, z);
         boolean inWater = hereFeet == CellType.WATER;
         boolean onClimbable = hereFeet == CellType.CLIMBABLE || grid.cellAt(x, y + 1, z) == CellType.CLIMBABLE;
+        boolean supportedBelow = isSolidSupport(hereBelow) || virtualSupportBelow;
 
         // 1. Cardinal moves (flat, step-up, drop, swim, water exit, destructive break, bridge)
         if (group < CARDINALS.length) {
             int[] dir = CARDINALS[group];
             int nx = x + dir[0];
             int nz = z + dir[1];
-            addCardinalTransitions(grid, pos, nx, nz, goal, inWater, onClimbable, opts, safety, out);
+            addCardinalTransitions(grid, pos, nx, nz, goal, inWater, onClimbable, opts, safety, out,
+                    virtualSupportBelow);
             return out;
         }
 
@@ -331,12 +346,11 @@ public final class AStarPathfinder {
             }
         }
 
-        // 5. Destructive pillar-up and dig-down when enabled and safe
-        if (opts.destructive()) {
+        // 5. Non-destructive pillar-up (decoupled from destructive breaking) and destructive dig-down
+        if (opts.allowPlace() && opts.allowBridge()) {
             // Pillar straight up
-            if (opts.allowBridge()
-                    && !inWater
-                    && isSolidSupport(hereBelow)
+            if (!inWater
+                    && supportedBelow
                     && isPassableSingle(grid, x, y + 2, z, false)
                     && grid.canPlaceBridgeAt(x, y, z)
                     && safety.isAllowed(x, y, z, false)) {
@@ -349,7 +363,8 @@ public final class AStarPathfinder {
                         null
                 ));
             }
-
+        }
+        if (opts.destructive()) {
             // Dig straight down (only if block beneath is breakable, safe, and not directly over hazard/void)
             if (!inWater
                     && hereBelow == CellType.SOLID
@@ -380,11 +395,13 @@ public final class AStarPathfinder {
             boolean onClimbable,
             PathOptions opts,
             SafetyPredicate safety,
-            List<Transition> out
+            List<Transition> out,
+            boolean virtualSupportBelow
     ) {
         int x = from.x();
         int y = from.y();
         int z = from.z();
+        boolean supportedBelow = isSolidSupport(grid.cellAt(x, y - 1, z)) || virtualSupportBelow;
         boolean allowPortalHere = grid.cellAt(nx, y, nz) == CellType.PORTAL
                 && goal.distanceTo(new NodePos(nx, y, nz)) <= Math.max(2.0, opts.tolerance() + 1.0);
 
@@ -436,8 +453,8 @@ public final class AStarPathfinder {
                     }
                 }
 
-                // C. Bridge across air/water gap when destructive + bridging enabled
-                if (opts.destructive()
+                // C. Bridge across air/water gap when placement scaffolding is enabled
+                if (opts.allowPlace()
                         && opts.allowBridge()
                         && grid.canPlaceBridgeAt(nx, y - 1, nz)
                         && safety.isAllowed(nx, y - 1, nz, false)) {
@@ -488,7 +505,7 @@ public final class AStarPathfinder {
         boolean onPartialStep = grid.cellAt(x, y, z) == CellType.PARTIAL_STEP;
         boolean hasOriginHeadroom = (!inWater || isPassableSingle(grid, x, y + 1, z, false))
                 && isPassableSingle(grid, x, y + 2, z, false);
-        if ((isSolidSupport(grid.cellAt(x, y - 1, z)) || onPartialStep || inWater || onClimbable)
+        if ((supportedBelow || onPartialStep || inWater || onClimbable)
                 && hasOriginHeadroom
                 && isPassableBody(grid, nx, y + 1, nz, false)
                 && hasSupportOrWater(grid, nx, y + 1, nz)) {
@@ -501,7 +518,7 @@ public final class AStarPathfinder {
 
         // F. 2-block jump-over across a 1-block-wide low obstacle (cable/pipe) or 1-block floor gap
         if (!inWater
-                && (isSolidSupport(grid.cellAt(x, y - 1, z)) || onPartialStep)
+                && (supportedBelow || onPartialStep)
                 && hasOriginHeadroom
                 && isPassableSingle(grid, nx, y + 1, nz, false)
                 && isPassableSingle(grid, nx, y + 2, nz, false)) {
@@ -523,11 +540,11 @@ public final class AStarPathfinder {
         }
 
         if (opts.destructive()
-                && !((isSolidSupport(grid.cellAt(x, y - 1, z)) || onPartialStep || inWater || onClimbable)
+                && !((supportedBelow || onPartialStep || inWater || onClimbable)
                         && hasOriginHeadroom
                         && isPassableBody(grid, nx, y + 1, nz, false)
                         && hasSupportOrWater(grid, nx, y + 1, nz))
-                && (isSolidSupport(grid.cellAt(x, y - 1, z)) || onPartialStep || inWater)
+                && (supportedBelow || onPartialStep || inWater)
                 && hasSupportOrWater(grid, nx, y + 1, nz)) {
             // Destructive step-up (e.g., staircase mining)
             List<NodePos> toBreak = collectBreakableBlocks(grid, safety, x, y + 2, z, nx, y + 1, nz, nx, y + 2, nz);
@@ -685,10 +702,28 @@ public final class AStarPathfinder {
             boolean destructive,
             boolean allowBridge,
             int maxSafeDrop,
-            Map<NodePos, Double> nodePenalties
+            Map<NodePos, Double> nodePenalties,
+            boolean allowPlace,
+            java.util.function.ToDoubleFunction<NodePos> placementCost
     ) {
         public PathOptions {
             nodePenalties = nodePenalties != null ? Map.copyOf(nodePenalties) : Map.of();
+            if (placementCost == null) {
+                placementCost = pos -> 0.0;
+            }
+        }
+
+        /** Backwards-compatible constructor: destructive bridging historically enabled placement. */
+        public PathOptions(
+                int maxNodes,
+                double tolerance,
+                boolean destructive,
+                boolean allowBridge,
+                int maxSafeDrop,
+                Map<NodePos, Double> nodePenalties
+        ) {
+            this(maxNodes, tolerance, destructive, allowBridge, maxSafeDrop, nodePenalties,
+                    destructive, null);
         }
 
         public PathOptions(
@@ -698,11 +733,28 @@ public final class AStarPathfinder {
                 boolean allowBridge,
                 int maxSafeDrop
         ) {
-            this(maxNodes, tolerance, destructive, allowBridge, maxSafeDrop, Map.of());
+            this(maxNodes, tolerance, destructive, allowBridge, maxSafeDrop, Map.of(),
+                    destructive, null);
+        }
+
+        public PathOptions withAllowPlace(boolean enabled) {
+            return new PathOptions(maxNodes, tolerance, destructive, allowBridge, maxSafeDrop,
+                    nodePenalties, enabled, placementCost);
+        }
+
+        public PathOptions withPlacementCost(java.util.function.ToDoubleFunction<NodePos> cost) {
+            return new PathOptions(maxNodes, tolerance, destructive, allowBridge, maxSafeDrop,
+                    nodePenalties, allowPlace, cost);
         }
 
         public static PathOptions defaults() {
-            return new PathOptions(4096, 1.5, false, false, 3, Map.of());
+            return new PathOptions(4096, 1.5, false, false, 3, Map.of(), false, null);
+        }
+
+        public static PathOptions placing(int maxNodes, double tolerance, boolean allowBridge, int maxSafeDrop,
+                                          java.util.function.ToDoubleFunction<NodePos> placementCost) {
+            return new PathOptions(maxNodes, tolerance, false, allowBridge, maxSafeDrop, Map.of(),
+                    true, placementCost);
         }
     }
 

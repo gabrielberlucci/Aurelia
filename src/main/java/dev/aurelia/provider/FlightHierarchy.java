@@ -15,19 +15,24 @@ import net.minecraft.world.item.ElytraItem;
 import net.minecraft.world.item.FireworkRocketItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForgeMod;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -484,21 +489,47 @@ public final class FlightHierarchy {
                 "minecraft:cobblestone",
                 "minecraft:cobbled_deepslate",
                 "minecraft:netherrack",
+                "minecraft:tuff",
                 "minecraft:sandstone",
-                "minecraft:oak_planks",
-                "minecraft:spruce_planks",
-                "minecraft:birch_planks",
                 "minecraft:stone",
                 "minecraft:andesite",
                 "minecraft:diorite",
-                "minecraft:granite"
+                "minecraft:granite",
+                "minecraft:oak_planks",
+                "minecraft:spruce_planks",
+                "minecraft:birch_planks",
+                "minecraft:jungle_planks",
+                "minecraft:acacia_planks",
+                "minecraft:dark_oak_planks",
+                "minecraft:mangrove_planks",
+                "minecraft:cherry_planks",
+                "minecraft:bamboo_planks",
+                "minecraft:crimson_planks",
+                "minecraft:warped_planks"
         );
 
         private final SafetyGuard safetyGuard;
+        private Map<String, Integer> reservedBomCounts = Map.of();
+        @Nullable
+        private Consumer<BlockPos> onScaffoldPlaced;
         private int placeCooldown = 0;
 
         public ScaffoldingFlightProvider(SafetyGuard safetyGuard) {
+            this(safetyGuard, Map.of(), null);
+        }
+
+        public ScaffoldingFlightProvider(SafetyGuard safetyGuard, @Nullable Map<String, Integer> reservedBomCounts,
+                                         @Nullable Consumer<BlockPos> onScaffoldPlaced) {
             this.safetyGuard = safetyGuard;
+            this.reservedBomCounts = reservedBomCounts == null ? Map.of() : Map.copyOf(reservedBomCounts);
+            this.onScaffoldPlaced = onScaffoldPlaced;
+        }
+
+        public ScaffoldingFlightProvider withReservation(@Nullable Map<String, Integer> reservedBomCounts,
+                                                         @Nullable Consumer<BlockPos> onScaffoldPlaced) {
+            this.reservedBomCounts = reservedBomCounts == null ? Map.of() : Map.copyOf(reservedBomCounts);
+            this.onScaffoldPlaced = onScaffoldPlaced;
+            return this;
         }
 
         @Override
@@ -516,7 +547,7 @@ public final class FlightHierarchy {
             if (player == null || player.isPassenger()) {
                 return false;
             }
-            return countDisposableBlocks(player) > 0;
+            return countDisposableBlocks(player, reservedBomCounts) > 0;
         }
 
         @Override
@@ -529,7 +560,7 @@ public final class FlightHierarchy {
             if (player == null) {
                 return 0.0;
             }
-            int count = countDisposableBlocks(player);
+            int count = countDisposableBlocks(player, reservedBomCounts);
             return Math.min(1.0, count / 64.0);
         }
 
@@ -559,7 +590,9 @@ public final class FlightHierarchy {
                 } else if (placeCooldown == 0) {
                     // Place into the block directly beneath the player's feet once a full jump clears it
                     BlockPos belowPos = player.blockPosition().below();
-                    if (level.getBlockState(belowPos).canBeReplaced()
+                    boolean feetClear = player.getY() >= belowPos.getY() + 0.90
+                            || !player.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(belowPos));
+                    if (feetClear && level.getBlockState(belowPos).canBeReplaced()
                             && tryPlaceDisposableBlock(player, belowPos, null)) {
                         placeCooldown = 4;
                     }
@@ -599,6 +632,13 @@ public final class FlightHierarchy {
         }
 
         public boolean tryPlaceDisposableBlock(SyntheticPlayer player, BlockPos targetPos, String confirmationId) {
+            boolean sturdyBelow = player.serverLevel().getBlockState(targetPos.below())
+                    .isFaceSturdy(player.serverLevel(), targetPos.below(), Direction.UP);
+            return tryPlaceDisposableBlock(player, targetPos, confirmationId, sturdyBelow);
+        }
+
+        public boolean tryPlaceDisposableBlock(SyntheticPlayer player, BlockPos targetPos, String confirmationId,
+                                               boolean preferScaffolding) {
             ServerLevel level = player.serverLevel();
             BlockState existing = level.getBlockState(targetPos);
             if (!existing.canBeReplaced()) {
@@ -623,7 +663,7 @@ public final class FlightHierarchy {
                 }
             }
 
-            int slot = findDisposableSlot(player);
+            int slot = findDisposableSlot(player, reservedBomCounts, preferScaffolding);
             if (slot < 0) {
                 return false;
             }
@@ -655,50 +695,110 @@ public final class FlightHierarchy {
                     );
                     var result = player.gameMode.useItemOn(player, level, stack, InteractionHand.MAIN_HAND, hit);
                     if (result.consumesAction()) {
-                        player.swing(InteractionHand.MAIN_HAND);
-                        return true;
+                        BlockState placedState = level.getBlockState(targetPos);
+                        if (placedState.getBlock() == blockItem.getBlock()) {
+                            player.swing(InteractionHand.MAIN_HAND);
+                            if (onScaffoldPlaced != null) {
+                                onScaffoldPlaced.accept(targetPos.immutable());
+                            }
+                            return true;
+                        }
                     }
                 }
             }
 
             // Fallback direct placement (only if still replaceable and safe)
             BlockState toPlace = blockItem.getBlock().defaultBlockState();
+            if (toPlace.getBlock() instanceof net.minecraft.world.level.block.ScaffoldingBlock) {
+                toPlace = Block.updateFromNeighbourShapes(toPlace, level, targetPos);
+            }
             if (level.setBlock(targetPos, toPlace, 3)) {
                 if (!player.getAbilities().instabuild) {
                     stack.shrink(1);
                 }
                 player.swing(InteractionHand.MAIN_HAND);
+                if (onScaffoldPlaced != null) {
+                    onScaffoldPlaced.accept(targetPos.immutable());
+                }
                 return true;
             }
             return false;
         }
 
         public static int countDisposableBlocks(SyntheticPlayer player) {
-            int total = 0;
-            Inventory inv = player.getInventory();
-            for (ItemStack stack : inv.items) {
+            return countDisposableBlocks(player, Map.of());
+        }
+
+        public static int countDisposableBlocks(SyntheticPlayer player, @Nullable Map<String, Integer> reservedBomCounts) {
+            if (player == null) {
+                return 0;
+            }
+            Map<String, Integer> totals = new HashMap<>();
+            for (ItemStack stack : player.getInventory().items) {
                 if (isDisposableStack(stack)) {
-                    total += stack.getCount();
+                    String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+                    totals.merge(id, stack.getCount(), Integer::sum);
                 }
             }
-            return total;
+            int available = 0;
+            for (Map.Entry<String, Integer> entry : totals.entrySet()) {
+                int reserved = reservedBomCounts == null ? 0 : reservedBomCounts.getOrDefault(entry.getKey(), 0);
+                available += Math.max(0, entry.getValue() - reserved);
+            }
+            return available;
         }
 
         public static int findDisposableSlot(SyntheticPlayer player) {
+            return findDisposableSlot(player, Map.of(), true);
+        }
+
+        public static int findDisposableSlot(SyntheticPlayer player, @Nullable Map<String, Integer> reservedBomCounts) {
+            return findDisposableSlot(player, reservedBomCounts, true);
+        }
+
+        public static int findDisposableSlot(SyntheticPlayer player, @Nullable Map<String, Integer> reservedBomCounts,
+                                             boolean preferScaffolding) {
             Inventory inv = player.getInventory();
-            // Prefer scaffolding first, then cheap disposable blocks
-            for (int i = 0; i < inv.items.size(); i++) {
-                ItemStack stack = inv.items.get(i);
-                if (stack.is(Items.SCAFFOLDING)) {
-                    return i;
+            Map<String, Integer> totals = new HashMap<>();
+            for (ItemStack stack : inv.items) {
+                if (isDisposableStack(stack)) {
+                    String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+                    totals.merge(id, stack.getCount(), Integer::sum);
+                }
+            }
+            if (preferScaffolding) {
+                for (int i = 0; i < inv.items.size(); i++) {
+                    ItemStack stack = inv.items.get(i);
+                    if (stack.is(Items.SCAFFOLDING) && hasSurplus(totals, reservedBomCounts, stack)) {
+                        return i;
+                    }
                 }
             }
             for (int i = 0; i < inv.items.size(); i++) {
-                if (isDisposableStack(inv.items.get(i))) {
+                ItemStack stack = inv.items.get(i);
+                if (!preferScaffolding && stack.is(Items.SCAFFOLDING)) {
+                    continue;
+                }
+                if (isDisposableStack(stack) && hasSurplus(totals, reservedBomCounts, stack)) {
                     return i;
+                }
+            }
+            if (!preferScaffolding) {
+                for (int i = 0; i < inv.items.size(); i++) {
+                    ItemStack stack = inv.items.get(i);
+                    if (stack.is(Items.SCAFFOLDING) && hasSurplus(totals, reservedBomCounts, stack)) {
+                        return i;
+                    }
                 }
             }
             return -1;
+        }
+
+        private static boolean hasSurplus(Map<String, Integer> totals, @Nullable Map<String, Integer> reservedBomCounts,
+                                          ItemStack stack) {
+            String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+            int reserved = reservedBomCounts == null ? 0 : reservedBomCounts.getOrDefault(id, 0);
+            return totals.getOrDefault(id, 0) > reserved;
         }
 
         private static boolean isDisposableStack(ItemStack stack) {

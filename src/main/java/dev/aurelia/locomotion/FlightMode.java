@@ -60,6 +60,26 @@ public enum FlightMode {
     }
 
     /**
+     * Returns {@code true} only when routing may start in the airborne/hover state.
+     * Swimming in water and climbing ladders both report {@code onGround() == false}, but they
+     * must stay on the grounded/swim pathfinder; otherwise hover routing treats water as a
+     * hazard and strands the companion.
+     */
+    public static boolean isAirborneForHoverRouting(
+            boolean canHover,
+            boolean activeFlight,
+            boolean abilitiesFlying,
+            boolean onGround,
+            boolean inWater,
+            boolean onClimbable
+    ) {
+        if (!canHover || inWater || onClimbable) {
+            return false;
+        }
+        return activeFlight || abilitiesFlying || !onGround;
+    }
+
+    /**
      * Resolves the effective flight mode during {@code FollowAction} pursuit.
      * Under {@link #AUTO}, mirrors the followed owner's flight state or engages flight automatically
      * when separation exceeds {@code 12} blocks or vertical separation exceeds {@code 3.5} blocks.

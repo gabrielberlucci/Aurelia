@@ -76,6 +76,13 @@ class BaritoneNavigationFixtureTest {
         assertFalse(TraversalGeometry.shouldJump(StepAction.JUMP_UP, 0.05, 1.0, true, false, false));
         assertTrue(TraversalGeometry.shouldJump(StepAction.CLIMB, 1.0, 0.2, false, false, true));
         assertTrue(TraversalGeometry.shouldJump(StepAction.SWIM, 0.5, 0.8, false, true, false));
+
+        // Water-surface exit gate: SWIM waypoints outside water wait until feet leave water;
+        // underwater SWIM waypoints and dry steps advance normally.
+        assertTrue(TraversalGeometry.requiresLeavingWaterBeforeAdvance(StepAction.SWIM, true, false));
+        assertFalse(TraversalGeometry.requiresLeavingWaterBeforeAdvance(StepAction.SWIM, true, true));
+        assertFalse(TraversalGeometry.requiresLeavingWaterBeforeAdvance(StepAction.SWIM, false, false));
+        assertFalse(TraversalGeometry.requiresLeavingWaterBeforeAdvance(StepAction.WALK, true, false));
     }
 
     @Test

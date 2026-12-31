@@ -390,6 +390,101 @@ class AStarPathfinderTest {
     }
 
     @Test
+    void decoupledAllowPlacePillarsUpSixBlockWallWithoutBreaking() {
+        InMemoryGrid grid = new InMemoryGrid(63);
+        // Enclosed corridor x=-1..5, z=-1..1 with a 6-block vertical wall at x=1, y=64..69
+        grid.fillBox(-1, 64, -1, 5, 75, -1, CellType.SOLID);
+        grid.fillBox(-1, 64, 1, 5, 75, 1, CellType.SOLID);
+        grid.fillBox(-1, 64, -1, -1, 75, 1, CellType.SOLID);
+        grid.fillBox(5, 64, -1, 5, 75, 1, CellType.SOLID);
+        grid.fillBox(1, 64, 0, 1, 69, 0, CellType.SOLID);
+
+        // destructive=false and allowPlace=false cannot climb the wall
+        PathResult noPlace = AStarPathfinder.findPath(
+                grid,
+                new NodePos(0, 64, 0),
+                new NodePos(3, 70, 0),
+                new PathOptions(1024, 0.5, false, true, 3, java.util.Map.of(), false, null),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertFalse(noPlace.found());
+
+        PathResult placing = AStarPathfinder.findPath(
+                grid,
+                new NodePos(0, 64, 0),
+                new NodePos(3, 70, 0),
+                new PathOptions(2048, 0.5, false, true, 3, java.util.Map.of(), true, null),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertTrue(placing.found());
+        assertTrue(placing.steps().stream().anyMatch(s -> s.action() == StepAction.PILLAR_UP
+                && s.blockToPlace() != null));
+        assertTrue(placing.steps().stream().noneMatch(s -> s.action() == StepAction.BREAK_AND_WALK
+                || !s.blocksToBreak().isEmpty()),
+                "allowPlace=true, destructive=false must never emit BREAK_AND_WALK");
+    }
+
+    @Test
+    void decoupledAllowPlaceBridgesThreeBlockGapWithoutBreaking() {
+        InMemoryGrid grid = new InMemoryGrid(63);
+        // Deep 3-block chasm at x=2..4 inside a walled corridor
+        grid.fillBox(2, 50, -3, 4, 63, 3, CellType.OPEN);
+        grid.fillBox(-1, 64, -3, 6, 68, -3, CellType.SOLID);
+        grid.fillBox(-1, 64, 3, 6, 68, 3, CellType.SOLID);
+        grid.fillBox(-1, 64, -3, -1, 68, 3, CellType.SOLID);
+        grid.fillBox(6, 64, -3, 6, 68, 3, CellType.SOLID);
+
+        PathResult withoutPlace = AStarPathfinder.findPath(
+                grid,
+                new NodePos(0, 64, 0),
+                new NodePos(5, 64, 0),
+                new PathOptions(1024, 0.5, false, true, 3, java.util.Map.of(), false, null),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertFalse(withoutPlace.found());
+
+        PathResult bridging = AStarPathfinder.findPath(
+                grid,
+                new NodePos(0, 64, 0),
+                new NodePos(5, 64, 0),
+                new PathOptions(1024, 0.5, false, true, 3, java.util.Map.of(), true, null),
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertTrue(bridging.found());
+        assertTrue(bridging.steps().stream().anyMatch(s -> s.action() == StepAction.BRIDGE_AND_WALK
+                && s.blockToPlace() != null));
+        assertTrue(bridging.steps().stream().noneMatch(s -> s.action() == StepAction.BREAK_AND_WALK
+                || !s.blocksToBreak().isEmpty()),
+                "non-destructive bridging must not break any block");
+    }
+
+    @Test
+    void placementCostPrefersUnpenalizedPillarColumnOverPenalizedCell() {
+        InMemoryGrid grid = new InMemoryGrid(63);
+        grid.fillBox(-1, 64, -1, 5, 78, -1, CellType.SOLID);
+        grid.fillBox(-1, 64, 1, 5, 78, 1, CellType.SOLID);
+        grid.fillBox(-1, 64, -1, -1, 78, 1, CellType.SOLID);
+        grid.fillBox(5, 64, -1, 5, 78, 1, CellType.SOLID);
+        grid.fillBox(2, 64, 0, 2, 69, 0, CellType.SOLID);
+
+        PathOptions exteriorPreference = new PathOptions(4096, 0.5, false, true, 3, java.util.Map.of(), true,
+                pos -> pos.x() == 0 ? 40.0 : 0.0);
+        PathResult result = AStarPathfinder.findPath(
+                grid,
+                new NodePos(0, 64, 0),
+                new NodePos(4, 70, 0),
+                exteriorPreference,
+                SafetyPredicate.ALLOW_ALL
+        );
+        assertTrue(result.found());
+        assertTrue(result.steps().stream().noneMatch(s -> s.blockToPlace() != null
+                        && s.blockToPlace().x() == 0),
+                "High placement-cost cells should be avoided when an unpenalized adjacent column exists");
+        assertTrue(result.steps().stream().anyMatch(s -> s.blockToPlace() != null
+                        && s.blockToPlace().x() == 1));
+    }
+
+    @Test
     void dropShaftRejectsHazardLandingAndMidDropSnag() {
         InMemoryGrid hazardLanding = new InMemoryGrid(62);
         hazardLanding.fillBox(0, 63, -2, 0, 65, 2, CellType.SOLID);

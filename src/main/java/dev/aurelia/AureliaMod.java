@@ -401,6 +401,11 @@ public final class AureliaMod {
         }
 
         @Override
+        public Map<String, Object> spatialSummary(BridgeState.SpatialSummaryRequest request) {
+            return sessionManager.spatialSummary(request);
+        }
+
+        @Override
         public Map<String, Object> inspectBlock(BridgeState.BlockInspectRequest request) {
             return sessionManager.inspectBlock(request);
         }

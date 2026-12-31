@@ -47,8 +47,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 import java.util.function.Predicate;
+import java.util.function.ToDoubleFunction;
 
 /**
  * 20 TPS real-time locomotion controller driving {@link SyntheticPlayer} along 3D A* paths,
@@ -103,6 +105,12 @@ public final class LocomotionController {
     private int smoothingEnd;
     private double tolerance = 1.5;
     private boolean destructive = false;
+    private boolean allowPlace = false;
+    @Nullable
+    private Consumer<BlockPos> onScaffoldPlaced;
+    private Map<String, Integer> reservedBomCounts = Map.of();
+    @Nullable
+    private ToDoubleFunction<NodePos> placementCost;
     private FlightMode flightMode = FlightMode.AUTO;
     private boolean sprint = true;
     @Nullable
@@ -174,6 +182,10 @@ public final class LocomotionController {
             boolean sprint,
             @Nullable String confirmationId
     ) {
+        this.allowPlace = false;
+        this.onScaffoldPlaced = null;
+        this.reservedBomCounts = Map.of();
+        this.placementCost = null;
         beginTarget(goal, tolerance, destructive, flightMode != null ? flightMode : FlightMode.AUTO,
                 sprint, confirmationId, feet -> true, true);
     }
@@ -183,13 +195,37 @@ public final class LocomotionController {
     }
 
     public void retryPursuit(Vec3 goal, double tolerance, boolean destructive, FlightMode flightMode) {
+        this.allowPlace = false;
+        this.onScaffoldPlaced = null;
+        this.reservedBomCounts = Map.of();
+        this.placementCost = null;
         beginTarget(goal, tolerance, destructive, flightMode != null ? flightMode : FlightMode.AUTO,
                 true, null, feet -> true, false);
     }
 
     public void setReachTarget(Vec3 goal, double tolerance, Predicate<Vec3> access,
                                @Nullable String confirmationId, boolean newDestination) {
+        this.allowPlace = false;
+        this.onScaffoldPlaced = null;
+        this.reservedBomCounts = Map.of();
+        this.placementCost = null;
         beginTarget(goal, tolerance, false, FlightMode.AUTO, true, confirmationId, access, newDestination);
+    }
+
+    /**
+     * Build-reach variant enabling non-destructive {@code allowPlace} scaffolding
+     * ({@code PILLAR_UP}/{@code BRIDGE_AND_WALK}), scaffold placement tracking, and BOM reservation.
+     */
+    public void setBuildReachTarget(Vec3 goal, double tolerance, Predicate<Vec3> access,
+                                    @Nullable String confirmationId, boolean newDestination,
+                                    @Nullable Consumer<BlockPos> onScaffoldPlaced,
+                                    @Nullable Map<String, Integer> reservedBomCounts,
+                                    @Nullable ToDoubleFunction<NodePos> placementCost) {
+        beginTarget(goal, tolerance, false, FlightMode.AUTO, true, confirmationId, access, newDestination);
+        this.allowPlace = true;
+        this.onScaffoldPlaced = onScaffoldPlaced;
+        this.reservedBomCounts = reservedBomCounts == null ? Map.of() : Map.copyOf(reservedBomCounts);
+        this.placementCost = placementCost;
     }
 
     public void setFlightMode(FlightMode newMode) {
@@ -235,6 +271,11 @@ public final class LocomotionController {
         this.smoothingStep = null;
         this.tolerance = Math.max(0.25, tolerance);
         this.destructive = destructive;
+        if (!allowPlace) {
+            this.onScaffoldPlaced = null;
+            this.reservedBomCounts = Map.of();
+            this.placementCost = null;
+        }
         this.flightMode = flightMode != null ? flightMode : FlightMode.AUTO;
         this.sprint = sprint;
         this.confirmationId = confirmationId;
@@ -496,6 +537,13 @@ public final class LocomotionController {
         MinecraftPathGrid live = new MinecraftPathGrid(level, safetyGuard, level.dimension().location().toString(),
                 confirmationId, player, body);
         refreshMovingGoal(player);
+        // Swimming/climbing is not airborne flight: release any active hover provider so the
+        // controller plans a grounded/swim route instead of hovering over water.
+        if (activeFlightProvider != null && activeFlightProvider.canHover()
+                && (player.isInWater() || player.onClimbable())) {
+            clearActiveFlight(player);
+            landingTicks = 0;
+        }
 
         // Enforce explicit ground_only / allow_flight: false immediately — disable flight and descend safely.
         if (!flightMode.allowsFlight()) {
@@ -635,15 +683,28 @@ public final class LocomotionController {
                 return handleReplanOrFail(player, "bridge_place_failed", "Placement chunk is not loaded", step.pos());
             }
             if (level.getBlockState(placePos).canBeReplaced()) {
-                if (step.action() == StepAction.PILLAR_UP && player.onGround()) {
-                    player.setDeltaMovement(0.0, 0.42, 0.0);
-                    player.setJumping(true);
-                    return TickOutcome.moving();
+                if (step.action() == StepAction.PILLAR_UP) {
+                    boolean feetClear = player.getY() >= placePos.getY() + 0.90
+                            || !player.getBoundingBox().intersects(new AABB(placePos));
+                    if (!feetClear) {
+                        if (player.onGround()) {
+                            player.setDeltaMovement(0.0, 0.42, 0.0);
+                            player.setJumping(true);
+                        }
+                        return TickOutcome.moving();
+                    }
                 }
-                var scaff = new FlightHierarchy.ScaffoldingFlightProvider(safetyGuard);
+                var scaff = new FlightHierarchy.ScaffoldingFlightProvider(
+                        safetyGuard, reservedBomCounts, onScaffoldPlaced);
                 boolean placed = scaff.tryPlaceDisposableBlock(player, placePos, confirmationId);
                 if (!placed) {
                     return handleReplanOrFail(player, "bridge_place_failed", "Failed to place bridge/pillar block safely", step.pos());
+                }
+                if (step.action() == StepAction.PILLAR_UP) {
+                    // Let the companion land on the newly placed pillar block before validating
+                    // the next vertical transition; avoids transient step failures mid-jump.
+                    live.invalidateShapes();
+                    return TickOutcome.moving();
                 }
             }
         }
@@ -661,7 +722,7 @@ public final class LocomotionController {
         boolean hasNextWalkStep = nextIndex < currentPath.size() && currentPath.get(nextIndex).plainWalk();
         boolean continuousFlow = (step.plainWalk() && hasNextWalkStep) || (directWalk && pursuit);
         double passRadius = continuousFlow ? 0.45 : 0.24;
-        if (horizDist <= passRadius && Math.abs(dy) <= 0.28) {
+        if (live.walkingStepReady(step, destination, horizDist, dy, passRadius, player)) {
             Vec3 prevDir = waypoint.subtract(player.position());
             stepIndex = nextIndex;
             smoothingStep = null;
@@ -675,7 +736,7 @@ public final class LocomotionController {
                     if (TraversalGeometry.shouldFlowThroughWaypoint(
                             prevDir.x, prevDir.z, nextWp.x - player.getX(), nextWp.z - player.getZ())) {
                         // Flow continuously into the next waypoint without zeroing horizontal momentum.
-                        steerDirectly(player, nextWp, false, false, true);
+                        steerDirectly(player, nextWp, false, false, true, false);
                         return TickOutcome.moving();
                     }
                 } else if (upcoming.action() == StepAction.HOVER) {
@@ -692,7 +753,7 @@ public final class LocomotionController {
         boolean wantJump = TraversalGeometry.shouldJump(
                 step.action(), dy, horizDist, player.onGround(), player.isInWater(), player.onClimbable());
         boolean isClimb = step.action() == StepAction.CLIMB;
-        steerDirectly(player, waypoint, wantJump, isClimb, continuousFlow);
+        steerDirectly(player, waypoint, wantJump, isClimb, continuousFlow, step.action() == StepAction.SWIM);
 
         // Progress toward the current segment also counts while detouring away from the goal.
         double segmentDistance = player.position().distanceTo(waypoint);
@@ -965,7 +1026,8 @@ public final class LocomotionController {
         return TickOutcome.moving();
     }
 
-    private void steerDirectly(SyntheticPlayer player, Vec3 waypoint, boolean wantJump, boolean isClimb, boolean continuousFlow) {
+    private void steerDirectly(SyntheticPlayer player, Vec3 waypoint, boolean wantJump, boolean isClimb,
+                               boolean continuousFlow, boolean swimStep) {
         facePoint(player, new Vec3(waypoint.x, waypoint.y + player.getEyeHeight(), waypoint.z));
 
         boolean canSprint = sprint
@@ -1009,6 +1071,18 @@ public final class LocomotionController {
                 vy = dy < -0.5 ? -0.10 : 0.04;
             }
             player.setDeltaMovement(currentVel.x * 0.45 + vx, vy, currentVel.z * 0.45 + vz);
+        } else if (swimStep && waypoint.y > player.getY() + 0.02
+                && waypoint.y - player.getY() <= 1.35
+                && !player.onGround()) {
+            // Water-exit follow-through: after popping above the water surface, keep upward and
+            // horizontal momentum until the shoreline/air waypoint is reached instead of dropping
+            // back into the water immediately.
+            player.setJumping(false);
+            Vec3 currentVel = player.getDeltaMovement();
+            double vx = Mth.clamp((waypoint.x - player.getX()) * 0.25, -0.22, 0.22);
+            double vz = Mth.clamp((waypoint.z - player.getZ()) * 0.25, -0.22, 0.22);
+            double vy = Math.max(currentVel.y, 0.24);
+            player.setDeltaMovement(currentVel.x * 0.35 + vx, vy, currentVel.z * 0.35 + vz);
         } else if (isClimb && player.onClimbable()) {
             double dy = waypoint.y - player.getY();
             player.setJumping(dy > 0.0);
@@ -1115,6 +1189,14 @@ public final class LocomotionController {
                 boolean canHover = hover.isPresent();
                 boolean wantPreferFlight = canHover
                         && (flightMode.prefersFlight() || (!preferWalk && shouldPreferHoverFlight(player, plannedGoal)));
+                boolean airborneForHover = FlightMode.isAirborneForHoverRouting(
+                        canHover,
+                        activeFlightProvider != null,
+                        player.getAbilities().flying,
+                        player.onGround(),
+                        player.isInWater(),
+                        player.onClimbable()
+                );
 
                 if (triedRouteSearch) {
                     return startEscapeOrFail(player, live, canHover);
@@ -1122,7 +1204,7 @@ public final class LocomotionController {
                 triedRouteSearch = true;
 
                 // Fast long-range clear-air direct hover corridor (removes old 8-block cap)
-                if (canHover && (wantPreferFlight || player.getAbilities().flying || !player.onGround())) {
+                if (canHover && (wantPreferFlight || airborneForHover)) {
                     Vec3 fromVec = player.position();
                     Vec3 target = plannedGoal;
                     double dist = fromVec.distanceTo(target);
@@ -1152,7 +1234,7 @@ public final class LocomotionController {
                     clearActiveFlight(player);
                 }
                 directHoverTarget = null;
-                boolean startAirborne = canHover && (activeFlightProvider != null || player.getAbilities().flying || !player.onGround());
+                boolean startAirborne = airborneForHover;
                 hoverRoute = wantPreferFlight || startAirborne;
                 searchGrid = live;
                 pendingSearch = startSearch(player, searchGrid, startAirborne, canHover, wantPreferFlight);
@@ -1250,8 +1332,13 @@ public final class LocomotionController {
         Optional<FlightProvider> flight = flightMode.allowsFlight()
                 ? flightHierarchy.selectBest(player, false) : Optional.empty();
         if (flight.isPresent() && !flight.get().canHover()
-                && (destructive || !FlightHierarchy.SCAFFOLDING_PROVIDER_ID.equals(flight.get().id()))) {
-            activateFlightProvider(flight.get(), player);
+                && (destructive || allowPlace || !FlightHierarchy.SCAFFOLDING_PROVIDER_ID.equals(flight.get().id()))) {
+            FlightProvider fallback = flight.get();
+            if (FlightHierarchy.SCAFFOLDING_PROVIDER_ID.equals(fallback.id())) {
+                fallback = new FlightHierarchy.ScaffoldingFlightProvider(
+                        safetyGuard, reservedBomCounts, onScaffoldPlaced);
+            }
+            activateFlightProvider(fallback, player);
             return tickFallbackFlight(player);
         }
         stop(player);
@@ -1367,9 +1454,11 @@ public final class LocomotionController {
             boolean preferHover
     ) {
         ServerLevel level = player.serverLevel();
-        boolean canBuild = destructive && FlightHierarchy.ScaffoldingFlightProvider.countDisposableBlocks(player) > 0;
+        boolean hasDisposable = FlightHierarchy.ScaffoldingFlightProvider
+                .countDisposableBlocks(player, reservedBomCounts) > 0;
+        boolean canPlace = (destructive || allowPlace) && hasDisposable;
         PathOptions options = new PathOptions(maxPathNodesSupplier.getAsInt(), tolerance,
-                destructive, canBuild, 3, failedStepPenalties);
+                destructive, canPlace, 3, failedStepPenalties, canPlace, placementCost);
         SafetyPredicate safety = (x, y, z, isBreak) -> {
             BlockPos pos = new BlockPos(x, y, z);
             if (!level.isLoaded(pos)) {
@@ -1897,6 +1986,33 @@ public final class LocomotionController {
             }, body, from, to);
         }
 
+        private boolean walkingStepReady(
+                PathStep step,
+                Point waypoint,
+                double horizDist,
+                double dy,
+                double passRadius,
+                SyntheticPlayer player
+        ) {
+            if (horizDist > passRadius || Math.abs(dy) > 0.28) {
+                return false;
+            }
+            // A SWIM step ending outside water (air above the surface or a dry bank) must not
+            // advance while the companion's feet still touch water; otherwise the next HOVER step
+            // or shoreline move starts submerged and fails validation. Intermediate underwater
+            // SWIM waypoints remain fluid cells and advance normally.
+            if (TraversalGeometry.requiresLeavingWaterBeforeAdvance(
+                    step.action(), player.isInWater(), hasFluidAt(waypoint))) {
+                return false;
+            }
+            return true;
+        }
+
+        boolean hasFluidAt(Point p) {
+            BlockPos pos = BlockPos.containing(p.x(), p.y(), p.z());
+            return level.isLoaded(pos) && !level.getFluidState(pos).isEmpty();
+        }
+
         private @Nullable List<Box> collisionBoxes(Box bounds) {
             return collisionBoxes(bounds, Map.of());
         }
@@ -1960,8 +2076,8 @@ public final class LocomotionController {
             boolean isPortal = state.is(Blocks.NETHER_PORTAL) || state.is(Blocks.END_PORTAL);
             boolean hazard = isHazard(state);
             boolean climbable = state.is(BlockTags.CLIMBABLE);
-            boolean isFluid = !state.getFluidState().isEmpty();
-            boolean isLava = isFluid
+            boolean hasFluid = !state.getFluidState().isEmpty();
+            boolean isLava = hasFluid
                     && (state.getFluidState().is(Fluids.LAVA) || state.getFluidState().is(Fluids.FLOWING_LAVA));
             Block block = state.getBlock();
             boolean isDoor = block instanceof DoorBlock;
@@ -1971,6 +2087,9 @@ public final class LocomotionController {
             boolean gateOpen = isFenceGate && state.getValue(FenceGateBlock.OPEN);
 
             var shape = state.getCollisionShape(level, pos, context);
+            // Waterlogged solid blocks (slabs, stairs, fences, trapdoors...) contain water but
+            // still collide; classify them by their real shape instead of treating them as water.
+            boolean isFluid = hasFluid && shape.isEmpty();
             double collisionMaxY = shape.isEmpty() ? 0 : shape.max(Direction.Axis.Y);
             if (!shape.isEmpty() && shape.min(Direction.Axis.Y) > 1e-7 && collisionMaxY <= 0.6) {
                 // Suspended thin cable/pipe: allow jumping up onto/over it instead of breaking it.

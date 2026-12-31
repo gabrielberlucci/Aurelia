@@ -2,7 +2,7 @@
 
 Open-source **Minecraft 1.21.1 (NeoForge)** companion mod that connects the in-JVM game engine to the **Muse app (`muse.ai`)** as a real co-op partner, designed to thrive inside heavy modpacks (reference target: **TNP Limitless 8**).
 
-- **Version:** `1.12.0` (OpenAPI `3.1.0` / schema version `1.12.0`, 66 HTTP paths / 67 REST routes)
+- **Version:** `1.13.0` (OpenAPI `3.1.0` / schema version `1.13.0`, 66 HTTP paths / 67 REST routes)
 - **License:** [MIT](LICENSE)
 - **Architecture:** [_shared/decisions.md](_shared/decisions.md) Â· [_shared/api-contract.md](_shared/api-contract.md) Â· [CONTRIBUTING.md](CONTRIBUTING.md)
 

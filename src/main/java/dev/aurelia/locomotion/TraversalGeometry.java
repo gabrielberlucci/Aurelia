@@ -315,6 +315,19 @@ public final class TraversalGeometry {
     }
 
     /**
+     * SWIM steps that end outside water (air above the surface or a dry shoreline block) must not
+     * be considered complete while the companion still touches water; otherwise follow-up HOVER
+     * or shoreline steps begin submerged and fail live transition validation.
+     */
+    public static boolean requiresLeavingWaterBeforeAdvance(
+            AStarPathfinder.StepAction action,
+            boolean inWater,
+            boolean waypointHasFluid
+    ) {
+        return action == AStarPathfinder.StepAction.SWIM && inWater && !waypointHasFluid;
+    }
+
+    /**
      * Strict jump gating predicate: only returns {@code true} for validated jump/pillar/swim/climb
      * transitions (including jumping onto a suspended cable &gt; 0.12 tall or 2-block jump-overs
      * across a 1-block-wide cable). Never fires on flat walking, cable grazing, or settled follow.

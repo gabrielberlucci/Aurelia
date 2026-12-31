@@ -533,8 +533,11 @@ public final class WorldScanner {
                     || state.is(Blocks.SWEET_BERRY_BUSH) || state.is(Blocks.POWDER_SNOW)
                     || state.is(Blocks.WITHER_ROSE);
             boolean isClimbable = state.is(BlockTags.CLIMBABLE);
-            boolean isFluid = !state.getFluidState().isEmpty();
-            boolean isLava = isFluid && state.getFluidState().is(FluidTags.LAVA);
+            VoxelShape shape = state.getCollisionShape(level, pos);
+            boolean hasFluid = !state.getFluidState().isEmpty();
+            boolean isLava = hasFluid && state.getFluidState().is(FluidTags.LAVA);
+            // Waterlogged solid blocks still collide; only empty shapes are true fluid cells.
+            boolean isFluid = hasFluid && shape.isEmpty();
             boolean isDoor = state.getBlock() instanceof DoorBlock;
             boolean doorOpen = false;
             boolean doorHandOpenable = false;
@@ -544,7 +547,6 @@ public final class WorldScanner {
             }
             boolean isFenceGate = state.getBlock() instanceof FenceGateBlock;
             boolean gateOpen = isFenceGate && state.getValue(FenceGateBlock.OPEN);
-            VoxelShape shape = state.getCollisionShape(level, pos);
             double collisionMaxY = shape.isEmpty() ? 0.0 : shape.max(Direction.Axis.Y);
             CellType type = BlockGeometryClassifier.classify(
                     isPortal, isHazard, isClimbable, isFluid, isLava,

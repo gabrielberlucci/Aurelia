@@ -2,6 +2,7 @@ package dev.aurelia.action;
 
 import dev.aurelia.locomotion.LocomotionController;
 import dev.aurelia.player.SyntheticPlayer;
+import dev.aurelia.provider.FlightHierarchy;
 import dev.aurelia.safety.SafetyGuard;
 import dev.aurelia.storage.ContainerInspector;
 import dev.aurelia.storage.UnifiedStorageService;
@@ -18,6 +19,8 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -26,7 +29,9 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -75,6 +80,8 @@ public final class PlaceBlockAction implements CompanionAction {
     @Nullable
     private BlockPos pendingPullChestPos;
     private int pendingPullCount;
+    private final LinkedHashSet<BlockPos> tempScaffolding = new LinkedHashSet<>();
+    private boolean scaffoldingPullAttempted;
 
     public PlaceBlockAction(
             String id,
@@ -219,8 +226,10 @@ public final class PlaceBlockAction implements CompanionAction {
                             "Companion remains outside survival reach / line of sight after " + reachRetries + " retries",
                             targetPos, supportPos, clickFace, hitVec);
                 }
+                ensureScaffoldingForReach(ctx, companion, level, targetPos);
                 Vec3 accessGoal = hitVec;
-                ctx.locomotion().setReachTarget(
+                Map<String, Integer> reserved = Map.of(itemId, 1);
+                ctx.locomotion().setBuildReachTarget(
                         accessGoal,
                         REACH_TOLERANCE,
                         feet -> {
@@ -230,7 +239,10 @@ public final class PlaceBlockAction implements CompanionAction {
                                     companion, eye, hitVec, supportPos, targetPos);
                         },
                         confirmationId,
-                        reachRetries == 0
+                        reachRetries == 0,
+                        pos -> tempScaffolding.add(pos.immutable()),
+                        reserved,
+                        node -> 0.0
                 );
                 navigating = true;
             }
@@ -357,6 +369,8 @@ public final class PlaceBlockAction implements CompanionAction {
                     targetPos, supportPos, clickFace, hitVec);
         }
 
+        tempScaffolding.remove(targetPos);
+        cleanupTemporaryScaffolding(companion, level);
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("item_id", itemId);
         details.put("block_id", BuiltInRegistries.BLOCK.getKey(afterState.getBlock()).toString());
@@ -375,6 +389,63 @@ public final class PlaceBlockAction implements CompanionAction {
     @Override
     public void onCancel(ActionContext ctx) {
         ctx.locomotion().stop(ctx.companion());
+        cleanupTemporaryScaffolding(ctx.companion(), ctx.companion().serverLevel());
+    }
+
+    private void ensureScaffoldingForReach(ActionContext ctx, SyntheticPlayer companion, ServerLevel level,
+                                           BlockPos targetPos) {
+        if (scaffoldingPullAttempted) {
+            return;
+        }
+        Map<String, Integer> reserved = Map.of(itemId, 1);
+        if (FlightHierarchy.ScaffoldingFlightProvider.countDisposableBlocks(companion, reserved) > 0) {
+            return;
+        }
+        if (unifiedStorage == null || (!pullFromStorage && !unifiedStorage.hasBackpackProvider())) {
+            return;
+        }
+        scaffoldingPullAttempted = true;
+        for (String candidate : FlightHierarchy.ScaffoldingFlightProvider.DISPOSABLE_BLOCK_IDS) {
+            if (candidate.equals(itemId)) {
+                continue;
+            }
+            try {
+                UnifiedStorageService.ProviderPullResult result = unifiedStorage.pullFromProviders(
+                        companion, candidate, 16, ctx.safetyGuard(), confirmationId
+                );
+                if (result != null && result.pulledCount() > 0) {
+                    return;
+                }
+            } catch (Throwable ignored) {
+                // Best-effort scaffolding pull; navigation still works with whatever is in inventory
+            }
+        }
+    }
+
+    private void cleanupTemporaryScaffolding(SyntheticPlayer companion, ServerLevel level) {
+        if (tempScaffolding.isEmpty()) {
+            return;
+        }
+        List<BlockPos> toClean = new ArrayList<>(tempScaffolding);
+        toClean.sort(Comparator.comparingInt((BlockPos p) -> p.getY()).reversed());
+        tempScaffolding.clear();
+        for (BlockPos pos : toClean) {
+            if (!level.isLoaded(pos)) {
+                continue;
+            }
+            BlockState state = level.getBlockState(pos);
+            if (state.isAir()) {
+                continue;
+            }
+            Item drop = state.getBlock().asItem();
+            level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+            if (drop != Items.AIR) {
+                ItemStack stack = new ItemStack(drop, 1);
+                if (!companion.getInventory().add(stack)) {
+                    companion.drop(stack, false);
+                }
+            }
+        }
     }
 
     @Nullable
@@ -733,6 +804,7 @@ public final class PlaceBlockAction implements CompanionAction {
             @Nullable Direction face,
             @Nullable Vec3 hitVec
     ) {
+        cleanupTemporaryScaffolding(companion, companion.serverLevel());
         return ActionTickResult.failed(
                 code,
                 reason,

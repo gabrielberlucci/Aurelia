@@ -177,6 +177,14 @@ public final class BuildCheckpointStore {
         bitmask[byteIdx] |= (byte) (1 << (index & 7));
     }
 
+    public static void clearBit(byte[] bitmask, int index) {
+        int byteIdx = index >>> 3;
+        if (bitmask == null || byteIdx < 0 || byteIdx >= bitmask.length) {
+            return;
+        }
+        bitmask[byteIdx] &= (byte) ~(1 << (index & 7));
+    }
+
     public static String encodeBitmask(byte[] bitmask) {
         return Base64.getEncoder().encodeToString(bitmask == null ? new byte[0] : bitmask);
     }
