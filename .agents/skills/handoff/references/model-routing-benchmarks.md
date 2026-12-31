@@ -1,99 +1,89 @@
-# Aurelia model routing for GPT and Gemini
+# Aurelia Model Routing & Quota Economics Reference
 
-## GPT routing rationale
+Evidence-based benchmark and token-economics reference backing the Aurelia [handoff skill](../SKILL.md). Calibrated for a hybrid developer setup combining:
+1. **DeepSeek-V4.1-Flash-1214** via an external coding CLI/IDE (e.g., OpenCode, Claude Code, Cline, Roo) billed pay-per-token via API/OpenRouter (**independent of Google quota**).
+2. **Gemini Helium** and **Gemini 4 Neon** (single-model chats) inside **Antigravity** on a personal **Google AI Pro** subscription (shared Gemini quota pool: 5-hour rolling window + weekly cap).
 
-The GPT table in [SKILL.md](../SKILL.md) uses the Codex session catalog observed on 2026-12-28. The catalog describes Luna as an economical choice for simple work, Sol for everyday coding, Astra for complex problems and Terra for visual tasks. Check current availability in the destination before naming a selectable option.
-
-The score thresholds are project recommendations. No GPT quota ratios or comparative benchmark results were measured. For calibration, record the model, effort, score breakdown, failed checks and retries on comparable tasks.
-
-| Example | Score | GPT starting point |
-|---|---|---|
-| Isolated documentation correction | 0 | gpt-6-luna (low) |
-| Familiar subsystem wiring | 3 | gpt-6.2-sol (low) |
-| Adapter with known APIs | 5 | gpt-6.2-sol (medium) |
-| Undocumented API with Hazard 2 and Discovery 2 | 5 | gpt-6.3-astra (medium) |
-| m07 with live API discovery | 7 | gpt-6.3-astra (medium) |
-| m11 with binary parsing and recovery | 9 | gpt-6.3-astra (high) |
-
-## Antigravity Model Routing & Quota Economics Study (Aurelia)
-
-Evidence-based benchmark and token-economics reference backing the Aurelia [handoff skill](../SKILL.md). Designed specifically for a personal **Google AI Pro** subscription (5-hour rolling quota + weekly cap, shared Gemini quota pool) implementing NeoForge 1.21.1 milestones after `01_spec` approval.
-
-> **When to read this file:** Only read this reference when auditing, recalibrating, or explaining the evidence behind a model recommendation. During normal handoffs, use the distilled rubric directly in `SKILL.md` to save tokens.
+> **When to read this file:** Only read this reference when auditing, recalibrating, or explaining the evidence behind a routing recommendation. During normal handoffs, use the distilled rubric directly in `SKILL.md` to save tokens.
 
 ---
 
-## 1. Google AI Pro Quota Mechanics
+## 1. Quota & Cost Mechanics
 
-Sources: [Antigravity Models Docs](https://antigravity.google/docs/models.md), [Antigravity Plans Docs](https://antigravity.google/docs/plans.md).
+Sources: [Antigravity Models Docs](https://antigravity.google/docs/models.md), [Antigravity Plans Docs](https://antigravity.google/docs/plans.md), DeepSeek `V4.1-Flash-1214` release card (Dec 14, 2026), Artificial Analysis (v5.1 / Coding Agent Index v2.1), Terminal-Bench 4.1.
 
-- **Shared Gemini Pool:** On paid personal **Google AI Pro**, `Gemini Carbon`, `Gemini Neon`, `Gemini Helium`, `Gemini Hydrogen`, and `Orchestrator` all draw from one shared Gemini quota pool governed by a **5-hour rolling window** plus a **weekly cap**.
-- **Quota Weighting Follows Token Cost:** Quota burn is proportional to API token pricing **and** output/thinking token volume — not raw turn count.
-- **Thinking Tokens Count as Output Tokens:** Raising the thinking effort (`Low` -> `Medium` -> `High` -> `XHigh`) keeps the per-token rate unchanged, but dramatically expands generated internal reasoning tokens (billed at the **5x more expensive output rate**).
-- **Prompt Caching Matters:** Implicit cached input reads receive a **95% discount** (`$0.075/M` on Helium, `$0.15/M` on Neon, `$0.20/M` on Carbon). Keeping one focused chat clean and avoiding unnecessary model switches preserves cache hits; huge uncompacted stacktraces destroy input efficiency.
+- **Two Separate Cost Buckets:**
+  - **Bucket A — External Pay-Per-Token (`DeepSeek-V4.1-Flash-1214`):** Costs pennies per task (~`$0.43` avg on Artificial Analysis coding-agent tasks) and consumes **0% of Google AI Pro quota**. Ideal for offloading mechanical, well-specified, and high-volume `02_deliver` execution so Google quota stays fresh for `01_spec` architecture, `Dist.CLIENT` rendering, and tricky 20 TPS debugging.
+  - **Bucket B — Google AI Pro Shared Gemini Pool (`Helium`, `Neon`, `Carbon`, `Orchestrator`):** All Gemini models draw from one shared **5-hour rolling window + weekly cap** weighted by API token cost and generated output/thinking volume (not raw turn count).
+- **Thinking Tokens Count as Output Tokens:** Raising thinking effort (`Low` -> `Medium` -> `High` -> `XHigh` on Gemini, or `1` -> `100` on DeepSeek) keeps per-token rates fixed but dramatically expands generated reasoning tokens billed at the higher output rate (`5x` input on Gemini; `~4x` input on DeepSeek).
+- **Prompt Caching Matters:**
+  - Antigravity/Gemini implicit cached input reads receive a **95% discount** (`$0.075/M` on Helium, `$0.15/M` on Neon). Staying in one clean single-model chat preserves cache hits; bloated uncompacted Gradle/stacktrace logs destroy input efficiency.
+  - DeepSeek-V4.1-Flash-1214 uses an ultra-compact global KV cache (~890 bytes/token) with deeply discounted cached inputs (`~$0.006–$0.015/M`), making multi-turn `./gradlew test` loops extremely cheap.
 
 ---
 
-## 2. Gemini Elemental Lineup: Pricing & Published Benchmarks
+## 2. Three-Model Lineup: Specs, Pricing & Published Benchmarks (Late 2026)
 
-All four models share a **1,000,000-token context window** and full tool/code capabilities. Data compiled from Google DeepMind releases, Antigravity docs, Artificial Analysis (v5.1/v5.1.1), Terminal-Bench (4.0/4.1), FrontierSWE 2, SWE-sweep, and CWE-bench v2 (late 2026).
+All three primary models share a **1,000,000-token context window** and full agentic tool-calling support.
 
-| Model | Supported Thinking Levels | Standard Rate (Input / Cached / Output per 1M) | Relative Quota Rate | Key Published Coding & Agentic Benchmarks | Role in Aurelia |
+| Model | Hosting / Quota Bucket | Reasoning Controls | API Rate (Input / Cached / Output per 1M) | Key Published Benchmarks | Role in Aurelia |
 |---|---|---|---|---|---|
-| **Gemini Helium** | `minimal`, `low`, `medium`, `high` *(default)*, `xhigh` | `$1.50` / `$0.075` / `$7.50` | **1.0x** | AA Intelligence Index **55** (`xhigh`); Terminal-Bench 4.1 **60.0–62.1%**; CWE-bench v2 **70.5%**; SWE-sweep **18.9%** (`xhigh`, Antigravity harness) / **9.1%** (generic). Uses **40%+ fewer output tokens** than Hydrogen at matching/higher accuracy (30–37% lower live task cost). | **Default `02_deliver` workhorse** for crisp, approved specs (`Low` / `Medium` / `High`). |
-| **Gemini 4 Hydrogen** | `minimal`, `low`, `medium`, `high` *(default)*, `xhigh` | `$1.50` / `$0.075` / `$7.50` | **1.0x** | AA Intelligence Index **51** (`high`) / **54** (`xhigh`); CWE-bench v2 **68.1%**; SWE-sweep **13.5%** (Antigravity) / **5.3%** (generic). | **Dominated by Helium.** Same rate, worse accuracy, ~40% more output tokens. Do not route here unless Helium is unavailable. |
-| **Gemini 4 Neon** | `low`, `medium`, `high` *(default)*, `xhigh` | `$3.00` / `$0.15` / `$15.00` | **2.0x** | AA Intelligence Index **59–61** (`xhigh`); Terminal-Bench 4.1 **61.2% ± 2.8%** (Antigravity CLI); CWE-bench v2 **70.7%**; SWE-sweep **39.0%** (Google internal harness). | **Spec planner (`01_spec`)** and precision escalation (`Medium`/`High`) for high-hazard architecture or complex multi-mod integration. |
-| **Gemini 4 Carbon** | `low`, `medium` *(default)*, `high` | `$4.00` / `$0.20` / `$20.00` | **2.67x** | Terminal-Bench 4.0 **65.2%**; FrontierSWE 2 **61.2%**; SWE-sweep **9.6%** (generic); SEC-bench Pro **88.2%**. Heavy long-horizon reasoning (~`$7–$8+`/task). | **Emergency escalation only** if Neon fails on deeply tangled debugging or security/architecture dead-ends. Never first choice for `02_deliver`. |
+| **DeepSeek-V4.1-Flash-1214** *(MoE 552B total, 8B in / 16B out active, MIT)* | External CLI/IDE (OpenCode / Claude Code / Cline / Roo) — **0% Google quota** | Continuous `1–100` (or harness presets `low`/`med`/`high`/`max`) | `~$0.15–$0.30` / `~$0.015` / `~$0.60–$1.20` *(~`$0.43`/task)* | **AA Coding Agent Index v2.1: 49**; **Terminal-Bench 4.1: 55.6%–61.1%** (54–57% indep., 61.1% Claude Code); **FrontierCode-AA 2.0: 28.4%–30.0%**; **SWE-sweep: 13.1%** (up from 4.9% on `1017`); **LiveCodeBench: 49.2**; **OSWorld V2.1 (offline): 83.3%**; **AA Intelligence Index: 37–40**. Native **parallel tool calling**. | **Quota-offload workhorse** for Score 0–6 `02_deliver` execution and spec-locked Score 7–8 pure-Java/server milestones (`Discovery <= 1`) where invariants are verified by explicit JUnit fixtures (+ post-delivery diff review). |
+| **Gemini Helium** | Antigravity — **Google AI Pro (1.0x pool)** | `minimal`, `low`, `medium`, `high` *(default)*, `xhigh` | `$1.50` / `$0.075` / `$7.50` | **AA Coding Agent Index v2.1: 50.1** (`xhigh`); **AA Intelligence Index: 50** (`high`) / **55** (`xhigh`); **Terminal-Bench 4.1: 60.0%–62.1%** (`xhigh`); **CWE-bench v2: 70.5%**; **SWE-sweep: 18.9%** (`xhigh`, Antigravity) / **9.1%** (generic). Uses **40%+ fewer output tokens** than Hydrogen at higher accuracy. | **Antigravity balanced workhorse** for Score 5–6 delivery, `Dist.CLIENT` rendering/HUD work, and NeoForge capability/adapter wiring when staying inside Antigravity. |
+| **Gemini 4 Neon** | Antigravity — **Google AI Pro (2.0x pool)** | `low`, `medium`, `high` *(default)*, `xhigh` | `$3.00` / `$0.15` / `$15.00` | **AA Coding Agent Index v2.1: 58.6** (`xhigh`); **AA Intelligence Index: 59–61** (`xhigh`); **Terminal-Bench 4.1: 61.2%–65.2%** (`xhigh`); **FrontierCode 2.0: 46.2%** (`high`); **CWE-bench v2: 70.7%**; **SWE-sweep: 39.0%** (Google harness) / **12.8%** (mini-SWE). | **Spec architect (`01_spec`)**, high-hazard/high-discovery NeoForge invariants (`Hazard = 2`), delicate 20 TPS physics/state machines, and stubborn debugging (`Medium`/`High`). |
+| *(Reference)* **Gemini 4 Hydrogen** | Antigravity (1.0x pool) | `minimal`..`xhigh` | `$1.50` / `$0.075` / `$7.50` | AA Intelligence **51** (`high`) / **54** (`xhigh`); CWE-bench v2 **68.1%**; SWE-sweep **13.5%** (Antigravity). | **Do not route.** Strictly dominated by Helium at identical rate. |
+| *(Reference)* **Gemini 4 Carbon** | Antigravity (2.67x pool) | `low`, `medium`, `high` | `$4.00` / `$0.20` / `$20.00` | Terminal-Bench 4.0 **65.2%**; FrontierSWE 2 **61.2%**; SEC-bench Pro **88.2%**. | **Emergency escalation only** if Neon fails on a dead-end bug. |
 
-### Thinking-Level Cost-Per-Task Scaling
+### Key Analytical Takeaways Behind the Split
 
-Because reasoning tokens are priced at the output tier, thinking effort creates a **5x to 10x cost swing** inside the same model:
+1. **DeepSeek-V4.1-Flash-1214 vs. Gemini Helium — Nearly Tied on Coding Execution, Big Gap on General Intelligence:**
+   - On pure coding-agent execution (**AA Coding Agent Index 49 vs 50.1** and **Terminal-Bench 4.1 ~56–61% vs ~60–62%**), `DeepSeek-1214` tracks right alongside `Helium` while costing **8–10x less per token** and burning **zero Google quota**. Its `1214` parallel tool-calling upgrade makes multi-file Java edits and Gradle test loops fast.
+   - However, **AA Intelligence Index (`37–40` vs `50–55`)** shows why `Helium` (and especially `Neon` at `59–61` / **FrontierCode 46.2%**) still wins whenever the task involves subtle NeoForge 1.21.1 internals, `Dist.CLIENT` rendering boundaries, or open-ended discovery.
+2. **The "Failed Retry Tax" Rule (Distinguishing Spec-Locked vs. Open-Ended `Hazard = 2`):**
+   - When a `Hazard = 2` milestone is **spec-locked (`Discovery <= 1`)** with exact file paths, pure-Java separation, and explicit JUnit 5 test fixtures verifying every invariant, `DeepSeek-1214` (`high–max`) executes it reliably at ~\$0.30–\$0.80 and **0% Google quota** — pair delivery with a clean diff-review pass before owner sign-off.
+   - Reserve `Gemini Neon` as first choice when `Hazard = 2` combines with **high discovery (`Discovery = 2`)** — e.g., probing undocumented mod JARs via `javap`, `Dist.CLIENT` mixin/classloading crashes, or subtle 20 TPS physics races without deterministic test oracles — where blind retries trigger expensive rescue spirals.
+3. **Gotcha Distillation Transfers Frontier Intelligence for Free:**
+   - Because Aurelia runs `01_spec` with `Gemini Neon` to lock `milestones/<id>/spec.md` and distills exact file paths, `map/` cards, and 3–6 non-obvious traps into the English handoff prompt, both `DeepSeek-1214` and `Helium` achieve near-frontier one-shot accuracy without paying `Neon`'s 2x rate to re-discover them.
 
-| Model & Effort | Typical Relative / Published Task Cost | Benchmark & Efficiency Notes |
+### Gemini Thinking-Level Cost Scaling
+
+| Model & Effort | Relative / Published Task Cost | Efficiency Notes |
 |---|---|---|
-| `Gemini Helium (Low)` | **~0.35x–0.5x** Helium High | Fast, low-bloat edits for mechanical or tiny specs (1–4 files). |
-| `Gemini Helium (Medium)` | **~0.7x–0.8x** Helium High | Internal live coding benchmarks show **20–30% lower cost** vs `Helium (High)` while remaining reliable on explicit specs. |
-| `Gemini Helium (High)` | **~$3.80** equivalent (~50% of Neon heavy run) | Default sweet spot for heavy well-specified milestones; finishes ~2x faster (~11 min vs 21.5 min) than heavy Neon runs while matching CWE-bench v2 (`70.5%` vs `70.7%`). |
-| `Gemini Helium (XHigh)` | High thinking budget on `$7.50/M` output | Hits AA Index **55**; useful for terminal/build-heavy tasks where single-model execution needs extra planning without paying `$15/M` Neon output. |
-| `Gemini 4 Neon (Low)` | **~$0.75 / task** | Strong architectural judgment with minimal thinking tokens; beats `Helium (High)` on subtle design decisions when file volume is small. |
-| `Gemini 4 Neon (Medium)` | **~$1.90 / task** (~2.5x Neon Low) | **Best frontier value tier** when a spec has real domain/API ambiguity and needs Neon intelligence without Neon High/XHigh burn. |
-| `Gemini 4 Neon (High)` | **~$3.74 / task** (~5.0x Neon Low) | Default for `01_spec` architecture/planning chats; expensive for full `02_deliver` code-generation loops unless risk is severe. |
-| `Gemini 4 Neon (XHigh)` | **~$6.44–$7.54 / task** (~8.5–10x Neon Low) | Diminishing returns for `02_deliver`. Never recommend by default for approved specs. |
+| `Gemini Helium (Low)` | ~0.35x–0.5x Helium High | Fast, low-bloat edits for tiny Antigravity-native tasks (1–4 files). |
+| `Gemini Helium (Medium)` | ~0.7x–0.8x Helium High | 20–30% cheaper than `Helium (High)`; strong default when staying inside Antigravity. |
+| `Gemini Helium (High)` | ~`$3.80` equiv. (~50% of heavy Neon) | Default Antigravity sweet spot for Score 5–6 specs and `Dist.CLIENT` / NeoForge wiring; matches Neon on CWE-bench v2 (`70.5%` vs `70.7%`). |
+| `Gemini Helium (XHigh)` | High thinking on `$7.50/M` output | Hits AA Index **55** / Coding Agent **50.1**; good for high-volume mechanical Score 7–8 tasks (`Discovery = 0`, `Hazard <= 1`). |
+| `Gemini 4 Neon (Medium)` | ~`$1.90` / task (~2.5x Neon Low) | **Best frontier value tier** for `Hazard = 2` specs with delicate 20 TPS physics/state machines or moderate discovery. |
+| `Gemini 4 Neon (High)` | ~`$3.74` / task (~5.0x Neon Low) | Default for `01_spec` planning chats and Score 9–10 high-risk execution. |
+| `Gemini 4 Neon (XHigh)` | ~`$6.44–$7.54` / task | Diminishing returns for `02_deliver`; never first choice. |
 
 ---
 
-## 3. Why Aurelia's Two-Stage Pipeline Changes the Math
+## 3. Execution Modes & Antigravity Slash Commands (Quota Lens)
 
-Aurelia already invests `Gemini Neon (High/Medium)` thinking during `01_spec` to explore the codebase, resolve architecture decisions, and lock `spec.md`.
-
-1. **The "Failed Retry Tax":** On Google AI Pro, the worst quota outcome is picking a model that is *too weak* for a complex milestone, burning 40 turns failing `./gradlew` or miswiring NeoForge 1.21.1 capabilities, and then re-running the whole milestone in a second chat. One failed `Helium (Low)` run + one `Neon (High)` rescue costs **more** than starting directly at `Helium (High)` or `Neon (Medium)`.
-2. **Gotcha Distillation Transfers Frontier Intelligence for Free:** When the `01_spec` chat writes exact file paths, `map/` cards, and the 3–6 non-obvious NeoForge/mod API gotchas directly into the English handoff prompt, `Gemini Helium (Medium/High)` achieves near-Neon one-shot accuracy without paying Neon's 2x per-token rate to re-discover those traps.
-
----
-
-## 4. Antigravity Execution Modes & Slash Commands (Quota Lens)
-
-| Mode / Command | How It Works | Benchmark / Quota Reality | When to Recommend in Aurelia |
+| Mode / Command | Applies To | Quota / Cost Reality | When to Recommend |
 |---|---|---|---|
-| **Single-model chat** *(Default)* | One model + fixed thinking level across the whole delivery chat. | **Highest cache efficiency** (95% cached input discount) and zero handoff overhead. | **Default for 80%+ of milestones** when `spec.md` is crisp and gotchas are pre-distilled. |
-| **`Orchestrator (Neon)`** | Dynamic bidirectional pairing: `Neon` plans and repairs on friction; `Helium`/`Hydrogen` runs edits & tests. | Google Terminal-Bench data: **near-frontier success with ~24% less quota and ~19% faster completion** than standalone frontier models. However, adds an upfront planner pass + cross-model cache overhead compared to standalone `Helium`. | Recommend for **Score 7–8** milestones that have **both** large file footprint (13+ files) **and** genuine runtime/API discovery risk (e.g., probing undocumented NeoForge 1.21.1 mod JARs) where single-model `Helium` risks getting stuck. Do **not** use for crisp small/medium specs (planning is already done in `spec.md`). |
-| **`Orchestrator (Carbon)`** | `Carbon` planner + fast executor. | Higher quota weight than `Orchestrator (Neon)`. | Only if escalating after `Orchestrator (Neon)` or `Neon (High)` fails on an extreme cross-cutting bug. |
-| **`/goal`** | Keeps the agent working autonomously until verification passes without pausing for minor check-ins. | Low extra overhead *if* `spec.md` has exact verification commands; dangerous on vague prompts. | Optional add-on for **Score 5–8** milestones with multi-step `./gradlew test build` + `./gradlew runServer` verification when the owner wants hands-off delivery. |
-| **`/boost`** | Triggers multi-agent delegation (`DeepCoder` / `DeepInvestigator`) with independent verification rounds. | **2x–4x quota multiplier** due to subagent context duplication and extra verification passes. | **Never for routine `02_deliver` runs.** Recommend **only** for brutal root-cause investigations (race conditions, `Dist.CLIENT` rendering crashes, opaque mixin/classloading failures, or stubborn multi-mod bugs). |
-| **`/compact`** | Compresses conversation history while retaining code anchors and root causes. | Directly **saves quota** on long chats by pruning stale Gradle logs and dead-end traces. | Recommend as a mid-chat hygiene tip whenever a delivery chat runs long (20+ turns or large server logs). |
-| **`/swarm`** / Parallel Chats | Multiple parallel workers with isolated workspaces (or separate user chats). | Multiplies concurrent quota burn; causes merge conflicts if shared Aurelia hubs overlap. | Recommend **only** in batch handoffs when 2+ split milestones touch **strictly disjoint files** (no shared edits to `AdapterRegistry`, `AureliaMod`, `BridgeState`, `BrainBridgeServer`, `build.gradle`, `neoforge.mods.toml`, or `aurelia-openapi.yaml`). Otherwise mark batches **Sequential**. |
-| **`/teamwork`** | Multi-day milestone team with scoping interview. | Heavy multi-agent overhead; redundant with Aurelia's lightweight ICM 2-stage pipeline. | **Do not recommend** on Google AI Pro for Aurelia milestones. |
+| **External CLI/IDE single session** | `DeepSeek-V4.1-Flash-1214` | **0% Google quota**, ~`$0.15–$0.80`/task; benefits strongly from parallel tool calling. | Default for Score 0–6 and spec-locked Score 7–8 pure-Java/server milestones (`Discovery <= 1` with objective JUnit fixtures + post-run diff review on `Hazard = 2`). |
+| **Antigravity single-model chat** | `Helium` / `Neon` | **Highest cache efficiency** (95% cached input discount), zero planner/switching overhead. | **Default for 100% of Antigravity post-spec handoffs.** |
+| **`/compact`** | Antigravity | **Net quota savings** — trims stale Gradle / `runServer` logs while keeping code anchors. | Actively recommend whenever a delivery chat runs past ~15–20 turns or accumulates large logs. |
+| **`Orchestrator (Neon)`** | Antigravity (`Neon` planner + fast executor) | Saves ~24% *only* vs standalone frontier on cold unspec'd tasks. In a **post-spec handoff**, it **wastes quota**: Neon re-plans an already-locked `spec.md`, and back-and-forth model switches break prompt caching (spiking uncached input tokens up to ~3–4x). | **Do not recommend for post-spec handoffs.** Only useful if intentionally starting a large 15–20+ file task *cold without running `01_spec` first*. |
+| **`/goal`** | Antigravity | **High burn risk** — autonomous loop with **no built-in iteration cap**; a broken Gradle/mod-env check can drain a 5-hour Pro window unattended. | **Do not recommend by default.** Only if the user explicitly wants hands-off/overnight execution *and* the prompt specifies an explicit retry cap. |
+| **`/boost`** | Antigravity | **Very high burn (2x–4x multiplier)** due to multi-agent implementation + verification/challenger loops. | **Never for routine `02_deliver` runs.** Escalation only after single-model `Neon (High)` stalls on an opaque root-cause bug (20 TPS races, `Dist.CLIENT` crashes, opaque mod internals). |
+| **`/teamwork` & `/swarm`** | Antigravity | **Extreme quota burn** — multi-agent context duplication across concurrent workers/critics; conflicts with Aurelia's lightweight ICM pipeline. | **Do not recommend** on Google AI Pro; split into small handoff milestones instead. |
+| **`/plan` & `/grill-me`** | Antigravity | Useful *before* handoff to eliminate ambiguity and avoid the Failed Retry Tax. | **Never in execution handoffs** — `spec.md` is already locked. |
 
 ---
 
-## 5. Historical Aurelia Calibration Examples
+## 4. Aurelia Calibration Examples
 
-Reference mapping of past Aurelia milestones (`m00`–`m11`) against the 5-dimension rubric (0–10 scale) used in `SKILL.md`:
+Reference mapping of concrete Aurelia milestones (`m00`–`m30`) against the 5-dimension rubric (0–10 scale) in `SKILL.md`:
 
-| Example Milestone / Task | Footprint | Hazard | Discovery | Verify | Rework | Total | Optimal Recommendation |
+| Example Aurelia Milestone / Task | F | H | D | V | R | Total | Optimal Recommendation |
 |---|---|---|---|---|---|---|---|
-| Small bugfix / OpenAPI / doc or pure-Java helper (1–4 files) | 0 | 0 | 0 | 0 | 0 | **0** | `Gemini Helium (Low)` (single chat) |
-| Focused single-subsystem feature with offline JUnit + simple wiring | 1 | 1 | 0 | 1 | 0 | **3** | `Gemini Helium (Medium)` (single chat) |
-| `m07-wave1-infra-adapters` (4 `ModList`-guarded adapters + `TeleportProvider` + live mod JAR smoke tests) | 2 | 1 | 1 | 2 | 1 | **7** *(or 6 if mod APIs pre-verified)* | `Gemini Helium (High)` (if mod APIs verified) or `Orchestrator (Neon)` (if probing live mod JARs) |
-| `m11-blueprint-schematics-builder` (20+ files, binary NBT/Litematica/Sponge parsers, `Dist.CLIENT` 3D Ghost Preview, 20 TPS Survival builder + checkpoints) | 2 | 2 | 1 | 2 | 2 | **9** *(or 8 with hyper-crisp spec)* | `Orchestrator (Neon)` or `Gemini Neon (High)` + `/compact` mid-run |
-| Phase 5 Wave 2 single adapter milestone (e.g., 1–2 magic/tech adapters with clear pattern) | 1 | 1–2 | 1 | 1–2 | 1 | **5–6** | `Gemini Helium (High)` (or `Gemini Neon (Medium)` if undocumented mod internals) |
+| Isolated doc/OpenAPI fix or pure-Java helper + JUnit test (1–4 files) | 0 | 0 | 0 | 0 | 0 | **0** | **`DeepSeek-V4.1-Flash-1214`** (`low–medium`) *(alt: `Helium Low`)* |
+| Focused single-subsystem action or QoL feature with offline JUnit + simple wiring | 1 | 1 | 0 | 1 | 0 | **3** | **`DeepSeek-V4.1-Flash-1214`** (`medium–high`) *(alt: `Helium Medium`)* |
+| Wave 2 single adapter milestone (1–2 tech/magic adapters with established pattern) | 1 | 1 | 1 | 1 | 1 | **5** | **`DeepSeek-V4.1-Flash-1214`** (`high`) **or** **`Gemini Helium (High)`** |
+| `m25` 3D Block-Model Ghost Preview + HUD Inspector + Jade compat (`Dist.CLIENT` rendering) | 1 | 2 | 1 | 2 | 2 | **8** | **`Gemini Neon (Medium)`** *(Antigravity single-model; `Dist.CLIENT` rendering craft)* |
+| `m29` On-demand multiblock/spatial scanner + Lua `host.*` catalog & explicit place errors (spec locked with JUnit fixtures) | 1 | 1 | 1 | 2 | 1 | **6** | **`DeepSeek-V4.1-Flash-1214`** (`high–max`) *(alt: `Gemini Helium High`)* |
+| `m30` Smart Survival Builder, decoupled A* scaffolding, 3D cavity planner, batch restock & anti-trap (spec locked with 6 JUnit fixture suites) | 2 | 2 | 1 | 2 | 1 | **8** | **`DeepSeek-V4.1-Flash-1214`** (`max` + separate diff review) **or** **`Gemini Neon (Medium)`** *(Antigravity single-model + `/compact`)* |
+| `m11` Blueprint & Schematics Engine (20+ files, binary `.nbt`/`.litematic`/`.schem` parsers, `Dist.CLIENT` Ghost Preview, survival builder + checkpoints) | 2 | 2 | 2 | 2 | 2 | **10** | **Split into smaller milestones first**; if run together, **`Gemini Neon (High)`** single-model + `/compact` |
