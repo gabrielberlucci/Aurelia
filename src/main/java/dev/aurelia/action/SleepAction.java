@@ -86,7 +86,7 @@ public final class SleepAction implements CompanionAction {
             ticksSlept++;
             if (!companion.isSleeping()) {
                 coopHandler.markExplicitSleep(false);
-                coopHandler.setStatus(companion.getUUID(), CompanionCoopHandler.STATUS_IDLE, 0);
+                coopHandler.clearActionStatus();
                 Map<String, Object> details = new LinkedHashMap<>();
                 details.put("status", "awake");
                 details.put("sleeping", false);
@@ -220,7 +220,7 @@ public final class SleepAction implements CompanionAction {
         }
 
         coopHandler.markExplicitSleep(true);
-        coopHandler.setStatus(companion.getUUID(), CompanionCoopHandler.STATUS_SLEEPING, 0);
+        coopHandler.setActionStatus(CompanionCoopHandler.STATUS_SLEEPING);
         this.spawnPointUpdated = resolvedBedHead.equals(companion.getRespawnPosition())
                 && companion.getRespawnDimension().equals(level.dimension());
 

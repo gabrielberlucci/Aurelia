@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BrainBridgeServerTest {
@@ -3049,5 +3050,130 @@ class BrainBridgeServerTest {
         );
         assertEquals(200, approvals.statusCode());
         assertTrue(JsonParser.parseString(approvals.body()).getAsJsonObject().get("ok").getAsBoolean());
+    }
+
+    @Test
+    void m31StatusEndpointAndActivityTransitionsWork() throws Exception {
+        HttpResponse<String> unauthorized = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/status"))
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"status\":\"building\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(401, unauthorized.statusCode());
+
+        HttpResponse<String> missingStatus = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/status"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, missingStatus.statusCode());
+
+        String tooLong = "x".repeat(65);
+        HttpResponse<String> tooLongResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/status"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"status\":\"" + tooLong + "\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, tooLongResp.statusCode());
+
+        HttpResponse<String> offline = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/status"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"status\":\"building\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(409, offline.statusCode());
+        assertEquals("companion_offline", JsonParser.parseString(offline.body()).getAsJsonObject().get("code").getAsString());
+
+        state.setCompanionOnline(true);
+
+        HttpResponse<String> set = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/status"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"status\":\"building\",\"ttl_seconds\":999,\"clear_on_wait\":false}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, set.statusCode());
+        JsonObject setJson = JsonParser.parseString(set.body()).getAsJsonObject();
+        assertTrue(setJson.get("ok").getAsBoolean());
+        assertEquals("building", setJson.get("status").getAsString());
+        assertEquals("building", setJson.get("explicit_status").getAsString());
+        assertEquals(120, setJson.get("ttl_seconds").getAsInt());
+        assertFalse(setJson.get("clear_on_wait").getAsBoolean());
+
+        HttpResponse<String> emptyWait = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/events/wait?since_id=0&timeout=1"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, emptyWait.statusCode());
+        assertEquals("building", state.brainActivityTracker().explicitStatus());
+
+        HttpResponse<String> scan = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/world/scan"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"radius\":8}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, scan.statusCode());
+        assertEquals("scanning...", state.brainActivityTracker().snapshot().inferredStatus());
+
+        HttpResponse<String> clear = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/status"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"clear\":true}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, clear.statusCode());
+        JsonObject clearJson = JsonParser.parseString(clear.body()).getAsJsonObject();
+        assertTrue(clearJson.get("explicit_status").isJsonNull());
+        assertEquals("scanning...", clearJson.get("status").getAsString());
+
+        HttpResponse<String> idleClear = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/status"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"status\":\"idle\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, idleClear.statusCode());
+        assertTrue(JsonParser.parseString(idleClear.body()).getAsJsonObject().get("explicit_status").isJsonNull());
+
+        eventQueue.publish("player_chat", Map.of("player", "Alice", "message", "hi"));
+        HttpResponse<String> wakeWait = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/events/wait?since_id=0&timeout=1"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, wakeWait.statusCode());
+        assertEquals("thinking...", state.brainActivityTracker().snapshot().inferredStatus());
+
+        HttpResponse<String> parkedWait = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/events/wait?since_id=999999&timeout=1"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, parkedWait.statusCode());
+        assertNull(state.brainActivityTracker().snapshot().inferredStatus());
+
+        String openApi = Files.readString(Path.of("src/main/resources/openapi/aurelia-openapi.yaml"));
+        assertTrue(openApi.contains("operationId: updateCompanionStatus"));
+        assertTrue(openApi.contains("StatusUpdateResponse:"));
+        assertTrue(openApi.contains("player_item_transfer"));
     }
 }

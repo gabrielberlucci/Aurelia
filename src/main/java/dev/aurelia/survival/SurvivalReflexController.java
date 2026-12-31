@@ -319,7 +319,7 @@ public final class SurvivalReflexController {
                 activeRetreating = false;
                 boolean resumed = !combatActive && actionRunner.resumeAfterSurvival(companion);
                 if (!resumed && actionRunner.activeAction() == null && !combatActive && !companion.isSleeping()) {
-                    coopHandler.setStatus(companion.getUUID(), CompanionCoopHandler.STATUS_IDLE, 0);
+                    coopHandler.clearSurvivalStatus();
                 }
             }
             return ReflexTickResult.inactive();
@@ -337,7 +337,7 @@ public final class SurvivalReflexController {
         activeRetreating = decision.retreating();
         if (!decision.hudStatus().isEmpty() && !decision.hudStatus().equals(activeHudStatus)) {
             activeHudStatus = decision.hudStatus();
-            coopHandler.setStatus(companion.getUUID(), activeHudStatus, 0);
+            coopHandler.setSurvivalStatus(activeHudStatus);
         }
 
         // Simultaneous side actions: Totem equip & emergency potions

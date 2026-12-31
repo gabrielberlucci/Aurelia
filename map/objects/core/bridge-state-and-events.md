@@ -1,11 +1,11 @@
 ---
 type: object
 title: BridgeState and EventQueue
-description: Pure-Java shared runtime state, WorldOperations contract, and long-poll event ring buffer
+description: Pure-Java shared runtime state, BrainActivityTracker, WorldOperations contract, and long-poll event ring buffer
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-28 (commit 4d2cd7a on main)
+verified: 2026-12-31 (commit 4a01473 on main)
 entity: src/main/java/dev/aurelia/bridge/BridgeState.java
 ---
 
@@ -19,22 +19,22 @@ Keeping `BridgeState` and `EventQueue` free of Minecraft classes allows `BrainBr
 
 ## Shape
 
-- `BridgeState` holds atomic flags/refs: `autonomyMode` (`off`/`assist`/`partner`), `serverRunning`, `companionOnline`, `worldPaused`, `trustedMode`, `bindAddress`, `activeActionSummary`, `latestOpportunitySnapshot` (containing `OpportunityItem` entries), and `snapshotUnread` (`BridgeState.java:20-185`). Switching away from `partner` clears cached snapshots; toggling `trustedMode` re-applies `OpportunityPolicy` live.
+- `BridgeState` holds atomic flags/refs: `autonomyMode` (`off`/`assist`/`partner`), `serverRunning`, `companionOnline`, `worldPaused`, `trustedMode`, `bindAddress`, `activeActionSummary`, `latestOpportunitySnapshot` (containing `OpportunityItem` entries), `snapshotUnread`, and the pure-Java `BrainActivityTracker` (`brainActivityTracker()`) used for inferred/explicit HUD status (`BridgeState.java:20-190`). Switching away from `partner` clears cached snapshots; toggling `trustedMode` re-applies `OpportunityPolicy` live.
 - Declares all request/result DTO records (including `CommandActionRequest`, `BlockInspectRequest`, `BlockApiInspectRequest`, `BlockApiInvokeRequest`, `ContainerClickButtonRequest`, `hitOffset` on `InteractActionRequest`, `/knowledge/*`, `QuestClaimRequest`, `SkillSaveRequest`, `SkillListRequest`, `SkillRunRequest`, `BuildBlueprintCreateRequest`, `BuildSchematicUploadRequest`, `BuildBomRequest`, `BuildPreviewRequest`, `BuildExecuteRequest`, `VisionCaptureRequest`, and `skill_state` mutations) and the `WorldOperations` interface (including `commandAction`, `listCommands`, `inspectBlock`, `inspectBlockApi`, `invokeBlockApi`, `listModApiApprovals`, `clickContainerButton`, `/quests/*`, `/skills/*`, `/build/*`, async `CompletableFuture` `requestPlayerViewCapture`, and `buildOpportunitySnapshot`).
-- `EventQueue` maintains a bounded FIFO ring buffer (`DEFAULT_CAPACITY = 500`) with monotonic `nextEventId` and `ReentrantLock`/`Condition` wake-up for `waitForEvents(sinceId, timeout)` (`EventQueue.java:20-90`), carrying compact metadata events such as `player_view_shared` (no raw base64 payloads).
+- `EventQueue` maintains a bounded FIFO ring buffer (`DEFAULT_CAPACITY = 500`) with monotonic `nextEventId` and `ReentrantLock`/`Condition` wake-up for `waitForEvents(sinceId, timeout)` (`EventQueue.java:20-90`), carrying compact metadata events such as `player_view_shared` (no raw base64 payloads) and `player_item_transfer` (real-player `drop` and `inventory_ui` item handoffs).
 
 Citations: `src/main/java/dev/aurelia/bridge/BridgeState.java:18-175`, `src/main/java/dev/aurelia/bridge/EventQueue.java:18-126`
 
 ## Connected to
 
-- **owns:** `EventQueue` (injected into `BridgeState`), `WorldOperations` contract and bridge DTOs
+- **owns:** `EventQueue` (injected into `BridgeState`), `BrainActivityTracker`, `WorldOperations` contract and bridge DTOs
 - **owned-by:** [AureliaMod](aurelia-mod.md)
 - **joins:** [BrainBridgeServer](brain-bridge-server.md), [Config and Commands](config-and-commands.md), [CompanionSessionManager](../companion/session-manager.md), [SafetyGuard](../engine/safety-guard.md)
 - **looks-like-but-is-not:** [WorldMemoryStore](../storage-memory/world-memory-store.md) (disk-persisted world memory; `BridgeState` is ephemeral runtime state)
 
 ## If you change this
 
-- **Hits:** `AureliaMod.MinecraftWorldOperations`, `BrainBridgeServer`, `AureliaCommands`, `CompanionSessionManager`, and `BrainBridgeServerTest` / `EventQueueTest`.
+- **Hits:** `AureliaMod.MinecraftWorldOperations`, `BrainBridgeServer`, `BrainActivityTracker`, `AureliaCommands`, `CompanionSessionManager`, `CompanionCoopHandler`, and `BrainBridgeServerTest` / `EventQueueTest`.
 - **Does not hit:** On-disk persistence (`muse_identity.json`, `aurelia_world_memory.json`, or player `.dat` files).
 
 ## Surfaces

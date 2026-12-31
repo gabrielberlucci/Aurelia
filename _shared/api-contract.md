@@ -7,7 +7,7 @@ status: active
 
 # REST & OpenAPI Contract - Muse ↔ Minecraft bridge surface
 
-HTTP server embedded in the mod listening on `127.0.0.1:<port>`, exposed at a fixed HTTPS URL via **Tailscale Serve** (tailnet-only, or **Tailscale Funnel** if reaching from outside the tailnet) and authenticated with `X-Muse-Api-Key`. All world mutations dispatch onto `server.execute(...)` via `CompletableFuture`. Canonical OpenAPI 3.1.0 schema: `src/main/resources/openapi/aurelia-openapi.yaml` (version `1.12.0`, 66 HTTP paths / 67 routes).
+HTTP server embedded in the mod listening on `127.0.0.1:<port>`, exposed at a fixed HTTPS URL via **Tailscale Serve** (tailnet-only, or **Tailscale Funnel** if reaching from outside the tailnet) and authenticated with `X-Muse-Api-Key`. All world mutations dispatch onto `server.execute(...)` via `CompletableFuture`. Canonical OpenAPI 3.1.0 schema: `src/main/resources/openapi/aurelia-openapi.yaml` (version `1.14.0`, 67 HTTP paths / 68 routes).
 
 See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md](subsystems-core.md) for event loop and autonomy rules.
 
@@ -22,8 +22,9 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `PATCH /identity` (username, PNG/URL/Mojang skin, `slim`/`classic`)
   * `PATCH /autonomy`
 * **Events & Chat:**
-  * `GET /events/wait` (long-polling, 20–25s timeout; includes `opportunity_snapshot` when idle in `partner` mode)
-  * `POST /chat/send`
+  * `GET /events/wait` (long-polling, 20–25s timeout; includes `opportunity_snapshot` when idle in `partner` mode and `player_item_transfer` events for real-player `drop` and `inventory_ui` item handoffs)
+  * `POST /chat/send` (optional `status` routes into the explicit status slot with 60s TTL and `clear_on_wait: true`)
+  * `POST /status` (explicit HUD/overhead status label up to 64 chars with optional `ttl_seconds` 1..120 default 60 and `clear_on_wait` default true, or `clear: true` / `status: "idle"`; 409 `companion_offline` when offline)
   * `POST /safety/request_confirmation`
 * **Perception & Vision:**
   * `GET /world/state` (remains lean: no spatial dumps or multiblock lists)

@@ -51,7 +51,10 @@ info:
     and Phase 5 (m29) on-demand multiblock/machine/cable scan grouping (POST /world/scan
     include_multiblocks), compact on-demand surroundings summary (POST /world/spatial_summary),
     explicit structured place_block/mine/interact failures with host_failures surfacing, and
-    28 documented host.* bindings served by GET /skills/host_api.
+    28 documented host.* bindings served by GET /skills/host_api, and Phase 5 (m31) hybrid
+    BrainBridge activity tracking, POST /status explicit status labels, animated category-colored
+    HUD/overhead status, and automatic debounced player_item_transfer perception for real-player
+    Q drops and inventory UI exchanges.
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -236,7 +239,7 @@ paths:
         safety_confirmation_requested, safety_confirmation_resolved, action_started, action_stuck,
         action_completed, action_failed, action_cancelled, survival_alert, survival_ate, survival_retreat,
         combat_engaged, combat_resolved, spell_cast, teleport_executed, container_inspected, container_transferred,
-        quest_reward_claimed, player_view_shared, and opportunity_snapshot.
+        quest_reward_claimed, player_view_shared, player_item_transfer, and opportunity_snapshot.
       parameters:
         - name: since_id
           in: query
@@ -281,6 +284,8 @@ paths:
       description: >
         Broadcasts an in-game chat message and clears any active social-interruption pause early.
         When `sender` is omitted, defaults to Muse's active username while online (or "Aurelia" when offline).
+        When `status` is provided, it is stored in the explicit status slot (60s TTL, clear_on_wait true)
+        and overrides the automatic brain activity label until cleared or expired.
       requestBody:
         required: true
         content:
@@ -309,6 +314,50 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /status:
+    post:
+      operationId: updateCompanionStatus
+      summary: Set or clear Muse's explicit HUD/overhead status label
+      description: >
+        Sets an explicit status label (up to 64 characters) with optional TTL and clear_on_wait,
+        or clears back to automatic status (`clear: true` or `status: "idle"`). Returns 409
+        companion_offline when the companion is offline.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  maxLength: 64
+                ttl_seconds:
+                  type: integer
+                  minimum: 1
+                  maximum: 120
+                  default: 60
+                clear_on_wait:
+                  type: boolean
+                  default: true
+                clear:
+                  type: boolean
+                  default: false
+      responses:
+        "200":
+          description: Explicit status updated or cleared.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusUpdateResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /autonomy:
@@ -3139,6 +3188,25 @@ components:
         event_id:
           type: integer
           format: int64
+    StatusUpdateResponse:
+      type: object
+      required:
+        - ok
+        - status
+        - explicit_status
+        - ttl_seconds
+        - clear_on_wait
+      properties:
+        ok:
+          type: boolean
+        status:
+          type: string
+        explicit_status:
+          type: ["string", "null"]
+        ttl_seconds:
+          type: integer
+        clear_on_wait:
+          type: boolean
     AutonomyResponse:
       type: object
       required:

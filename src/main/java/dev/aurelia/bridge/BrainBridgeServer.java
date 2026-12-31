@@ -192,6 +192,8 @@ public final class BrainBridgeServer implements AutoCloseable {
                 return;
             }
 
+            state.brainActivityTracker().onHttpActivity(path);
+
             switch (path) {
                 case "/openapi.yaml" -> {
                     if (!"GET".equals(method)) {
@@ -229,6 +231,13 @@ public final class BrainBridgeServer implements AutoCloseable {
                         return;
                     }
                     handleChatSend(exchange);
+                }
+                case "/status" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleStatus(exchange);
                 }
                 case "/identity" -> {
                     if (!"PATCH".equals(method)) {
@@ -690,6 +699,9 @@ public final class BrainBridgeServer implements AutoCloseable {
 
     private void handleSessionJoin(HttpExchange exchange) throws IOException {
         BridgeState.SessionJoinResult result = executeOnServer(worldOperations::joinCompanion);
+        if (!result.alreadyOnline()) {
+            state.brainActivityTracker().onSessionJoin();
+        }
 
         Map<String, Object> position = new LinkedHashMap<>();
         position.put("x", result.x());
@@ -714,6 +726,9 @@ public final class BrainBridgeServer implements AutoCloseable {
 
     private void handleSessionLeave(HttpExchange exchange) throws IOException {
         BridgeState.SessionLeaveResult result = executeOnServer(worldOperations::leaveCompanion);
+        if (!result.alreadyOffline()) {
+            state.brainActivityTracker().onSessionLeave();
+        }
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", true);
@@ -741,38 +756,47 @@ public final class BrainBridgeServer implements AutoCloseable {
         }
         boolean includeSnapshot = "true".equalsIgnoreCase(query.get("include_snapshot"));
 
-        EventQueue.WaitResult result = state.eventQueue().waitForEvents(sinceId, Duration.ofSeconds(timeoutSeconds));
+        BrainActivityTracker tracker = state.brainActivityTracker();
+        tracker.onWaitEntered();
+        boolean hadWork = false;
+        try {
+            EventQueue.WaitResult result = state.eventQueue().waitForEvents(sinceId, Duration.ofSeconds(timeoutSeconds));
 
-        Map<String, Object> snapshotMap = null;
-        if (state.autonomyMode() == BridgeState.AutonomyMode.PARTNER && state.isCompanionOnline()) {
-            boolean sawSnapshotEvent = result.events().stream().anyMatch(e -> "opportunity_snapshot".equals(e.type()));
-            if (includeSnapshot && state.isServerRunning() && worldOperations != null) {
-                snapshotMap = executeOnServer(worldOperations::buildOpportunitySnapshot);
-            } else if (sawSnapshotEvent || state.hasUnreadOpportunitySnapshot()) {
-                var consumed = state.consumeUnreadOpportunitySnapshot();
-                if (consumed != null) {
-                    snapshotMap = consumed.toResponseMap();
-                } else {
+            Map<String, Object> snapshotMap = null;
+            if (state.autonomyMode() == BridgeState.AutonomyMode.PARTNER && state.isCompanionOnline()) {
+                boolean sawSnapshotEvent = result.events().stream().anyMatch(e -> "opportunity_snapshot".equals(e.type()));
+                if (includeSnapshot && state.isServerRunning() && worldOperations != null) {
+                    snapshotMap = executeOnServer(worldOperations::buildOpportunitySnapshot);
+                } else if (sawSnapshotEvent || state.hasUnreadOpportunitySnapshot()) {
+                    var consumed = state.consumeUnreadOpportunitySnapshot();
+                    if (consumed != null) {
+                        snapshotMap = consumed.toResponseMap();
+                    } else {
+                        var peeked = state.peekOpportunitySnapshot();
+                        if (peeked != null) {
+                            snapshotMap = peeked.toResponseMap();
+                        }
+                    }
+                } else if (includeSnapshot) {
                     var peeked = state.peekOpportunitySnapshot();
                     if (peeked != null) {
                         snapshotMap = peeked.toResponseMap();
                     }
                 }
-            } else if (includeSnapshot) {
-                var peeked = state.peekOpportunitySnapshot();
-                if (peeked != null) {
-                    snapshotMap = peeked.toResponseMap();
-                }
             }
-        }
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("events", result.events());
-        body.put("last_id", result.lastId());
-        body.put("timed_out", result.timedOut());
-        body.put("world_paused", state.isWorldPaused());
-        body.put("opportunity_snapshot", snapshotMap);
-        sendJson(exchange, 200, body);
+            hadWork = !result.events().isEmpty() || snapshotMap != null;
+
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("events", result.events());
+            body.put("last_id", result.lastId());
+            body.put("timed_out", result.timedOut());
+            body.put("world_paused", state.isWorldPaused());
+            body.put("opportunity_snapshot", snapshotMap);
+            sendJson(exchange, 200, body);
+        } finally {
+            tracker.onWaitExited(hadWork);
+        }
     }
 
     private void handleChatSend(HttpExchange exchange) throws IOException {
@@ -792,6 +816,14 @@ public final class BrainBridgeServer implements AutoCloseable {
         if (optionalStatus != null && optionalStatus.length() > 64) {
             throw new BadRequestException("status must be at most 64 characters");
         }
+        if (optionalStatus != null) {
+            BrainActivityTracker tracker = state.brainActivityTracker();
+            if ("idle".equalsIgnoreCase(optionalStatus)) {
+                tracker.clearExplicitStatus();
+            } else {
+                tracker.setExplicitStatus(optionalStatus, 60, true);
+            }
+        }
 
         String resolvedSender = executeOnServer(() -> worldOperations.broadcastChat(requestedSender, message, optionalStatus));
 
@@ -805,6 +837,42 @@ public final class BrainBridgeServer implements AutoCloseable {
         body.put("sender", resolvedSender);
         body.put("message", message);
         body.put("event_id", event.id());
+        sendJson(exchange, 200, body);
+    }
+
+    private void handleStatus(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        boolean clear = getOptionalBoolean(json, "clear").orElse(false);
+        String rawStatus = getOptionalString(json, "status")
+                .map(String::trim)
+                .orElse(null);
+        if (rawStatus != null && rawStatus.isEmpty()) {
+            rawStatus = null;
+        }
+        if (rawStatus != null && rawStatus.length() > 64) {
+            throw new BadRequestException("status must be at most 64 characters");
+        }
+        if (!clear && rawStatus == null) {
+            throw new BadRequestException("status is required unless clear is true");
+        }
+        int ttlSeconds = Math.clamp(getOptionalInt(json, "ttl_seconds").orElse(60), 1, 120);
+        boolean clearOnWait = getOptionalBoolean(json, "clear_on_wait").orElse(true);
+        if (!state.isCompanionOnline()) {
+            throw new ConflictException("companion_offline", "Companion is offline");
+        }
+        BrainActivityTracker tracker = state.brainActivityTracker();
+        boolean shouldClear = clear || (rawStatus != null && "idle".equalsIgnoreCase(rawStatus));
+        if (shouldClear) {
+            tracker.clearExplicitStatus();
+        } else {
+            tracker.setExplicitStatus(rawStatus, ttlSeconds, clearOnWait);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("status", tracker.effectiveStatus());
+        body.put("explicit_status", tracker.explicitStatus());
+        body.put("ttl_seconds", ttlSeconds);
+        body.put("clear_on_wait", clearOnWait);
         sendJson(exchange, 200, body);
     }
 

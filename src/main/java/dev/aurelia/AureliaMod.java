@@ -28,8 +28,10 @@ import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.ServerChatEvent;
+import net.neoforged.neoforge.event.entity.item.ItemTossEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
@@ -86,6 +88,8 @@ public final class AureliaMod {
         NeoForge.EVENT_BUS.addListener(this::onPlayerLoggedIn);
         NeoForge.EVENT_BUS.addListener(this::onPlayerLoggedOut);
         NeoForge.EVENT_BUS.addListener(this::onEntityInteract);
+        NeoForge.EVENT_BUS.addListener(this::onItemToss);
+        NeoForge.EVENT_BUS.addListener(this::onItemPickupPost);
         NeoForge.EVENT_BUS.addListener(this::onLivingDamagePost);
         NeoForge.EVENT_BUS.addListener(this::onLivingDeath);
         NeoForge.EVENT_BUS.addListener(this::onBlockPlaced);
@@ -314,6 +318,22 @@ public final class AureliaMod {
     private void onEntityInteract(PlayerInteractEvent.EntityInteract event) {
         if (sessionManager != null) {
             sessionManager.onEntityInteract(event);
+        }
+    }
+
+    /**
+     * Marks the real player thrower on tossed items so handoff perception still resolves the giver
+     * when {@code Player#drop(ItemStack, boolean)} passes {@code dropAround=false} as {@code traceItem}.
+     */
+    private void onItemToss(ItemTossEvent event) {
+        if (event.getPlayer() instanceof ServerPlayer player && !(player instanceof SyntheticPlayer)) {
+            event.getEntity().setThrower(player);
+        }
+    }
+
+    private void onItemPickupPost(ItemEntityPickupEvent.Post event) {
+        if (sessionManager != null) {
+            sessionManager.onItemPickupPost(event);
         }
     }
 

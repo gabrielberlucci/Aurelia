@@ -26,6 +26,7 @@ public final class BridgeState {
 
     private final String modVersion;
     private final EventQueue eventQueue;
+    private final BrainActivityTracker brainActivityTracker = new BrainActivityTracker();
     private final AtomicReference<AutonomyMode> autonomyMode;
     private final AtomicBoolean serverRunning = new AtomicBoolean(false);
     private final AtomicBoolean companionOnline = new AtomicBoolean(false);
@@ -49,6 +50,10 @@ public final class BridgeState {
 
     public EventQueue eventQueue() {
         return eventQueue;
+    }
+
+    public BrainActivityTracker brainActivityTracker() {
+        return brainActivityTracker;
     }
 
     public AutonomyMode autonomyMode() {

@@ -112,7 +112,7 @@ public final class ActionRunner {
         this.socialSpeaker = null;
         this.lastSyncedStatus = action.statusLabel();
 
-        coopHandler.setStatus(companion.getUUID(), action.statusLabel(), 0);
+        coopHandler.setActionStatus(action.statusLabel());
         bridgeState.setActiveActionSummary(buildActionSummary(
                 action.id(), action.type(), action.statusLabel(), activeActionElapsedTicks,
                 false, false, null, safeSummary(action), Map.of()
@@ -201,6 +201,7 @@ public final class ActionRunner {
         this.socialPauseTicksRemaining = 0;
         this.socialSpeaker = null;
         this.lastSyncedStatus = CompanionCoopHandler.STATUS_IDLE;
+        coopHandler.clearActionStatus();
 
         CompanionAction.ActionContext ctx = new CompanionAction.ActionContext(
                 companion, server, safetyGuard, locomotion, flightHierarchy
@@ -255,7 +256,7 @@ public final class ActionRunner {
         CompanionAction.ActionContext ctx = new CompanionAction.ActionContext(
                 companion, server, safetyGuard, locomotion, flightHierarchy
         );
-        coopHandler.setStatus(companion.getUUID(), action.statusLabel(), 0);
+        coopHandler.setActionStatus(action.statusLabel());
         bridgeState.setActiveActionSummary(buildActionSummary(
                 action.id(), action.type(), action.statusLabel(), activeActionElapsedTicks,
                 false, false, null, safeSummary(action), safeProgress(action, ctx)
@@ -324,7 +325,7 @@ public final class ActionRunner {
             }
             if (socialPauseTicksRemaining == 0) {
                 socialSpeaker = null;
-                coopHandler.setStatus(companion.getUUID(), action.statusLabel(), 0);
+                coopHandler.setActionStatus(action.statusLabel());
             }
             CompanionAction.ActionContext pauseCtx = new CompanionAction.ActionContext(
                     companion, server, safetyGuard, locomotion, flightHierarchy
@@ -362,7 +363,7 @@ public final class ActionRunner {
                 String label = action.statusLabel();
                 if (!label.equals(lastSyncedStatus)) {
                     lastSyncedStatus = label;
-                    coopHandler.setStatus(companion.getUUID(), label, 0);
+                    coopHandler.setActionStatus(label);
                 }
                 bridgeState.setActiveActionSummary(buildActionSummary(
                         action.id(), action.type(), label, activeActionElapsedTicks,
@@ -422,7 +423,7 @@ public final class ActionRunner {
         this.lastSyncedStatus = CompanionCoopHandler.STATUS_IDLE;
         locomotion.stop(companion);
         bridgeState.setActiveActionSummary(null);
-        coopHandler.setStatus(companion.getUUID(), CompanionCoopHandler.STATUS_IDLE, 0);
+        coopHandler.clearActionStatus();
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("action_id", action.id());
@@ -463,7 +464,7 @@ public final class ActionRunner {
             } catch (Throwable t) {
                 LOGGER.warn("Error during onCancel for action {}", action.id(), t);
             }
-            coopHandler.setStatus(companion.getUUID(), CompanionCoopHandler.STATUS_IDLE, 0);
+            coopHandler.clearActionStatus();
         } else {
             locomotion.stop(companion);
         }

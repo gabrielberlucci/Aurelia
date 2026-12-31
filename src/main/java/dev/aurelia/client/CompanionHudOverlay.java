@@ -3,13 +3,13 @@ package dev.aurelia.client;
 import dev.aurelia.AureliaMod;
 import dev.aurelia.config.AureliaClientConfig;
 import dev.aurelia.network.StatusSyncPayload;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.event.RenderNameTagEvent;
@@ -109,8 +109,11 @@ public final class CompanionHudOverlay {
                 : event.getContent().copy();
 
         if (isOverheadEnabled() && companionOnline && currentStatus != null && !currentStatus.isBlank()) {
-            label.append(Component.literal(" [" + currentStatus + "]")
-                    .withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
+            long nowMs = System.currentTimeMillis();
+            String animated = animateStatus(currentStatus, nowMs);
+            int accent = pickAccentColor(currentStatus);
+            label.append(Component.literal(" [" + animated + "]")
+                    .withStyle(Style.EMPTY.withColor(accent & 0xFFFFFF).withItalic(true)));
         }
 
         event.setContent(label);
@@ -139,7 +142,9 @@ public final class CompanionHudOverlay {
                 name = "Muse";
             }
             String status = (currentStatus == null || currentStatus.isBlank()) ? "idle" : currentStatus;
-            String text = name + " \u00B7 " + status;
+            long nowMs = System.currentTimeMillis();
+            String animatedStatus = animateStatus(status, nowMs);
+            String text = name + " \u00B7 " + animatedStatus;
 
             int hp = Math.round(companionHealth);
             int maxHp = Math.max(1, Math.round(companionMaxHealth));
@@ -166,11 +171,15 @@ public final class CompanionHudOverlay {
             graphics.fill(x, y, x + boxWidth, y + 1, 0x55FFFFFF);
 
             int dotColor = pickAccentColor(status);
+            if (isActiveBrainState(status)) {
+                int alpha = pulseAlpha(nowMs);
+                dotColor = (alpha << 24) | (dotColor & 0x00FFFFFF);
+            }
             int dotX = x + padX;
             int dotY = y + padY + (font.lineHeight - dotSize) / 2;
             graphics.fill(dotX, dotY, dotX + dotSize, dotY + dotSize, dotColor);
 
-            graphics.drawString(font, text, dotX + dotSize + 5, y + padY, 0xFFE6ECF5, true);
+            graphics.drawString(font, text, dotX + dotSize + 5, y + padY, pickTextColor(status), true);
 
             int vitalsX = x + padX;
             int row2Height = Math.max(font.lineHeight, iconSize);
@@ -239,17 +248,63 @@ public final class CompanionHudOverlay {
     }
 
     private static int pickAccentColor(String status) {
-        String lower = status.toLowerCase(Locale.ROOT);
-        if (lower.contains("think") || lower.contains("read") || lower.contains("search")) {
-            return 0xFFF5B942; // warm amber
+        String lower = status == null ? "" : status.toLowerCase(Locale.ROOT);
+        if (containsAny(lower, "fight", "retreat", "lava", "drown", "suffocat", "snow", "heal", "eat", "totem", "flee")) {
+            return 0xFFFF5C5C; // coral red/orange for combat and survival danger
         }
-        if (lower.contains("chat") || lower.contains("talk")) {
-            return 0xFF56CCF2; // soft sky blue
+        if (isActiveBrainState(lower)) {
+            return 0xFFF5B942; // warm amber for active brain work
+        }
+        if (containsAny(lower, "min", "build", "mov", "follow", "craft", "trad", "enchant", "anvil", "clear", "restock", "skill", "teleport", "collect", "chat")) {
+            return 0xFF56CCF2; // sky cyan for physical actions and chatting
         }
         if (lower.contains("sleep")) {
-            return 0xFFB39DDB; // calm lavender
+            return 0xFFB39DDB; // calm lavender for sleeping
         }
-        return 0xFF4CD964; // soft emerald for idle/online
+        if (lower.contains("brain paused")) {
+            return 0xFF8B949E; // muted slate gray for a paused brain link
+        }
+        return 0xFF4CD964; // soft emerald for idle/ready
+    }
+
+    private static int pickTextColor(String status) {
+        String lower = status == null ? "" : status.toLowerCase(Locale.ROOT);
+        if (lower.contains("brain paused")) {
+            return 0xFFA0AABB;
+        }
+        return 0xFFE6ECF5;
+    }
+
+    private static boolean isActiveBrainState(String status) {
+        String lower = status == null ? "" : status.toLowerCase(Locale.ROOT);
+        return containsAny(lower, "think", "scan", "inspect", "research", "checking", "planning", "looking", "writing");
+    }
+
+    private static boolean containsAny(String haystack, String... needles) {
+        for (String needle : needles) {
+            if (haystack.contains(needle)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String animateStatus(String status, long nowMs) {
+        if (status == null) {
+            return "";
+        }
+        if (!status.endsWith("...")) {
+            return status;
+        }
+        String base = status.substring(0, status.length() - 3);
+        int dots = (int) ((nowMs / 450L) % 3L) + 1;
+        return base + ".".repeat(dots);
+    }
+
+    private static int pulseAlpha(long nowMs) {
+        double phase = (nowMs % 1200L) / 1200.0 * Math.PI * 2.0;
+        double factor = 0.65 + 0.35 * (0.5 + 0.5 * Math.sin(phase));
+        return (int) Math.round(255.0 * factor);
     }
 
     private static boolean isOverheadEnabled() {

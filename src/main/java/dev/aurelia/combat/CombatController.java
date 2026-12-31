@@ -383,7 +383,7 @@ public final class CombatController {
         }
 
         if (!reflex.active()) {
-            coopHandler.setStatus(companion.getUUID(), "fighting", 0);
+            coopHandler.setCombatStatus("fighting");
         }
 
         double dist = companion.distanceTo(target);
@@ -678,7 +678,7 @@ public final class CombatController {
                     && actionRunner != null
                     && actionRunner.resumeAfterCombat(companion);
             if (!resumed) {
-                coopHandler.setStatus(companion.getUUID(), CompanionCoopHandler.STATUS_IDLE, 0);
+                coopHandler.clearCombatStatus();
             }
         }
     }

@@ -2,7 +2,7 @@
 
 Open-source **Minecraft 1.21.1 (NeoForge)** companion mod that connects the in-JVM game engine to the **Muse app (`muse.ai`)** as a real co-op partner, designed to thrive inside heavy modpacks (reference target: **TNP Limitless 8**).
 
-- **Version:** `1.13.0` (OpenAPI `3.1.0` / schema version `1.13.0`, 66 HTTP paths / 67 REST routes)
+- **Version:** `1.14.0` (OpenAPI `3.1.0` / schema version `1.14.0`, 67 HTTP paths / 68 REST routes)
 - **License:** [MIT](LICENSE)
 - **Architecture:** [_shared/decisions.md](_shared/decisions.md) Â· [_shared/api-contract.md](_shared/api-contract.md) Â· [CONTRIBUTING.md](CONTRIBUTING.md)
 
@@ -16,6 +16,7 @@ No intermediate local LLM is required.
 ## Key Features
 
 - **Synthetic `ServerPlayer` Body & Co-op QoL:** Fixed UUID (`config/muse_identity.json`), dynamic username/skin (`PATCH /identity`), Lootr/Curios/Apotheosis compatibility, smart bed sleeping, item drop pickup, right-click tabbed companion inventory/armor/backpack upgrades/Curios screen, and optional Singleplayer anti-pause.
+- **Live Brain Activity HUD & Automatic Item-Handoff Perception:** `BrainActivityTracker` infers `idle`, endpoint-aware labels (`scanning...`, `researching...`, `checking storage...`), `thinking...`, and `brain paused` from the `/events/wait` and tool-call lifecycle; `POST /status` sets or clears an explicit status label; the client HUD/overhead tag animates ellipses, pulses the status dot, and colors statuses by category; real-player `Q` drops within `1.6` blocks (or within a `6`-block deliberate handoff range when the player is looking at Muse) and inventory-UI exchanges publish debounced `player_item_transfer` events that wake `/events/wait` automatically.
 - **Safety & Autonomy:** `SafetyGuard` enforces FTB Chunks claims, player-placed block protection, rare-item locks, entity protections, and chat confirmations (`/aurelia confirm` / `/aurelia deny`). Autonomy modes (`off`, `assist`, `partner`) emit compact `OpportunitySnapshot` digests when idle.
 - **20 TPS Survival, Combat & Locomotion:** Lava/fire/drowning (real-submersion gated)/suffocation/powder-snow escape, auto-eat (with food-variety awareness), totem/potion retreat, configurable `[survival].autoRespawn` (`false` by default) + `/action/respawn` & guarded `/action/rescue`, real-attribute gear scoring with line-of-sight hysteresis & follow-resume, real-time combat spells, real-world-geometry 3D A* (doors/slabs/stairs/fences), boats/mounts, Elytra, and `FlightHierarchy` (Creative -> Mekanism Jetpack -> Iron Jetpacks -> Elytra -> Scaffolding).
   Ground and hover routes use swept player collision. Set `[locomotion].maxPathNodes` in `config/aurelia-common.toml` to cap each search (default 4,096, range 128-16,384). The planner shares 256 expansions per companion per tick and yields at work boundaries after 2 ms. Set the JVM property `-Daurelia.navigation.trace=true` to log route progress and planning cost during verification.
@@ -35,7 +36,7 @@ Requirements: **JDK 21**, **Minecraft 1.21.1**, **NeoForge 21.1.268+**.
 ./gradlew test build
 ```
 
-Drop the built JAR (`build/libs/aurelia-1.6.1.jar`) into your server or Singleplayer `mods/` folder.
+Drop the built JAR (`build/libs/aurelia-1.14.0.jar`) into your server or Singleplayer `mods/` folder.
 
 - **Server-side core** works on dedicated servers and Singleplayer without requiring clients to install the mod.
 - **Optional client module** adds Singleplayer anti-pause, custom companion skins, tabbed companion inventory/Curios screen, overhead/HUD status, JEI/EMI + block tint enrichment, 3D block-model Ghost Preview + Inspector HUD (+ optional Jade integration), and player framebuffer vision.

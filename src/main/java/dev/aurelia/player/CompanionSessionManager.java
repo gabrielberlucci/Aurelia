@@ -102,6 +102,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.EventHooks;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.player.ItemEntityPickupEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.jetbrains.annotations.Nullable;
@@ -585,6 +586,8 @@ public final class CompanionSessionManager {
         this.rescueCooldownSecondsSupplier = Objects.requireNonNull(rescueCooldownSecondsSupplier, "rescueCooldownSecondsSupplier");
         this.rescueCombatLockSecondsSupplier = Objects.requireNonNull(rescueCombatLockSecondsSupplier, "rescueCombatLockSecondsSupplier");
         this.coopHandler = new CompanionCoopHandler(server, Objects.requireNonNull(bedSearchRadiusSupplier, "bedSearchRadiusSupplier"));
+        this.coopHandler.setBrainActivityTracker(bridgeState.brainActivityTracker());
+        this.coopHandler.setEventQueue(bridgeState.eventQueue());
         this.confirmationManager = new ConfirmationManager(
                 bridgeState.eventQueue(),
                 Objects.requireNonNull(confirmationTimeoutSupplier, "confirmationTimeoutSupplier")
@@ -646,6 +649,7 @@ public final class CompanionSessionManager {
                 Objects.requireNonNull(idleSnapshotSecondsSupplier, "idleSnapshotSecondsSupplier"),
                 Objects.requireNonNull(snapshotCooldownSecondsSupplier, "snapshotCooldownSecondsSupplier")
         );
+        this.coopHandler.setAutonomyIdleTracker(this.autonomyIdleTracker);
         this.opportunitySnapshotBuilder = new OpportunitySnapshotBuilder(
                 this.adapterRegistry,
                 this.unifiedStorageService,
@@ -878,6 +882,7 @@ public final class CompanionSessionManager {
 
         // Sync identity/skin, expressions, HUD status, and optional mod adapters (e.g., FTB Teams)
         AureliaPayloads.broadcastToRealPlayers(server, IdentitySyncPayload.fromProfile(profile));
+        bridgeState.brainActivityTracker().onSessionJoin();
         coopHandler.onCompanionJoined(spawned);
         adapterRegistry.dispatchCompanionJoin(spawned, server);
 
@@ -961,6 +966,7 @@ public final class CompanionSessionManager {
         worldMemoryStore.flushIfDirty();
         adapterRegistry.dispatchCompanionLeave(player, server);
         coopHandler.onCompanionLeft(profile.uuid());
+        bridgeState.brainActivityTracker().onSessionLeave();
 
         try {
             server.getPlayerList().remove(player);
@@ -1099,6 +1105,7 @@ public final class CompanionSessionManager {
             return;
         }
         visionCaptureCoordinator.cancelForPlayer(realPlayer.getUUID());
+        coopHandler.onRealPlayerLoggedOut(realPlayer);
     }
 
     public boolean isVisionEnabled() {
@@ -1773,7 +1780,7 @@ public final class CompanionSessionManager {
                 companion.stopSleepInBed(true, true);
             }
             coopHandler.markExplicitSleep(false);
-            coopHandler.setStatus(companion.getUUID(), CompanionCoopHandler.STATUS_IDLE, 0);
+            coopHandler.clearActionStatus();
             Map<String, Object> wakeBody = new LinkedHashMap<>();
             wakeBody.put("ok", true);
             wakeBody.put("status", "awake");
@@ -2306,7 +2313,7 @@ public final class CompanionSessionManager {
                 player.stopSleepInBed(true, true);
             }
             coopHandler.markExplicitSleep(false);
-            coopHandler.setStatus(player.getUUID(), CompanionCoopHandler.STATUS_IDLE, 0);
+            coopHandler.clearActionStatus();
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("ok", true);
@@ -2696,6 +2703,10 @@ public final class CompanionSessionManager {
      */
     public void onEntityInteract(PlayerInteractEvent.EntityInteract event) {
         coopHandler.onEntityInteract(event, activePlayer());
+    }
+
+    public void onItemPickupPost(ItemEntityPickupEvent.Post event) {
+        coopHandler.onItemPickupPost(event, activePlayer());
     }
 
     /**
