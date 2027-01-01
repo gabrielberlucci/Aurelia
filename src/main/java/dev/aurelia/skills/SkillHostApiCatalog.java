@@ -457,9 +457,9 @@ public final class SkillHostApiCatalog {
 
         list.add(method("knowledge_recipe", "knowledge", false,
                 "host.knowledge_recipe(item_id, opts?)",
-                "Query the async modpack recipe index for recipes producing an item.",
+                "Query the async modpack recipe index for recipes producing an item. Accepts a namespaced item ID, a bare item path (e.g. `zombie_electrode`), or an English display name; falls back to free-text matching when no output matches.",
                 List.of(
-                        p("item_id", "string", true, null, "Non-empty output item ID"),
+                        p("item_id", "string", true, null, "Non-empty output item ID, bare item path, or display name"),
                         p("opts", "object", false, null, "{recipe_type?, limit=10 clamped 1..25}")
                 ),
                 List.of(
@@ -469,6 +469,7 @@ public final class SkillHostApiCatalog {
                         r("count", "integer", "Returned recipe count"),
                         r("total_matches", "integer", "Total matches before limit"),
                         r("truncated", "boolean", "Whether results were truncated"),
+                        r("match_mode", "string", "output, text, or none"),
                         r("recipes", "array", "Matching recipe objects")
                 ),
                 List.of("knowledge_unavailable", "invalid_argument"),

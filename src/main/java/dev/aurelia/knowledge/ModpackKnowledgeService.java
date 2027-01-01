@@ -195,11 +195,26 @@ public final class ModpackKnowledgeService {
         RecipeIndex.SearchResult result = st.recipes().search(new RecipeIndex.SearchQuery(
                 request.q(), request.output(), request.input(), request.type(), request.mod(), request.limit()
         ));
+        return recipeSearchBody(st, result);
+    }
+
+    /**
+     * Skill-facing recipe lookup: accepts a namespaced ID, a bare item path, or an English display
+     * name, falling back to free-text matching when no output item matches.
+     */
+    public Map<String, Object> searchRecipesForSkill(@Nullable String itemQuery, @Nullable String recipeType, int limit) {
+        KnowledgeState st = stateRef.get();
+        RecipeIndex.ItemLookupResult lookup = st.recipes().lookupItem(itemQuery, recipeType, limit);
+        Map<String, Object> body = recipeSearchBody(st, lookup.result());
+        body.put("match_mode", lookup.matchMode());
+        return body;
+    }
+
+    private static Map<String, Object> recipeSearchBody(KnowledgeState st, RecipeIndex.SearchResult result) {
         List<Map<String, Object>> serialized = new ArrayList<>(result.recipes().size());
         for (RecipeIndex.RecipeEntry entry : result.recipes()) {
             serialized.add(RecipeIndex.toEntryMap(entry));
         }
-
         Map<String, Object> body = envelope(st);
         body.put("total_matches", result.totalMatches());
         body.put("match_count", serialized.size());
@@ -690,19 +705,16 @@ public final class ModpackKnowledgeService {
     private static RecipeIndex.RecipeEntry extractRecipeSafely(RecipeHolder<?> holder, RegistryAccess registryAccess) {
         try {
             Recipe<?> recipe = holder.value();
-            ItemStack result = recipe.getResultItem(registryAccess);
-            if (result == null || result.isEmpty()) {
+            List<ItemStack> results = extractResultStacks(recipe, registryAccess);
+            if (results.isEmpty()) {
                 return null;
             }
-            ResourceLocation outKey = BuiltInRegistries.ITEM.getKey(result.getItem());
-            if (outKey == null) {
-                return null;
-            }
+            ItemStack primary = results.get(0);
             ResourceLocation typeKey = BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType());
             String typeId = typeKey != null ? typeKey.toString() : "unknown";
             String recipeId = holder.id().toString();
             String modId = holder.id().getNamespace();
-            String displayName = result.getHoverName().getString();
+            String displayName = primary.getHoverName().getString();
 
             Map<String, MutableIngredient> collapsed = new LinkedHashMap<>();
             for (Ingredient ingredient : recipe.getIngredients()) {
@@ -748,11 +760,26 @@ public final class ModpackKnowledgeService {
                 ingredients.add(new RecipeIndex.RecipeIngredient(mi.items, mi.tags, mi.count));
             }
 
+            Map<String, Integer> outputsByItem = new LinkedHashMap<>();
+            for (ItemStack result : results) {
+                ResourceLocation outKey = BuiltInRegistries.ITEM.getKey(result.getItem());
+                if (outKey != null) {
+                    outputsByItem.merge(outKey.toString(), Math.max(1, result.getCount()), Math::max);
+                }
+            }
+            if (outputsByItem.isEmpty()) {
+                return null;
+            }
+            List<RecipeIndex.RecipeOutput> outputs = new ArrayList<>(outputsByItem.size());
+            for (Map.Entry<String, Integer> e : outputsByItem.entrySet()) {
+                outputs.add(new RecipeIndex.RecipeOutput(e.getKey(), e.getValue()));
+            }
+
             return new RecipeIndex.RecipeEntry(
                     recipeId,
                     typeId,
                     modId,
-                    List.of(new RecipeIndex.RecipeOutput(outKey.toString(), Math.max(1, result.getCount()))),
+                    List.copyOf(outputs),
                     ingredients,
                     RecipeIndex.SOURCE_RECIPE_MANAGER,
                     displayName
@@ -760,6 +787,49 @@ public final class ModpackKnowledgeService {
         } catch (Throwable t) {
             LOGGER.debug("Skipping recipe {} during indexing: {}", holder.id(), t.getMessage());
             return null;
+        }
+    }
+
+    private static List<ItemStack> extractResultStacks(Recipe<?> recipe, RegistryAccess registryAccess) {
+        try {
+            ItemStack direct = recipe.getResultItem(registryAccess);
+            if (direct != null && !direct.isEmpty()) {
+                return List.of(direct.copy());
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            List<Object> reflected = RecipeOutputReflector.collect(
+                    recipe,
+                    registryAccess,
+                    value -> value instanceof ItemStack || value instanceof Item || value instanceof Block
+            );
+            if (reflected.isEmpty()) {
+                return List.of();
+            }
+            List<ItemStack> results = new ArrayList<>(reflected.size());
+            for (Object value : reflected) {
+                ItemStack stack;
+                if (value instanceof ItemStack s) {
+                    stack = s;
+                } else if (value instanceof Item item) {
+                    stack = new ItemStack(item);
+                } else if (value instanceof Block block) {
+                    stack = new ItemStack(block.asItem());
+                } else {
+                    continue;
+                }
+                if (!stack.isEmpty()) {
+                    results.add(stack.copy());
+                }
+                if (results.size() >= 16) {
+                    break;
+                }
+            }
+            return List.copyOf(results);
+        } catch (Throwable t) {
+            LOGGER.debug("Reflective result extraction failed for recipe {}: {}", recipe, t.getMessage());
+            return List.of();
         }
     }
 

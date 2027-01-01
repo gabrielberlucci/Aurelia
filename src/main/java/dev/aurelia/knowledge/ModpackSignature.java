@@ -14,7 +14,7 @@ import java.util.TreeSet;
  */
 public final class ModpackSignature {
 
-    public static final int SCHEMA_VERSION = 1;
+    public static final int SCHEMA_VERSION = 2;
     private static final HexFormat HEX = HexFormat.of();
 
     private ModpackSignature() {

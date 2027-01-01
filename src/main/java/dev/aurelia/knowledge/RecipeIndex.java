@@ -154,6 +154,25 @@ public final class RecipeIndex {
     }
 
     /**
+     * Resolves recipes for an item-oriented lookup (used by {@code host.knowledge_recipe}):
+     * first matches outputs (exact when namespaced, suffix/substring for bare item paths), then
+     * falls back to free-text matching against recipe IDs and display names (for example
+     * "Acceleration Card" resolving to {@code ae2:materials/cardspeed}) when no output matches.
+     */
+    public ItemLookupResult lookupItem(@Nullable String itemQuery, @Nullable String type, int limit) {
+        String cleanItem = clean(itemQuery);
+        SearchResult byOutput = search(new SearchQuery(null, cleanItem, null, type, null, limit));
+        if (byOutput.totalMatches() > 0 || cleanItem.isEmpty()) {
+            return new ItemLookupResult(byOutput, "output");
+        }
+        SearchResult byText = search(new SearchQuery(cleanItem, null, null, type, null, limit));
+        if (byText.totalMatches() > 0) {
+            return new ItemLookupResult(byText, "text");
+        }
+        return new ItemLookupResult(byOutput, "none");
+    }
+
+    /**
      * Searches indexed recipes using optional structured filters and free-text query tokens.
      */
     public SearchResult search(SearchQuery query) {
@@ -537,6 +556,9 @@ public final class RecipeIndex {
     }
 
     public record SearchResult(int totalMatches, boolean truncated, List<RecipeEntry> recipes) {
+    }
+
+    public record ItemLookupResult(SearchResult result, String matchMode) {
     }
 
     private record ScoredRecipe(RecipeEntry entry, int score) {

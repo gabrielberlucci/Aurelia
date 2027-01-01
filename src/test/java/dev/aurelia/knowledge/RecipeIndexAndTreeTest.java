@@ -233,4 +233,64 @@ class RecipeIndexAndTreeTest {
         assertEquals(RecipeIndex.SOURCE_RECIPE_MANAGER, merged.byId("minecraft:piston").source());
         assertEquals(RecipeIndex.SOURCE_EMI, merged.byId("mod:special_alloy").source());
     }
+
+    @Test
+    void lookupItemResolvesBareIdsAndFallsBackToDisplayNames() {
+        RecipeIndex index = new RecipeIndex(List.of(
+                new RecipeIndex.RecipeEntry(
+                        "ae2:materials/cardspeed",
+                        "minecraft:crafting",
+                        "ae2",
+                        List.of(new RecipeIndex.RecipeOutput("ae2:speed_card", 1)),
+                        List.of(),
+                        RecipeIndex.SOURCE_RECIPE_MANAGER,
+                        "Acceleration Card"
+                ),
+                new RecipeIndex.RecipeEntry(
+                        "ae2:transform/fluix_crystal",
+                        "ae2:transform",
+                        "ae2",
+                        List.of(new RecipeIndex.RecipeOutput("ae2:fluix_crystal", 1)),
+                        List.of(),
+                        RecipeIndex.SOURCE_RECIPE_MANAGER,
+                        "Fluix Crystal"
+                ),
+                new RecipeIndex.RecipeEntry(
+                        "enderio:slicing/zombie_electrode",
+                        "enderio:slicing",
+                        "enderio",
+                        List.of(new RecipeIndex.RecipeOutput("enderio:zombie_electrode", 1)),
+                        List.of(),
+                        RecipeIndex.SOURCE_RECIPE_MANAGER,
+                        "Zombie Electrode"
+                )
+        ));
+
+        var namespaced = index.lookupItem("ae2:fluix_crystal", null, 10);
+        assertEquals("output", namespaced.matchMode());
+        assertEquals(1, namespaced.result().totalMatches());
+        assertEquals("ae2:transform/fluix_crystal", namespaced.result().recipes().get(0).recipeId());
+
+        var bareElectrode = index.lookupItem("zombie_electrode", null, 10);
+        assertEquals("output", bareElectrode.matchMode());
+        assertEquals(1, bareElectrode.result().totalMatches());
+        assertEquals("enderio:slicing/zombie_electrode", bareElectrode.result().recipes().get(0).recipeId());
+
+        var bareFluix = index.lookupItem("fluix_crystal", null, 10);
+        assertEquals("output", bareFluix.matchMode());
+        assertEquals("ae2:transform/fluix_crystal", bareFluix.result().recipes().get(0).recipeId());
+
+        var displayName = index.lookupItem("acceleration card", null, 10);
+        assertEquals("text", displayName.matchMode());
+        assertEquals(1, displayName.result().totalMatches());
+        assertEquals("ae2:materials/cardspeed", displayName.result().recipes().get(0).recipeId());
+
+        var wrongId = index.lookupItem("ae2:acceleration_card", null, 10);
+        assertEquals("text", wrongId.matchMode());
+        assertEquals("ae2:materials/cardspeed", wrongId.result().recipes().get(0).recipeId());
+
+        var missing = index.lookupItem("totally_unknown_item_xyz", null, 10);
+        assertEquals("none", missing.matchMode());
+        assertEquals(0, missing.result().totalMatches());
+    }
 }

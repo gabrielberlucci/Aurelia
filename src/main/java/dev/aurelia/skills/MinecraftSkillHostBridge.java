@@ -585,10 +585,7 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
             );
         }
         int clampedLimit = Math.clamp(limit, LuaSandboxEngine.MIN_RECIPE_LIMIT, LuaSandboxEngine.MAX_RECIPE_LIMIT);
-        String normItem = normalizeItemId(itemId);
-        Map<String, Object> raw = ks.searchRecipes(new BridgeState.RecipeSearchRequest(
-                null, normItem, null, recipeType, null, clampedLimit
-        ));
+        Map<String, Object> raw = ks.searchRecipesForSkill(itemId.trim().toLowerCase(Locale.ROOT), recipeType, clampedLimit);
         Object status = raw.getOrDefault("index_status", raw.get("status"));
         boolean indexed = "ready".equals(status);
         List<?> recipes = raw.get("recipes") instanceof List<?> l ? l : List.of();
@@ -599,6 +596,7 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
         out.put("count", recipes.size());
         out.put("total_matches", raw.getOrDefault("total_matches", recipes.size()));
         out.put("truncated", raw.getOrDefault("truncated", false));
+        out.put("match_mode", raw.getOrDefault("match_mode", "output"));
         out.put("recipes", recipes);
         return out;
     }
