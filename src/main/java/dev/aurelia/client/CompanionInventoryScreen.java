@@ -71,13 +71,12 @@ public final class CompanionInventoryScreen extends AbstractContainerScreen<Comp
         this.curiosIcon = resolveFirstItem(
                 Items.AMETHYST_SHARD,
                 "curios:ring",
-                "artifacts:crystal_heart",
-                "artifacts:lucky_scarf"
+                "curios:amulet",
+                "curios:bracelet"
         );
 
         int btnSize = 24;
-        int leftOffset = (this.menu.tab() == CompanionTab.BACKPACK && this.menu.backpackUpgradeSlotCount() > 0) ? 30 : 4;
-        int btnX = this.leftPos - btnSize - leftOffset;
+        int btnX = this.leftPos - btnSize - 4;
         int startY = this.topPos + 12;
 
         addIconTabButton(btnX, startY, btnSize, "Inventory", CompanionTab.INVENTORY, true, this.invIcon);
@@ -187,13 +186,13 @@ public final class CompanionInventoryScreen extends AbstractContainerScreen<Comp
         graphics.fill(x, y, x + w - 1, y + 1, BORDER_LIGHT);
         graphics.fill(x, y, x + 1, y + h - 1, BORDER_LIGHT);
 
-        // Optional side panel for backpack upgrade slots on the left
+        // Optional horizontal bar for backpack upgrade slots below the window
         if (this.menu.tab() == CompanionTab.BACKPACK && this.menu.backpackUpgradeSlotCount() > 0) {
             int upCount = this.menu.backpackUpgradeSlotCount();
-            int px = x - 26;
-            int py = y + 12;
-            int pw = 26;
-            int ph = 14 + upCount * 18;
+            int pw = 8 + upCount * 18;
+            int ph = 26;
+            int px = x + (w - pw) / 2;
+            int py = y + h + 2;
             graphics.fill(px - 1, py - 1, px + pw + 1, py + ph + 1, BORDER_DARK);
             graphics.fill(px, py, px + pw, py + ph, BG_COLOR);
             graphics.fill(px, py, px + pw - 1, py + 1, BORDER_LIGHT);
@@ -246,8 +245,9 @@ public final class CompanionInventoryScreen extends AbstractContainerScreen<Comp
                 };
             }
             case BACKPACK -> {
-                if (slot.x < 0) {
-                    spriteLoc = resolveUpgradeSprite();
+                if (slot.y >= CompanionInventoryMenu.GUI_HEIGHT) {
+                    drawDashedUpgradeSlotIcon(graphics, sx, sy);
+                    return;
                 }
             }
             case CURIOS -> {
@@ -272,6 +272,26 @@ public final class CompanionInventoryScreen extends AbstractContainerScreen<Comp
     }
 
     private ResourceLocation resolveCurioSprite(String slotType) {
+        if (this.minecraft != null && this.minecraft.level != null) {
+            try {
+                Class<?> api = Class.forName("top.theillusivec4.curios.api.CuriosApi");
+                java.lang.reflect.Method getSlot = api.getMethod("getSlot", String.class, net.minecraft.world.level.Level.class);
+                Object opt = getSlot.invoke(null, slotType, this.minecraft.level);
+                if (opt instanceof java.util.Optional<?> optional && optional.isPresent()) {
+                    Object slotInfo = optional.get();
+                    java.lang.reflect.Method getIcon = slotInfo.getClass().getMethod("getIcon");
+                    Object iconObj = getIcon.invoke(slotInfo);
+                    if (iconObj instanceof ResourceLocation iconLoc) {
+                        TextureAtlasSprite sprite = this.minecraft.getTextureAtlas(InventoryMenu.BLOCK_ATLAS).apply(iconLoc);
+                        if (sprite != null && !MissingTextureAtlasSprite.getLocation().equals(sprite.contents().name())) {
+                            return iconLoc;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Curios not installed or API signature changed; fall back below.
+            }
+        }
         ResourceLocation direct = ResourceLocation.fromNamespaceAndPath("curios", "slot/empty_" + slotType + "_slot");
         if (this.minecraft != null) {
             TextureAtlasSprite sprite = this.minecraft.getTextureAtlas(InventoryMenu.BLOCK_ATLAS).apply(direct);
@@ -288,24 +308,37 @@ public final class CompanionInventoryScreen extends AbstractContainerScreen<Comp
         };
     }
 
-    private ResourceLocation resolveUpgradeSprite() {
-        String[] candidates = new String[]{
-                "sophisticatedcore:slot/empty_upgrade_slot",
-                "sophisticatedcore:item/upgrade_base",
-                "sophisticatedbackpacks:item/upgrade_base"
-        };
+    private void drawDashedUpgradeSlotIcon(GuiGraphics graphics, int sx, int sy) {
         if (this.minecraft != null) {
-            for (String raw : candidates) {
-                ResourceLocation rl = ResourceLocation.tryParse(raw);
-                if (rl != null) {
-                    TextureAtlasSprite sprite = this.minecraft.getTextureAtlas(InventoryMenu.BLOCK_ATLAS).apply(rl);
-                    if (sprite != null && !MissingTextureAtlasSprite.getLocation().equals(sprite.contents().name())) {
-                        return rl;
-                    }
+            ResourceLocation nativeSprite = ResourceLocation.tryParse("sophisticatedcore:slot/empty_upgrade_slot");
+            if (nativeSprite != null) {
+                TextureAtlasSprite sprite = this.minecraft.getTextureAtlas(InventoryMenu.BLOCK_ATLAS).apply(nativeSprite);
+                if (sprite != null && !MissingTextureAtlasSprite.getLocation().equals(sprite.contents().name())) {
+                    graphics.blit(sx, sy, 0, 16, 16, sprite);
+                    return;
                 }
             }
         }
-        return ResourceLocation.withDefaultNamespace("item/empty_slot_smithing_template_armor_trim");
+        int c = 0xFF282828;
+        // Corners (2x2 L-shape)
+        graphics.fill(sx + 1, sy + 1, sx + 3, sy + 2, c);
+        graphics.fill(sx + 1, sy + 1, sx + 2, sy + 3, c);
+        graphics.fill(sx + 13, sy + 1, sx + 15, sy + 2, c);
+        graphics.fill(sx + 14, sy + 1, sx + 15, sy + 3, c);
+        graphics.fill(sx + 1, sy + 14, sx + 3, sy + 15, c);
+        graphics.fill(sx + 1, sy + 13, sx + 2, sy + 15, c);
+        graphics.fill(sx + 13, sy + 14, sx + 15, sy + 15, c);
+        graphics.fill(sx + 14, sy + 13, sx + 15, sy + 15, c);
+        // Top & bottom dashes
+        for (int dx : new int[]{4, 7, 10}) {
+            graphics.fill(sx + dx, sy + 1, sx + dx + 2, sy + 2, c);
+            graphics.fill(sx + dx, sy + 14, sx + dx + 2, sy + 15, c);
+        }
+        // Left & right dashes
+        for (int dy : new int[]{4, 7, 10}) {
+            graphics.fill(sx + 1, sy + dy, sx + 2, sy + dy + 2, c);
+            graphics.fill(sx + 14, sy + dy, sx + 15, sy + dy + 2, c);
+        }
     }
 
     @Override

@@ -166,8 +166,7 @@ public final class CompanionInventoryMenu extends AbstractContainerMenu {
 
         Container dummy = new SimpleContainer(Math.max(1, activeSlotCount));
         Container dummyUpgrades = this.backpackUpgradeSlotCount > 0 ? new SimpleContainer(this.backpackUpgradeSlotCount) : null;
-        boolean readOnly = (tab == CompanionTab.CURIOS);
-        this.companionSlotCount = buildCompanionSlots(dummy, dummyUpgrades, tab, activeSlotCount, readOnly, false);
+        this.companionSlotCount = buildCompanionSlots(dummy, dummyUpgrades, tab, activeSlotCount, false, false);
         addViewerInventorySlots(viewerInventory);
     }
 
@@ -221,16 +220,15 @@ public final class CompanionInventoryMenu extends AbstractContainerMenu {
             case CURIOS -> {
                 int start = this.page * CURIOS_PAGE_SIZE;
                 int size = Math.max(0, Math.min(CURIOS_PAGE_SIZE, curioEntries.size() - start));
-                SimpleContainer curiosContainer = new SimpleContainer(size);
+                List<MuseModAdapter.CurioSlotEntry> pageEntries = new ArrayList<>(size);
                 for (int i = 0; i < size; i++) {
                     MuseModAdapter.CurioSlotEntry entry = curioEntries.get(start + i);
-                    curiosContainer.setItem(i, entry.stack().copy());
+                    pageEntries.add(entry);
                     String prefix = entry.cosmetic() ? "cos:" : "";
                     labels.add(prefix + entry.slotType() + "[" + entry.slotIndex() + "]");
                 }
-                backing = curiosContainer;
+                backing = new LiveCuriosView(companion, pageEntries);
                 activeSlotCount = size;
-                readOnly = true;
             }
             case INVENTORY -> {
                 backing = new CompanionMainInventoryView(companion);
@@ -306,8 +304,11 @@ public final class CompanionInventoryMenu extends AbstractContainerMenu {
                 int upCount = 0;
                 if (upgrades != null) {
                     upCount = Math.min(upgrades.getContainerSize(), 6);
+                    int panelW = 8 + upCount * 18;
+                    int startX = (GUI_WIDTH - panelW) / 2 + 5;
+                    int slotY = GUI_HEIGHT + 7;
                     for (int u = 0; u < upCount; u++) {
-                        this.addSlot(new Slot(upgrades, u, -20, 20 + u * 18));
+                        this.addSlot(new Slot(upgrades, u, startX + u * 18, slotY));
                     }
                 }
                 return count + upCount;
@@ -322,7 +323,17 @@ public final class CompanionInventoryMenu extends AbstractContainerMenu {
                     if (readOnly) {
                         this.addSlot(new ReadOnlySlot(backing, i, x, y));
                     } else {
-                        this.addSlot(new Slot(backing, i, x, y));
+                        this.addSlot(new Slot(backing, i, x, y) {
+                            @Override
+                            public int getMaxStackSize() {
+                                return 1;
+                            }
+
+                            @Override
+                            public boolean mayPlace(ItemStack stack) {
+                                return backing.canPlaceItem(this.getSlotIndex(), stack);
+                            }
+                        });
                     }
                 }
                 return count;
@@ -414,9 +425,6 @@ public final class CompanionInventoryMenu extends AbstractContainerMenu {
 
     @Override
     public ItemStack quickMoveStack(Player viewer, int index) {
-        if (tab == CompanionTab.CURIOS) {
-            return ItemStack.EMPTY;
-        }
         Slot slot = this.slots.get(index);
         if (slot == null || !slot.hasItem() || !slot.mayPickup(viewer)) {
             return ItemStack.EMPTY;
@@ -456,6 +464,155 @@ public final class CompanionInventoryMenu extends AbstractContainerMenu {
         @Override
         public boolean mayPickup(Player player) {
             return false;
+        }
+    }
+
+    /**
+     * Live read/write {@link Container} backed by Curios API via reflection so this menu
+     * has no hard compile-time dependency on Curios.
+     */
+    private static final class LiveCuriosView implements Container {
+        private final SyntheticPlayer companion;
+        private final List<MuseModAdapter.CurioSlotEntry> entries;
+
+        private LiveCuriosView(SyntheticPlayer companion, List<MuseModAdapter.CurioSlotEntry> entries) {
+            this.companion = companion;
+            this.entries = entries;
+        }
+
+        @Override
+        public int getContainerSize() {
+            return entries.size();
+        }
+
+        @Override
+        public boolean isEmpty() {
+            for (int i = 0; i < entries.size(); i++) {
+                if (!getItem(i).isEmpty()) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private @Nullable Object resolveDynamicStackHandler(MuseModAdapter.CurioSlotEntry entry) {
+            try {
+                Class<?> api = Class.forName("top.theillusivec4.curios.api.CuriosApi");
+                Object optInv = api.getMethod("getCuriosInventory", net.minecraft.world.entity.LivingEntity.class)
+                        .invoke(null, companion);
+                if (!(optInv instanceof java.util.Optional<?> invOpt) || invOpt.isEmpty()) {
+                    return null;
+                }
+                Object handler = invOpt.get();
+                Object optSlot = handler.getClass().getMethod("getStacksHandler", String.class)
+                        .invoke(handler, entry.slotType());
+                if (!(optSlot instanceof java.util.Optional<?> slotOpt) || slotOpt.isEmpty()) {
+                    return null;
+                }
+                Object stacksHandler = slotOpt.get();
+                String methodName = entry.cosmetic() ? "getCosmeticStacks" : "getStacks";
+                return stacksHandler.getClass().getMethod(methodName).invoke(stacksHandler);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+
+        @Override
+        public ItemStack getItem(int slot) {
+            if (slot < 0 || slot >= entries.size()) {
+                return ItemStack.EMPTY;
+            }
+            MuseModAdapter.CurioSlotEntry entry = entries.get(slot);
+            Object dynamic = resolveDynamicStackHandler(entry);
+            if (dynamic == null) {
+                return entry.stack();
+            }
+            try {
+                Object res = dynamic.getClass().getMethod("getStackInSlot", int.class)
+                        .invoke(dynamic, entry.slotIndex());
+                return res instanceof ItemStack stack ? stack : ItemStack.EMPTY;
+            } catch (Throwable ignored) {
+                return ItemStack.EMPTY;
+            }
+        }
+
+        @Override
+        public ItemStack removeItem(int slot, int amount) {
+            ItemStack current = getItem(slot);
+            if (current.isEmpty() || amount <= 0) {
+                return ItemStack.EMPTY;
+            }
+            ItemStack split = current.copyWithCount(Math.min(amount, current.getCount()));
+            ItemStack remainder = current.copy();
+            remainder.shrink(split.getCount());
+            setItem(slot, remainder.isEmpty() ? ItemStack.EMPTY : remainder);
+            return split;
+        }
+
+        @Override
+        public ItemStack removeItemNoUpdate(int slot) {
+            ItemStack current = getItem(slot);
+            if (current.isEmpty()) {
+                return ItemStack.EMPTY;
+            }
+            setItem(slot, ItemStack.EMPTY);
+            return current;
+        }
+
+        @Override
+        public void setItem(int slot, ItemStack stack) {
+            if (slot < 0 || slot >= entries.size()) {
+                return;
+            }
+            MuseModAdapter.CurioSlotEntry entry = entries.get(slot);
+            Object dynamic = resolveDynamicStackHandler(entry);
+            if (dynamic == null) {
+                return;
+            }
+            try {
+                dynamic.getClass().getMethod("setStackInSlot", int.class, ItemStack.class)
+                        .invoke(dynamic, entry.slotIndex(), stack);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        @Override
+        public boolean canPlaceItem(int slot, ItemStack stack) {
+            if (stack.isEmpty() || slot < 0 || slot >= entries.size()) {
+                return false;
+            }
+            MuseModAdapter.CurioSlotEntry entry = entries.get(slot);
+            try {
+                Class<?> api = Class.forName("top.theillusivec4.curios.api.CuriosApi");
+                Class<?> ctxClass = Class.forName("top.theillusivec4.curios.api.SlotContext");
+                Object ctx = ctxClass.getConstructor(
+                        String.class,
+                        net.minecraft.world.entity.LivingEntity.class,
+                        int.class,
+                        boolean.class,
+                        boolean.class
+                ).newInstance(entry.slotType(), companion, entry.slotIndex(), entry.cosmetic(), true);
+                Object valid = api.getMethod("isStackValid", ctxClass, ItemStack.class).invoke(null, ctx, stack);
+                return Boolean.TRUE.equals(valid);
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        @Override
+        public void setChanged() {
+        }
+
+        @Override
+        public boolean stillValid(Player viewer) {
+            return true;
+        }
+
+        @Override
+        public void clearContent() {
+            for (int i = 0; i < entries.size(); i++) {
+                setItem(i, ItemStack.EMPTY);
+            }
         }
     }
 
