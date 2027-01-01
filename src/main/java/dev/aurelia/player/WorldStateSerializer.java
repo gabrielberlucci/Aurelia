@@ -172,6 +172,8 @@ public final class WorldStateSerializer {
         map.put("type", e.type());
         map.put("name", e.name());
         map.put("category", e.category());
+        map.put("variant", e.variant());
+        map.put("color", e.color());
         map.put("distance", e.distance());
         map.put("position", toVec3Map(e.position()));
         return map;
@@ -195,7 +197,19 @@ public final class WorldStateSerializer {
     public record NearbyPlayerData(String uuid, String name, double distance, Vec3Data position) {
     }
 
-    public record NearbyEntityData(int id, String type, String name, String category, double distance, Vec3Data position) {
+    public record NearbyEntityData(
+            int id,
+            String type,
+            String name,
+            String category,
+            double distance,
+            Vec3Data position,
+            String variant,
+            String color
+    ) {
+        public NearbyEntityData(int id, String type, String name, String category, double distance, Vec3Data position) {
+            this(id, type, name, category, distance, position, null, null);
+        }
     }
 
     public record SurvivalStatusData(

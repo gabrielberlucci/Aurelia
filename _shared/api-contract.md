@@ -22,12 +22,12 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `PATCH /identity` (username, PNG/URL/Mojang skin, `slim`/`classic`)
   * `PATCH /autonomy`
 * **Events & Chat:**
-  * `GET /events/wait` (long-polling, 20–25s timeout; includes `opportunity_snapshot` when idle in `partner` mode and `player_item_transfer` events for real-player `drop` and `inventory_ui` item handoffs)
+  * `GET /events/wait` (long-polling, 20–25s timeout; includes `opportunity_snapshot` when idle in `partner` mode and `player_item_transfer` events for real-player `drop` and `inventory_ui` item handoffs; `action_failed` and `action_stuck` carry a `hint` pointing to the Lua skill runtime)
   * `POST /chat/send` (optional `status` routes into the explicit status slot with 60s TTL and `clear_on_wait: true`)
   * `POST /status` (explicit HUD/overhead status label up to 64 chars with optional `ttl_seconds` 1..120 default 60 and `clear_on_wait` default true, or `clear: true` / `status: "idle"`; 409 `companion_offline` when offline)
   * `POST /safety/request_confirmation`
 * **Perception & Vision:**
-  * `GET /world/state` (remains lean: no spatial dumps or multiblock lists)
+  * `GET /world/state` (remains lean: no spatial dumps or multiblock lists; `nearby_entities` include nullable `variant` and `color`)
   * `POST /world/scan` (adds on-demand `machines`, `pipes_cables`, `multiblocks` categories, optional `include_multiblocks` default false and auto-enabled by a `multiblocks` filter; emits compact `multiblocks` records and deduplicates raw casing/glass blocks)
   * `POST /world/spatial_summary` (on-demand compact surroundings: enclosure/`enclosure_bounds`, nearest `exits` with `walk|hover` clearance, 6-direction obstruction reports, immediate clearance flags, nearby obstacle summary, and overlapping multiblocks; radius default 8 clamped 3..16; never force-loads chunks)
   * `POST /world/inspect_block` (adapter-free `BlockState`, per-face Energy/Fluid/Item capabilities, `ContainerData`, opt-in bounded read-only NBT)
@@ -36,9 +36,9 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `POST /vision/capture_player_view`
 * **Storage & Containers:**
   * `GET /storage/search` (unified search: inventory + backpack + network + base chest map)
-  * `POST /container/inspect` (returns slots and `mayPlace`/UpgradeSlots, or starts an idempotent ground/hover multi-face approach; attaches compact `blockage` summary on terminal failure)
+  * `POST /container/inspect` (returns slots and `mayPlace`/UpgradeSlots, or starts an idempotent ground/hover multi-face approach; attaches compact `blockage` summary on terminal failure; crafting table menus stay open with `manual_crafting: true` + `menu_kept_open: true`)
   * `POST /container/click_button` (guarded `AbstractContainerMenu.clickMenuButton` with `button_id` in `0..1024`)
-  * `POST /container/transfer`
+  * `POST /container/transfer` (crafting table `CraftingMenu` stays open and is reused at the same block for manual 3x3 crafting: deposit into grid slots 1..9, withdraw the result from `source_slot: 0`)
 * **Vanilla Actions, Magic & Locomotion:**
   * `POST /action/move` (unified ground↔hover 3D A*, off-center micro-offsets, continuous steering, long-range swept hover corridors, optional `flight_mode`: `auto` | `prefer_flight` | `ground_only` with `allow_flight: false` mapped to `ground_only`, and non-destructive enclosure escape returning `trapped_in_enclosure` + compact `blockage` summary when sealed)
   * `POST /action/follow` (starts beyond `max_distance` and settles at `min_distance`; supports `flight_mode` with automatic owner-flight mirroring under `auto`, silent internal replans, and terminal `trapped_in_enclosure` + `blockage` reporting)
@@ -82,7 +82,7 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `GET /build/checkpoint`
 * **Skills & Memory:**
   * `POST /skills/save`
-  * `POST /skills/run` (completion payload and `step_trace` include bounded `host_failures` summaries even when Lua ignores a failed `host.*` call's `res.ok`)
+  * `POST /skills/run` (completion payload and `step_trace` include bounded `host_failures` summaries even when Lua ignores a failed `host.*` call's `res.ok`; preferred fallback when a native `/action/*` fails or the task needs custom/multi-step logic)
   * `GET /skills/list`
   * `GET /skills/host_api` (single-source `SkillHostApiCatalog` metadata for all 28 `host.*` bindings with optional `?category=` and `?method=` filters; returns `api_version`, `method_count`, and `methods`)
   * Lua `host.spatial_summary(opts?)` shares the bounded `POST /world/spatial_summary` scanner; `host.place_block` returns exact structured failure fields/diagnostics

@@ -287,7 +287,9 @@ public final class SkillHostApiCatalog {
 
         list.add(method("container_transfer", "storage", true,
                 "host.container_transfer(from_pos, to_pos, filter?, max_count?)",
-                "Move items between the inventory and containers or between two containers.",
+                "Move items between the inventory and containers or between two containers. "
+                        + "Crafting table menus stay open across calls for manual 3x3 crafting: "
+                        + "deposit ingredients into grid slots 1..9, then withdraw the result from slot 0.",
                 List.of(
                         p("from_pos", "string|object", true, null, "'inventory' or {x,y,z} block coordinates"),
                         p("to_pos", "string|object", true, null, "'inventory' or {x,y,z} block coordinates; cannot equal from_pos"),

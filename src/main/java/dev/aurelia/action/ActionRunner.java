@@ -437,6 +437,7 @@ public final class ActionRunner {
         if (!completed) {
             payload.put("code", result.errorCode() != null ? result.errorCode() : "action_failed");
             payload.put("reason", result.message() != null ? result.message() : "Action failed");
+            payload.put("hint", ActionObservabilitySupport.ACTION_FAILURE_LUA_HINT);
         }
         if (result.details() != null && !result.details().isEmpty()) {
             payload.put("details", result.details());

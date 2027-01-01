@@ -128,6 +128,9 @@ class ActionObservabilityTest {
         assertNotNull(payload.get("target_position"));
         assertNotNull(payload.get("position"));
         assertNotNull(payload.get("details"));
+        String hint = String.valueOf(payload.get("hint"));
+        assertTrue(hint.contains("/skills/run"));
+        assertTrue(hint.contains("/skills/host_api"));
     }
 
     @Test

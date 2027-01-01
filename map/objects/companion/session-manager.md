@@ -21,7 +21,7 @@ Consolidating subsystem instantiation and tick ordering in one per-server coordi
 
 - Constructs and owns `CompanionCoopHandler`, `ConfirmationManager`, `SafetyGuard`, `FlightHierarchy`, `SpellRegistry`, `TeleportRegistry` (with `NativeTeleportProvider`), `SkillTreeRegistry`, `LocomotionController`, `ActionRunner`, `SurvivalReflexController`, `CombatController`, `WorldMemoryStore`, `UnifiedStorageService`, `UpgradeUiProvider.Registry`, `AutonomyIdleTracker`, `OpportunitySnapshotBuilder`, `SkillStore` (`config/aurelia/skills/`), `BlueprintManager` (`config/aurelia/schematics/`), and `VisionCaptureCoordinator`.
 - Exposes `providerContext()` for `AdapterRegistry.bindProviders(...)` (`CompanionSessionManager.java:696-713`).
-- Drives lifecycle (`join`, `leave`, `onServerTick` with configurable `autoRespawn` / `awaiting_respawn`, vision expiry pruning, and partner-mode `OpportunitySnapshot` emission, `onRealPlayerLoggedIn`, `onRealPlayerLoggedOut`, `onRealPlayerChat`, `onEntityInteract`, `onLivingDamage`, `onLivingDeath`), `/aurelia tp`/`unstuck`/`respawn` (`SafeSpotFinder`), `captureWorldState`, `commandAction`/`listCommands` (permission-level-0 Brigadier execution & dynamic discovery), `sendBuildPreviewViewOptions` (per-player ghost preview layer/mode), and all action/storage/block-inspection/memory/adapter/quest/skill/build/vision entrypoints.
+- Drives lifecycle (`join`, `leave`, `onServerTick` with configurable `autoRespawn` / `awaiting_respawn`, vision expiry pruning, and partner-mode `OpportunitySnapshot` emission, `onRealPlayerLoggedIn`, `onRealPlayerLoggedOut`, `onRealPlayerChat`, `onEntityInteract`, `onLivingDamage`, `onLivingDeath`), `/aurelia tp`/`unstuck`/`respawn` (`SafeSpotFinder`), `captureWorldState` (filling `nearby_entities` `variant`/`color` via `EntityVariantExtractor`), `commandAction`/`listCommands` (permission-level-0 Brigadier execution & dynamic discovery), `sendBuildPreviewViewOptions` (per-player ghost preview layer/mode), and all action/storage/block-inspection/memory/adapter/quest/skill/build/vision entrypoints.
 
 Citations: `src/main/java/dev/aurelia/player/CompanionSessionManager.java:696-713`, `src/main/java/dev/aurelia/player/CompanionSessionManager.java:740-975`, `src/main/java/dev/aurelia/player/CompanionSessionManager.java:2450-2765`
 
@@ -48,4 +48,5 @@ Citations: `src/main/java/dev/aurelia/player/CompanionSessionManager.java:696-71
 
 - Source: [CompanionSessionManager.java](../../../src/main/java/dev/aurelia/player/CompanionSessionManager.java)
 - Snapshot Serializer: [WorldStateSerializer.java](../../../src/main/java/dev/aurelia/player/WorldStateSerializer.java)
+- Entity Variant Extractor: [EntityVariantExtractor.java](../../../src/main/java/dev/aurelia/player/EntityVariantExtractor.java)
 - Serializer Tests: [WorldStateSerializerTest.java](../../../src/test/java/dev/aurelia/player/WorldStateSerializerTest.java)

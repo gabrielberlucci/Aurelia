@@ -19,6 +19,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.MenuProvider;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerLevelAccess;
+import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.DataSlot;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
@@ -54,8 +56,9 @@ import java.util.OptionalInt;
 /**
  * Generic container introspection and safe transfer engine built on authentic
  * {@link AbstractContainerMenu} instances (with safe {@link IItemHandler} fallback for menuless
- * containers or read-only inspection). Always closes opened menus in a {@code finally} block and
- * refreshes {@link WorldMemoryStore} immediately.
+ * containers or read-only inspection). Closes opened menus in a {@code finally} block, except
+ * {@link CraftingMenu} instances which stay open and are reused by later calls at the same block
+ * so manual 3x3 crafting keeps its grid contents, and refreshes {@link WorldMemoryStore} immediately.
  */
 public final class ContainerInspector {
 
@@ -783,9 +786,11 @@ public final class ContainerInspector {
             WorldMemoryStore memoryStore,
             UpgradeUiProvider.Registry upgradeUiRegistry
     ) {
-        OptionalInt opened = companion.openMenu(provider);
-        if (opened.isEmpty() || companion.containerMenu == companion.inventoryMenu) {
-            return null;
+        if (openCraftingMenuAt(companion, canonical.primaryPos()) == null) {
+            OptionalInt opened = companion.openMenu(provider);
+            if (opened.isEmpty() || companion.containerMenu == companion.inventoryMenu) {
+                return null;
+            }
         }
         String title = provider.getDisplayName().getString();
         return inspectOpenedMenu(
@@ -890,9 +895,13 @@ public final class ContainerInspector {
             body.put("matching_probe_slots", matchingProbeSlots);
             body.put("upgrade_ui_providers", upgradeUiIds);
             body.put("slots", slotEntries);
+            if (menu instanceof CraftingMenu) {
+                body.put("manual_crafting", true);
+                body.put("menu_kept_open", true);
+            }
             return body;
         } finally {
-            if (companion.containerMenu != companion.inventoryMenu) {
+            if (companion.containerMenu != companion.inventoryMenu && !(menu instanceof CraftingMenu)) {
                 companion.closeContainer();
             }
         }
@@ -991,9 +1000,11 @@ public final class ContainerInspector {
             @Nullable String confirmationId,
             WorldMemoryStore memoryStore
     ) {
-        OptionalInt opened = companion.openMenu(provider);
-        if (opened.isEmpty() || companion.containerMenu == companion.inventoryMenu) {
-            return null;
+        if (openCraftingMenuAt(companion, canonical.primaryPos()) == null) {
+            OptionalInt opened = companion.openMenu(provider);
+            if (opened.isEmpty() || companion.containerMenu == companion.inventoryMenu) {
+                return null;
+            }
         }
         String title = provider.getDisplayName().getString();
         return transferOpenedMenu(
@@ -1096,9 +1107,14 @@ public final class ContainerInspector {
             }
             BaseChestIndexer.indexFromStacks(level, canonical, title, updatedStacks, memoryStore);
 
-            return buildTransferResponse(companion, level, canonical, direction, stats, "menu");
+            Map<String, Object> response = buildTransferResponse(companion, level, canonical, direction, stats, "menu");
+            if (menu instanceof CraftingMenu) {
+                response.put("manual_crafting", true);
+                response.put("menu_kept_open", true);
+            }
+            return response;
         } finally {
-            if (companion.containerMenu != companion.inventoryMenu) {
+            if (companion.containerMenu != companion.inventoryMenu && !(menu instanceof CraftingMenu)) {
                 companion.closeContainer();
             }
         }
@@ -1816,6 +1832,36 @@ public final class ContainerInspector {
             return provider;
         }
         return be instanceof MenuProvider mp ? mp : null;
+    }
+
+    /**
+     * Returns the companion's currently open {@link CraftingMenu} when it belongs to the block at
+     * {@code targetPos} and is still valid, so manual crafting keeps its 3x3 grid between calls.
+     */
+    @Nullable
+    private static CraftingMenu openCraftingMenuAt(SyntheticPlayer companion, BlockPos targetPos) {
+        if (!(companion.containerMenu instanceof CraftingMenu menu)) {
+            return null;
+        }
+        if (!menu.stillValid(companion)) {
+            return null;
+        }
+        Optional<BlockPos> menuPos = craftingMenuPos(menu);
+        return menuPos.isPresent() && menuPos.get().equals(targetPos) ? menu : null;
+    }
+
+    private static Optional<BlockPos> craftingMenuPos(CraftingMenu menu) {
+        try {
+            Field accessField = CraftingMenu.class.getDeclaredField("access");
+            accessField.setAccessible(true);
+            Object access = accessField.get(menu);
+            if (access instanceof ContainerLevelAccess levelAccess) {
+                return levelAccess.evaluate((level, pos) -> pos.immutable());
+            }
+        } catch (Throwable ignored) {
+            // Treat an unreadable menu as unrelated so the caller opens a fresh menu.
+        }
+        return Optional.empty();
     }
 
     /**

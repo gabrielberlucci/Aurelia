@@ -54,7 +54,10 @@ info:
     28 documented host.* bindings served by GET /skills/host_api, and Phase 5 (m31) hybrid
     BrainBridge activity tracking, POST /status explicit status labels, animated category-colored
     HUD/overhead status, and automatic debounced player_item_transfer perception for real-player
-    Q drops and inventory UI exchanges.
+    Q drops and inventory UI exchanges. Agent guidance: when a native action fails or a task needs
+    custom/multi-step logic, reuse or author a Lua skill via GET /skills/list, GET /skills/host_api,
+    and POST /skills/run; action_failed and action_stuck events include a `hint` field pointing to
+    the Lua skill runtime.
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -240,6 +243,9 @@ paths:
         action_completed, action_failed, action_cancelled, survival_alert, survival_ate, survival_retreat,
         combat_engaged, combat_resolved, spell_cast, teleport_executed, container_inspected, container_transferred,
         quest_reward_claimed, player_view_shared, player_item_transfer, and opportunity_snapshot.
+        `action_failed` and `action_stuck` payloads include a `hint` field pointing Muse to the
+        sandboxed Lua skill runtime (`GET /skills/host_api`, `GET /skills/list`, `POST /skills/run`)
+        when a native action fails or cannot cover the task.
       parameters:
         - name: since_id
           in: query
@@ -1446,7 +1452,10 @@ paths:
         (with safe IItemHandler fallback for menuless containers, sided queries, or read_only mode),
         infers slot roles (UPGRADE, AUGMENT, FUEL, OUTPUT, INPUT, ARMOR, GENERAL), evaluates real
         `slot.mayPlace(ItemStack)` probes when `probe_item` or `probe_inventory_slot` is supplied,
-        closes the menu cleanly, and refreshes the Base Chest Map. When out of reach (or occluded)
+        closes the menu cleanly, and refreshes the Base Chest Map. Crafting table menus
+        (`CraftingMenu`) are kept open after inspection so the 3x3 grid persists for manual
+        crafting, returning `manual_crafting: true` and `menu_kept_open: true` (grid slots 1..9,
+        result slot 0). When out of reach (or occluded)
         with `move_if_needed=true` and `read_only=false`, launches an idempotent
         `ContainerInspectAction` targeting an accessible exposed face (`target_face`, `stand_pos`).
         The action retries up to three distinct legal stances and honors the requested side. It
@@ -1512,7 +1521,11 @@ paths:
         Checks SafetyGuard (hard-denies foreign claims; enforces rare-item lock on deposit and
         install_upgrade), navigates within survival reach when needed, transfers items via
         AbstractContainerMenu (or IItemHandler fallback) verifying `mayPlace`, refreshes the
-        Base Chest Map immediately, and returns exact transferred counts.
+        Base Chest Map immediately, and returns exact transferred counts. Crafting table menus
+        (`CraftingMenu`) stay open between calls and are reused at the same block position
+        (`manual_crafting: true`, `menu_kept_open: true`), so manual crafting deposits ingredients
+        into grid slots 1..9 and withdraws the result from `source_slot: 0` without closing the
+        grid; opening another menu or leaving reach returns leftovers to inventory.
       requestBody:
         required: true
         content:
@@ -2015,6 +2028,8 @@ paths:
         saved `blueprint_id` or `inline_blueprint` gated by `[skills].directBlueprintMaxBlocks`,
         default 64, returning `confirmation_required` with a Ghost Preview when exceeded and untrusted),
         plus `inspect_block_api`/`invoke_block_api` and synchronous `spatial_summary(opts?)`.
+        Use this runtime when a native `/action/*` cannot complete the task or the task needs
+        custom/multi-step logic; `action_failed`/`action_stuck` events carry a `hint` reminder.
       requestBody:
         required: true
         content:
@@ -2565,6 +2580,18 @@ components:
           type: string
         category:
           type: string
+        variant:
+          type: ["string", "null"]
+          description: >
+            Variant identifier: a `namespace:path` registry id for registry-backed variants
+            (wolf, cat, frog) or a lowercase enum name for entity-specific variants (horse,
+            llama, parrot, rabbit, axolotl, panda, fox, mooshroom, tropical fish, boat).
+            Null when the entity has no variant.
+        color:
+          type: ["string", "null"]
+          description: >
+            Dye color id (`white`, `red`, ...) for sheep, shulker, wolf/cat collar, or tropical
+            fish base color. Null when the entity has no color.
         distance:
           type: number
           format: double

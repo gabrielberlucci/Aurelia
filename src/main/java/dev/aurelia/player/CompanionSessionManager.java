@@ -3135,6 +3135,7 @@ public final class CompanionSessionManager {
             double distSq = companion.distanceToSqr(entity);
             if (distSq <= radiusSq) {
                 ResourceLocation typeKey = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+                EntityVariantExtractor.VariantInfo variantInfo = EntityVariantExtractor.extract(entity);
                 nearbyEntities.add(new WorldStateSerializer.NearbyEntityData(
                         entity.getId(),
                         typeKey.toString(),
@@ -3145,7 +3146,9 @@ public final class CompanionSessionManager {
                                 round2(entity.getX()),
                                 round2(entity.getY()),
                                 round2(entity.getZ())
-                        )
+                        ),
+                        variantInfo.variant(),
+                        variantInfo.color()
                 ));
             }
         }

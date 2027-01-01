@@ -12,6 +12,12 @@ import java.util.Map;
  */
 final class ActionObservabilitySupport {
 
+    static final String ACTION_FAILURE_LUA_HINT =
+            "If this native action cannot complete the task, reuse or author a Lua skill: "
+                    + "GET /skills/host_api lists all host.* bindings, GET /skills/list finds saved skills, "
+                    + "POST /skills/save stores a reusable skill, and POST /skills/run runs a saved "
+                    + "skill_id or inline Lua source (use dry_validate_only to validate first).";
+
     private ActionObservabilitySupport() {
     }
 
@@ -54,6 +60,7 @@ final class ActionObservabilitySupport {
         payload.put("type", type);
         payload.put("code", code);
         payload.put("reason", reason);
+        payload.put("hint", ACTION_FAILURE_LUA_HINT);
         if (dimension != null) {
             payload.put("dimension", dimension);
         }

@@ -86,6 +86,16 @@ class WorldStateSerializerTest {
                                 "creature",
                                 9.2,
                                 new WorldStateSerializer.Vec3Data(21.7, 64.0, -8.25)
+                        ),
+                        new WorldStateSerializer.NearbyEntityData(
+                                43,
+                                "minecraft:sheep",
+                                "Sheep",
+                                "creature",
+                                11.5,
+                                new WorldStateSerializer.Vec3Data(23.7, 64.0, -8.25),
+                                null,
+                                "red"
                         )
                 )
         );
@@ -130,8 +140,15 @@ class WorldStateSerializerTest {
         assertEquals("Owner", nearbyPlayers.get(0).getAsJsonObject().get("name").getAsString());
 
         JsonArray nearbyEntities = c.getAsJsonArray("nearby_entities");
-        assertEquals(1, nearbyEntities.size());
-        assertEquals("minecraft:cow", nearbyEntities.get(0).getAsJsonObject().get("type").getAsString());
+        assertEquals(2, nearbyEntities.size());
+        JsonObject cow = nearbyEntities.get(0).getAsJsonObject();
+        assertEquals("minecraft:cow", cow.get("type").getAsString());
+        assertTrue(cow.get("variant").isJsonNull());
+        assertTrue(cow.get("color").isJsonNull());
+        JsonObject sheep = nearbyEntities.get(1).getAsJsonObject();
+        assertEquals("minecraft:sheep", sheep.get("type").getAsString());
+        assertTrue(sheep.get("variant").isJsonNull());
+        assertEquals("red", sheep.get("color").getAsString());
     }
 
     @Test
