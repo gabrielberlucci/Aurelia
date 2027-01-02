@@ -182,9 +182,9 @@ public final class ErrorHintPolicy {
             case "enchant_failed", "enchant_options", "insufficient_lapis", "insufficient_xp",
                     "invalid_option_index" ->
                     "Enchanting did not complete; verify lapis and XP levels, choose an available enchant option, "
-                            + "or retry POST /action/enchant with the listed option index.";
+                            + "or retry POST /action/craft with station=enchanting and the listed option_index.";
             case "invalid_anvil_operation" ->
-                    "Anvil operation is invalid or lacks XP; verify the base/second item and XP level, then retry POST /action/anvil.";
+                    "Anvil operation is invalid or lacks XP; verify the base/second item and XP level, then retry POST /action/craft with station=anvil.";
             case "furnace_busy", "furnace_full" ->
                     "Furnace is already busy or full; wait for or withdraw its output with POST /container/transfer, then retry.";
             case "unbreakable_block", "cannot_break", "destroy_failed", "unloaded_block",

@@ -444,18 +444,25 @@ public final class SkillHostApiCatalog {
 
         list.add(method("drop_item", "storage", false,
                 "host.drop_item(opts)",
-                "Drop a specified item stack or inventory slot toward the ground or a player.",
+                "Drop a specified item stack or inventory slot toward a target coordinate/block (deterministic ballistic arc, default 160-tick pickup delay), a player, or forward. Because Muse auto-picks up items within ~1.9 blocks, stand >= 2.5 blocks away while waiting for in-world transformations (AE2 Fluix, Apotheosis anvil disenchanting, etc.).",
                 List.of(
-                        p("opts", "object", true, null, "{item_id? | inventory_slot?, count?, drop_all?, toward_player?, confirmation_id?}; requires item_id or inventory_slot")
+                        p("opts", "object", true, null, "{item_id? | inventory_slot?, count?, drop_all?, target?, block?, pickup_delay_ticks?, toward_player?, confirmation_id?}; requires item_id or inventory_slot; pickup_delay_ticks in 0..1200 (default 160 when targeted, 40 otherwise)")
                 ),
                 List.of(
                         r("ok", "boolean", "Drop success flag"),
                         r("status", "string", "Drop status string"),
                         r("dropped_count", "integer", "Number of items dropped"),
+                        r("target", "object", "Resolved {x, y, z} aim point when target or block was supplied"),
+                        r("aim_angles", "object", "Computed {yaw, pitch} when target or block was supplied"),
+                        r("deterministic", "boolean", "True when tossed with zero-spread ballistic arc"),
+                        r("pickup_delay_ticks", "integer", "Applied ItemEntity pickup delay in ticks"),
+                        r("in_pickup_range", "boolean", "True when Muse is inside her ~1.9-block auto-pickup zone around the target"),
+                        r("safe_standoff_distance", "number", "Recommended minimum standoff distance (2.5 blocks) during in-world transforms"),
+                        r("hint", "string", "Standoff advice when in_pickup_range is true"),
                         r("error", "string", "Error code when ok=false")
                 ),
-                List.of("invalid_argument", "item_not_found", "foreign_claim", "drop_item_unavailable"),
-                "local d = host.drop_item({ item_id = \"minecraft:dirt\", count = 4 })"));
+                List.of("invalid_argument", "item_not_found", "foreign_claim", "out_of_reach", "chunk_unloaded", "drop_item_unavailable"),
+                "local d = host.drop_item({ item_id = \"ae2:certus_quartz_crystal\", count = 1, block = { x = 10, y = 63, z = -4 }, pickup_delay_ticks = 200 })"));
 
         list.add(method("equip", "actions", false,
                 "host.equip(opts)",

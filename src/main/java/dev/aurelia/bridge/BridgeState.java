@@ -404,8 +404,34 @@ public final class BridgeState {
             Integer count,
             boolean dropAll,
             String towardPlayer,
-            String confirmationId
+            String confirmationId,
+            Vec3Input target,
+            BlockPosInput block,
+            Integer pickupDelayTicks
     ) {
+        public DropActionRequest(
+                String itemId,
+                Integer inventorySlot,
+                Integer count,
+                boolean dropAll,
+                String towardPlayer,
+                String confirmationId
+        ) {
+            this(itemId, inventorySlot, count, dropAll, towardPlayer, confirmationId, null, null, null);
+        }
+
+        public DropActionRequest(
+                String itemId,
+                Integer inventorySlot,
+                Integer count,
+                boolean dropAll,
+                String towardPlayer,
+                String confirmationId,
+                Vec3Input target,
+                BlockPosInput block
+        ) {
+            this(itemId, inventorySlot, count, dropAll, towardPlayer, confirmationId, target, block, null);
+        }
     }
 
     public record EatActionRequest(

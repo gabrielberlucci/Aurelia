@@ -1168,9 +1168,22 @@ public final class LuaSandboxEngine {
                 boolean dropAll = !opts.rawget("drop_all").isNil() && opts.rawget("drop_all").checkBoolean();
                 String towardPlayer = optNonBlankString(opts.rawget("toward_player"));
                 String confirmationId = optNonBlankString(opts.rawget("confirmation_id"));
+                SkillHostBridge.Vec3d target = parseOptionalVec3d(opts.rawget("target"), "drop_item.target");
+                SkillHostBridge.BlockPos3 block = parseOptionalBlockPos(opts.rawget("block"), opts, false);
+
+                Integer pickupDelayTicks = opts.rawget("pickup_delay_ticks").isNil()
+                        ? null
+                        : opts.rawget("pickup_delay_ticks").checkInteger();
+                if (pickupDelayTicks != null
+                        && (pickupDelayTicks < dev.aurelia.action.DropBallistics.MIN_PICKUP_DELAY_TICKS
+                        || pickupDelayTicks > dev.aurelia.action.DropBallistics.MAX_PICKUP_DELAY_TICKS)) {
+                    throw new LuaError("drop_item pickup_delay_ticks must be between "
+                            + dev.aurelia.action.DropBallistics.MIN_PICKUP_DELAY_TICKS + " and "
+                            + dev.aurelia.action.DropBallistics.MAX_PICKUP_DELAY_TICKS);
+                }
 
                 SkillHostBridge.DropSpec spec = new SkillHostBridge.DropSpec(
-                        itemId, inventorySlot, count, dropAll, towardPlayer, confirmationId
+                        itemId, inventorySlot, count, dropAll, towardPlayer, confirmationId, target, block, pickupDelayTicks
                 );
                 int line = currentLuaLine(coroutine);
                 Map<String, Object> result = bridge.dropItem(spec);
@@ -1194,6 +1207,15 @@ public final class LuaSandboxEngine {
                 }
                 if (towardPlayer != null) {
                     traceArgs.put("toward_player", towardPlayer);
+                }
+                if (target != null) {
+                    traceArgs.put("target", target.toMap());
+                }
+                if (block != null) {
+                    traceArgs.put("block", block.toMap());
+                }
+                if (pickupDelayTicks != null) {
+                    traceArgs.put("pickup_delay_ticks", pickupDelayTicks);
                 }
                 Object dropped = result.getOrDefault("dropped_count", result.getOrDefault("dropped", 0));
                 stepTrace.record(

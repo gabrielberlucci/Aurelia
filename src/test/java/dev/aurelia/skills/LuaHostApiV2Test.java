@@ -407,6 +407,64 @@ class LuaHostApiV2Test {
         return last;
     }
 
+    @Test
+    void dropItemForwardsTargetBlockAndValidatesPickupDelay() throws Exception {
+        V2MockBridge bridge = new V2MockBridge();
+        String script = """
+                function run()
+                    local a = host.drop_item({
+                        item_id = "ae2:certus_quartz_crystal",
+                        count = 1,
+                        block = { x = 10, y = 63, z = -4 },
+                        pickup_delay_ticks = 200
+                    })
+                    local b = host.drop_item({
+                        item_id = "minecraft:redstone",
+                        count = 2,
+                        target = { x = 1.5, y = 64.25, z = 2.5 }
+                    })
+                    return { ok = a.ok and b.ok, delay_a = a.pickup_delay_ticks, has_target_b = b.target ~= nil }
+                end
+                """;
+        var session = LuaSandboxEngine.createSession(
+                "drop-target-run", "drop_target", script, new JsonObject(),
+                bridge, SkillRecord.SkillRunConfig.defaults(), 30
+        );
+        var res = runToCompletion(session, 20);
+        assertEquals(LuaSandboxEngine.SessionStatus.COMPLETED, res.status());
+        assertEquals(2, bridge.recordedDrops.size());
+
+        SkillHostBridge.DropSpec first = bridge.recordedDrops.get(0);
+        assertEquals(10, first.block().x());
+        assertEquals(63, first.block().y());
+        assertEquals(-4, first.block().z());
+        assertEquals(200, first.pickupDelayTicks());
+
+        SkillHostBridge.DropSpec second = bridge.recordedDrops.get(1);
+        assertEquals(1.5, second.target().x(), 1e-9);
+        assertEquals(64.25, second.target().y(), 1e-9);
+        assertEquals(2.5, second.target().z(), 1e-9);
+        assertNull(second.pickupDelayTicks());
+
+        assertEquals(200, ((Number) res.returnValue().get("delay_a")).intValue());
+        assertEquals(Boolean.TRUE, res.returnValue().get("has_target_b"));
+
+        // Reject out-of-range pickup_delay_ticks in Lua
+        var badLow = LuaSandboxEngine.createSession(
+                "drop-delay-low", "drop_delay_low",
+                "function run() host.drop_item({ item_id = 'minecraft:dirt', pickup_delay_ticks = -1 }); return { ok = true } end",
+                new JsonObject(), new V2MockBridge(), SkillRecord.SkillRunConfig.defaults(), 30
+        );
+        assertEquals(LuaSandboxEngine.SessionStatus.FAILED, runToCompletion(badLow, 20).status());
+
+        var badHigh = LuaSandboxEngine.createSession(
+                "drop-delay-high", "drop_delay_high",
+                "function run() host.drop_item({ item_id = 'minecraft:dirt', pickup_delay_ticks = 1201 }); return { ok = true } end",
+                new JsonObject(), new V2MockBridge(), SkillRecord.SkillRunConfig.defaults(), 30
+        );
+        assertEquals(LuaSandboxEngine.SessionStatus.FAILED, runToCompletion(badHigh, 20).status());
+    }
+
     private static final class V2MockBridge implements SkillHostBridge {
         int directBlueprintLimit = 64;
         boolean trustedMode = false;
@@ -523,9 +581,21 @@ class LuaHostApiV2Test {
             return Map.of("ok", true, "slot", slot, "previous_slot", 0, "empty", false);
         }
 
+        final List<DropSpec> recordedDrops = new ArrayList<>();
+
         @Override
         public Map<String, Object> dropItem(DropSpec spec) {
-            return Map.of("ok", true, "dropped_count", spec.count() != null ? spec.count() : 1);
+            recordedDrops.add(spec);
+            Map<String, Object> res = new LinkedHashMap<>();
+            res.put("ok", true);
+            res.put("dropped_count", spec.count() != null ? spec.count() : 1);
+            if (spec.pickupDelayTicks() != null) {
+                res.put("pickup_delay_ticks", spec.pickupDelayTicks());
+            }
+            if (spec.target() != null) {
+                res.put("target", spec.target().toMap());
+            }
+            return res;
         }
 
         @Override

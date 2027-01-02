@@ -684,12 +684,11 @@ public final class LocomotionController {
             }
             if (level.getBlockState(placePos).canBeReplaced()) {
                 if (step.action() == StepAction.PILLAR_UP) {
-                    boolean feetClear = player.getY() >= placePos.getY() + 0.90
+                    boolean feetClear = player.getY() >= placePos.getY() + 1.0
                             || !player.getBoundingBox().intersects(new AABB(placePos));
                     if (!feetClear) {
                         if (player.onGround()) {
-                            player.setDeltaMovement(0.0, 0.42, 0.0);
-                            player.setJumping(true);
+                            triggerVerticalPillarJump(player);
                         }
                         return TickOutcome.moving();
                     }
@@ -1587,20 +1586,27 @@ public final class LocomotionController {
         return speed;
     }
 
+    public static void triggerVerticalPillarJump(SyntheticPlayer player) {
+        player.zza = 0.0f;
+        player.xxa = 0.0f;
+        player.setSprinting(false);
+        player.setDeltaMovement(0.0, player.getDeltaMovement().y, 0.0);
+        player.jumpFromGround();
+        player.setJumping(false);
+    }
+
     public static void facePoint(SyntheticPlayer player, Vec3 target) {
         Vec3 eye = player.getEyePosition();
-        double dx = target.x - eye.x;
-        double dy = target.y - eye.y;
-        double dz = target.z - eye.z;
-        double horiz = Math.hypot(dx, dz);
-        if (horiz > 0.35) {
-            float yaw = (float) (Mth.atan2(dz, dx) * (180.0 / Math.PI)) - 90.0F;
-            player.setYRot(yaw);
-            player.setYHeadRot(yaw);
-            player.setYBodyRot(yaw);
+        dev.aurelia.action.LookMath.LookAngles angles = dev.aurelia.action.LookMath.computeAngles(
+                eye.x, eye.y, eye.z, target.x, target.y, target.z
+        );
+        double horiz = Math.hypot(target.x - eye.x, target.z - eye.z);
+        if (horiz > 0.05) {
+            player.setYRot(angles.yaw());
+            player.setYHeadRot(angles.yaw());
+            player.setYBodyRot(angles.yaw());
         }
-        float pitch = (float) (-(Mth.atan2(dy, Math.max(0.35, horiz)) * (180.0 / Math.PI)));
-        player.setXRot(Mth.clamp(pitch, -89.0F, 89.0F));
+        player.setXRot(angles.pitch());
     }
 
     /**
@@ -1884,7 +1890,7 @@ public final class LocomotionController {
 
         private boolean jumpTransition(Point from, Point to, double height) {
             double horiz = Math.hypot(to.x() - from.x(), to.z() - from.z());
-            if (horiz > 1.35) {
+            if (horiz > 1.55) {
                 return height <= 1.0 && height >= -0.75
                         && (supported(to) || typeAt(to) == CellType.WATER)
                         && avoidsHazards(from, to, false)

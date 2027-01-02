@@ -10,6 +10,7 @@ import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import dev.aurelia.action.InputPulseSpec;
+import dev.aurelia.action.DropBallistics;
 import dev.aurelia.action.InteractHitMath;
 import dev.aurelia.action.UseItemTracker;
 import dev.aurelia.knowledge.BlockPaletteIndex;
@@ -1521,15 +1522,36 @@ public final class BrainBridgeServer implements AutoCloseable {
             throw new BadRequestException("inventory_slot must be between 0 and 35");
         }
         Integer count = getOptionalInt(json, "count").orElse(null);
+        if (count != null && count <= 0) {
+            throw new BadRequestException("count must be >= 1");
+        }
         boolean dropAll = getOptionalBoolean(json, "drop_all").orElse(false);
         String towardPlayer = getOptionalString(json, "toward_player")
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
                 .orElse(null);
         String confirmationId = getOptionalString(json, "confirmation_id").orElse(null);
+        BridgeState.Vec3Input target = null;
+        if (json.has("target") && !json.get("target").isJsonNull()) {
+            target = parseVec3Object(json, "target");
+        }
+        BridgeState.BlockPosInput block = null;
+        if (json.has("block") && !json.get("block").isJsonNull()) {
+            if (!json.get("block").isJsonObject()) {
+                throw new BadRequestException("block must be a JSON object with x, y, z");
+            }
+            block = parseBlockPos(json.getAsJsonObject("block"));
+        }
+        Integer pickupDelayTicks = getOptionalInt(json, "pickup_delay_ticks").orElse(null);
+        if (pickupDelayTicks != null
+                && (pickupDelayTicks < DropBallistics.MIN_PICKUP_DELAY_TICKS
+                || pickupDelayTicks > DropBallistics.MAX_PICKUP_DELAY_TICKS)) {
+            throw new BadRequestException("pickup_delay_ticks must be between "
+                    + DropBallistics.MIN_PICKUP_DELAY_TICKS + " and " + DropBallistics.MAX_PICKUP_DELAY_TICKS);
+        }
 
         BridgeState.DropActionRequest req = new BridgeState.DropActionRequest(
-                itemId, inventorySlot, count, dropAll, towardPlayer, confirmationId
+                itemId, inventorySlot, count, dropAll, towardPlayer, confirmationId, target, block, pickupDelayTicks
         );
         Map<String, Object> result = executeOnServer(() -> worldOperations.dropItem(req));
         sendJson(exchange, 200, result);

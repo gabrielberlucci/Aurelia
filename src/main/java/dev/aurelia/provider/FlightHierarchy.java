@@ -585,12 +585,11 @@ public final class FlightHierarchy {
                     return false;
                 }
                 if (player.onGround()) {
-                    player.setDeltaMovement(0.0, 0.42, 0.0);
-                    player.setJumping(true);
+                    dev.aurelia.locomotion.LocomotionController.triggerVerticalPillarJump(player);
                 } else if (placeCooldown == 0) {
                     // Place into the block directly beneath the player's feet once a full jump clears it
                     BlockPos belowPos = player.blockPosition().below();
-                    boolean feetClear = player.getY() >= belowPos.getY() + 0.90
+                    boolean feetClear = player.getY() >= belowPos.getY() + 1.0
                             || !player.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(belowPos));
                     if (feetClear && level.getBlockState(belowPos).canBeReplaced()
                             && tryPlaceDisposableBlock(player, belowPos, null)) {

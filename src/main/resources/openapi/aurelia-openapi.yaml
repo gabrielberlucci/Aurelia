@@ -841,8 +841,15 @@ paths:
       operationId: actionDrop
       summary: Synchronously drop items from the companion inventory
       description: >
-        One-shot server-thread drop gated by SafetyGuard.evaluateRareItem. Optionally faces a
-        target player (name or "nearest") and drops with authentic throw velocity and pickup delay.
+        One-shot server-thread drop gated by SafetyGuard.evaluateRareItem. Optionally aims at an
+        exact `target` coordinate, a `block` position (deterministic ballistic arc with zero random
+        spread, ideal for AE2 Fluix water pools or Apotheosis anvil disenchanting), or a target
+        player (name or "nearest"). Uses `companion.drop` for authentic throw hooks and pickup delay.
+        Because Muse automatically picks up items within ~1.9 blocks (`ITEM_PICKUP_INFLATE_XZ = 1.6`,
+        `ITEM_PICKUP_INFLATE_Y = 0.75`) once `pickup_delay_ticks` expires, targeted drops default to
+        `160` ticks (8s) instead of vanilla `40` ticks (2s). Best practice for in-world
+        transformations (Fluix, anvil disenchanting, etc.): drop from or step back to at least
+        `2.5` blocks (`safe_standoff_distance`) until the transformation completes.
       requestBody:
         required: true
         content:
@@ -3897,9 +3904,21 @@ components:
           maximum: 35
         count:
           type: integer
+          minimum: 1
         drop_all:
           type: boolean
           default: false
+        target:
+          $ref: "#/components/schemas/Vec3"
+          description: Optional exact world coordinate to toss the item into deterministically (max 6.0 blocks).
+        block:
+          $ref: "#/components/schemas/BlockPos"
+          description: Optional block coordinate to toss the item into deterministically (aims above top face for solid blocks with open space above, otherwise block center).
+        pickup_delay_ticks:
+          type: integer
+          minimum: 0
+          maximum: 1200
+          description: Optional ItemEntity pickup delay in ticks (0..1200). Defaults to 160 ticks (8s) when target or block is provided, or 40 ticks (2s) otherwise. Mod transformations consume input ItemEntities regardless of pickup delay.
         toward_player:
           type: string
         confirmation_id:
@@ -3925,6 +3944,33 @@ components:
           type: integer
         toward_player:
           type: ["string", "null"]
+        target:
+          $ref: "#/components/schemas/Vec3"
+        aim_angles:
+          type: object
+          properties:
+            yaw:
+              type: number
+            pitch:
+              type: number
+        deterministic:
+          type: boolean
+        pickup_delay_ticks:
+          type: integer
+          description: Applied ItemEntity pickup delay in ticks.
+        distance:
+          type: number
+        max_reach:
+          type: number
+        in_pickup_range:
+          type: boolean
+          description: True when Muse is inside her ~1.9-block auto-pickup zone around the targeted drop spot.
+        safe_standoff_distance:
+          type: number
+          description: Recommended minimum distance (2.5 blocks) to stay clear while waiting for in-world item transformations.
+        hint:
+          type: string
+          description: Standoff advice emitted when in_pickup_range is true.
         requires_confirmation:
           type: boolean
         scope:

@@ -570,7 +570,10 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
                     spec.count(),
                     spec.dropAll(),
                     spec.towardPlayer(),
-                    spec.confirmationId()
+                    spec.confirmationId(),
+                    spec.target() != null ? new BridgeState.Vec3Input(spec.target().x(), spec.target().y(), spec.target().z()) : null,
+                    spec.block() != null ? new BridgeState.BlockPosInput(spec.block().x(), spec.block().y(), spec.block().z()) : null,
+                    spec.pickupDelayTicks()
             );
             Map<String, Object> raw = DropAction.execute(companion, req, safetyGuard);
             return normalizeErrorKey(raw, "status", "drop_item_failed");

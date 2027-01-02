@@ -221,8 +221,34 @@ public interface SkillHostBridge {
             Integer count,
             boolean dropAll,
             String towardPlayer,
-            String confirmationId
+            String confirmationId,
+            Vec3d target,
+            BlockPos3 block,
+            Integer pickupDelayTicks
     ) {
+        public DropSpec(
+                String itemId,
+                Integer inventorySlot,
+                Integer count,
+                boolean dropAll,
+                String towardPlayer,
+                String confirmationId
+        ) {
+            this(itemId, inventorySlot, count, dropAll, towardPlayer, confirmationId, null, null, null);
+        }
+
+        public DropSpec(
+                String itemId,
+                Integer inventorySlot,
+                Integer count,
+                boolean dropAll,
+                String towardPlayer,
+                String confirmationId,
+                Vec3d target,
+                BlockPos3 block
+        ) {
+            this(itemId, inventorySlot, count, dropAll, towardPlayer, confirmationId, target, block, null);
+        }
     }
 
     record EquipSpec(

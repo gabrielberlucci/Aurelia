@@ -399,14 +399,27 @@ class BrainBridgeServerTest {
 
             @Override
             public Map<String, Object> dropItem(BridgeState.DropActionRequest request) {
-                return Map.of(
-                        "ok", true,
-                        "status", "dropped",
-                        "item_id", request.itemId() != null ? request.itemId() : "minecraft:cobblestone",
-                        "dropped_count", request.count() != null ? request.count() : 64,
-                        "stacks_dropped", 1,
-                        "message", "dropped"
-                );
+                Map<String, Object> res = new java.util.LinkedHashMap<>();
+                res.put("ok", true);
+                res.put("status", "dropped");
+                res.put("item_id", request.itemId() != null ? request.itemId() : "minecraft:cobblestone");
+                res.put("dropped_count", request.count() != null ? request.count() : 64);
+                res.put("stacks_dropped", 1);
+                if (request.target() != null) {
+                    res.put("target", Map.of("x", request.target().x(), "y", request.target().y(), "z", request.target().z()));
+                }
+                if (request.block() != null) {
+                    res.put("block", Map.of("x", request.block().x(), "y", request.block().y(), "z", request.block().z()));
+                }
+                boolean targeted = request.target() != null || request.block() != null;
+                res.put("pickup_delay_ticks", dev.aurelia.action.DropBallistics.resolvePickupDelayTicks(
+                        request.pickupDelayTicks(), targeted));
+                if (targeted) {
+                    res.put("deterministic", true);
+                    res.put("safe_standoff_distance", dev.aurelia.action.DropBallistics.SAFE_STANDOFF_DISTANCE);
+                }
+                res.put("message", "dropped");
+                return res;
             }
 
             @Override
@@ -2440,6 +2453,73 @@ class BrainBridgeServerTest {
         JsonObject dropJson = JsonParser.parseString(dropOk.body()).getAsJsonObject();
         assertEquals("dropped", dropJson.get("status").getAsString());
         assertEquals(8, dropJson.get("dropped_count").getAsInt());
+        assertEquals(40, dropJson.get("pickup_delay_ticks").getAsInt());
+
+        // /action/drop count <= 0 and pickup_delay_ticks bounds validation
+        HttpResponse<String> dropCountZero = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/drop"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"item_id\":\"minecraft:oak_planks\",\"count\":0}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, dropCountZero.statusCode());
+
+        HttpResponse<String> dropCountNeg = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/drop"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"item_id\":\"minecraft:oak_planks\",\"count\":-3}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, dropCountNeg.statusCode());
+
+        HttpResponse<String> dropDelayLow = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/drop"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"item_id\":\"minecraft:oak_planks\",\"pickup_delay_ticks\":-1}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, dropDelayLow.statusCode());
+
+        HttpResponse<String> dropDelayHigh = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/drop"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"item_id\":\"minecraft:oak_planks\",\"pickup_delay_ticks\":1201}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, dropDelayHigh.statusCode());
+
+        // /action/drop targeted block + default/explicit pickup_delay_ticks forwarding
+        HttpResponse<String> dropBlockDefault = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/drop"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"item_id\":\"ae2:certus_quartz_crystal\",\"count\":1,\"block\":{\"x\":10,\"y\":63,\"z\":-4}}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, dropBlockDefault.statusCode());
+        JsonObject dropBlockJson = JsonParser.parseString(dropBlockDefault.body()).getAsJsonObject();
+        assertEquals(160, dropBlockJson.get("pickup_delay_ticks").getAsInt());
+        assertTrue(dropBlockJson.get("deterministic").getAsBoolean());
+        assertEquals(2.5, dropBlockJson.get("safe_standoff_distance").getAsDouble());
+        assertEquals(10, dropBlockJson.getAsJsonObject("block").get("x").getAsInt());
+
+        HttpResponse<String> dropTargetCustomDelay = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/drop"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"item_id\":\"minecraft:redstone\",\"count\":2,\"target\":{\"x\":1.5,\"y\":64.2,\"z\":2.5},\"pickup_delay_ticks\":200}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, dropTargetCustomDelay.statusCode());
+        JsonObject dropTargetJson = JsonParser.parseString(dropTargetCustomDelay.body()).getAsJsonObject();
+        assertEquals(200, dropTargetJson.get("pickup_delay_ticks").getAsInt());
+        assertEquals(1.5, dropTargetJson.getAsJsonObject("target").get("x").getAsDouble());
+        assertEquals(64.2, dropTargetJson.getAsJsonObject("target").get("y").getAsDouble());
+        assertEquals(2.5, dropTargetJson.getAsJsonObject("target").get("z").getAsDouble());
 
         // /action/eat allows empty body (FoodSelector auto-pick) and validates slot range
         HttpResponse<String> eatBadSlot = client.send(
