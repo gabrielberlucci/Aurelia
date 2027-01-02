@@ -91,5 +91,5 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `GET/POST /memory/world`
 * **Mod Adapters, Providers & Dynamic Mod API:**
   * `GET /adapters/list`
-  * `POST /adapters/call` (typed `ae2` storage network queries/extractions/insertions + real `mekanism` machine controls: `inspect_machine`, `set_side_config`, `set_machine_mode`, `install_upgrade`, `remove_upgrade`, plus Wave 1 & Wave 2 adapters; tombstone/corpse `recover_grave` is locked with `companion_dead` while the companion is dead or awaiting respawn and unlocks after `companion_respawned`)
+  * `POST /adapters/call` (typed `ae2` storage network queries/extractions/insertions + real `mekanism` machine controls: `inspect_machine`, `set_side_config`, `set_machine_mode`, `install_upgrade`, `remove_upgrade`, decorative chiseling adapters `chipped` / `rechiseled` (covering `rechiseledcreate` & `rechipped`) / `chisel`, plus Wave 1 & Wave 2 adapters; tombstone/corpse `recover_grave` is locked with `companion_dead` while the companion is dead or awaiting respawn and unlocks after `companion_respawned`)
   * `GET /mod_api/approvals` (lists permanently approved signatures and active pending `maN` requests)

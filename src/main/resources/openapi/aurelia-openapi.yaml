@@ -213,6 +213,11 @@ paths:
         Supported `relics` actions: `status`, `list_relics`, `list_abilities`, `upgrade_ability`, `trigger_active`.
         Supported `draconicevolution` actions: `inspect_grid`, `install_module`, `remove_module`,
         `configure_module`, `list_dislocator_targets`, `teleport_dislocator`.
+        Supported `chipped` actions: `list_benches` (`status`), `list_variants`, `convert` (`craft`).
+        Supported `rechiseled` actions (covers Rechiseled, Rechiseled: Create, and Rechipped):
+        `status`, `list_variants`, `chisel_inventory` (`convert`), `chisel_block`, `inspect_mechanical_chisel`.
+        Supported `chisel` actions (Chisel Reborn / Chisel Modern): `status`, `list_variants`,
+        `chisel_inventory` (`convert`), `chisel_block`.
         Tombstone `recover_grave` and Corpse `recover_grave` stay locked with code `companion_dead`
         while Muse is dead or awaiting respawn (grave/corpse remains intact); call `POST /action/respawn`
         and wait for `companion_respawned` before retrying recovery.

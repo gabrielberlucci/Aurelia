@@ -147,7 +147,7 @@ class AdapterRegistryTest {
         registry.registerBuiltins();
 
         List<AdapterRegistry.AdapterStatus> list = registry.listAdapters();
-        assertEquals(21, list.size());
+        assertEquals(24, list.size());
 
         AdapterRegistry.AdapterStatus ultimineStatus = list.stream()
                 .filter(s -> s.id().equals("ftbultimine"))
@@ -168,7 +168,8 @@ class AdapterRegistryTest {
         List<String> wave2Ids = List.of(
                 "ae2", "refinedstorage", "toms_storage", "integrateddynamics",
                 "irons_spellbooks", "ars_nouveau",
-                "ironjetpacks", "mekanism", "relics", "draconicevolution"
+                "ironjetpacks", "mekanism", "relics", "draconicevolution",
+                "chipped", "rechiseled", "chisel"
         );
         for (String id : wave2Ids) {
             AdapterRegistry.AdapterStatus status = list.stream()

@@ -5,7 +5,7 @@ description: ModList-guarded reflective adapter loader, lifecycle broadcaster, a
 cluster: providers-adapters
 universe: live
 status: verified
-verified: 2026-12-28 (commit 4d2cd7a on main)
+verified: 2027-01-02 (commit 11abb42 on main)
 entity: src/main/java/dev/aurelia/adapter/AdapterRegistry.java
 ---
 
@@ -19,7 +19,7 @@ Loading adapter classes reflectively by FQCN only when `ModList.isLoaded(modId)`
 
 ## Shape
 
-- `AdapterRegistry.registerBuiltins()` registers 11 Wave 1 adapters (`ftbteams`, `ftbchunks`, `curios`, `sophisticatedbackpacks`, `travelersbackpack`, `tombstone`, `corpse`, `waystones`, `ftbquests`, `ftbultimine`, `apotheosis`) and 10 Wave 2 adapters (`ae2`, `refinedstorage`, `toms_storage`, `integrateddynamics`, `irons_spellbooks`, `ars_nouveau`, `ironjetpacks`, `mekanism`, `relics`, `draconicevolution`) by class-name constants (`21` built-in adapters total).
+- `AdapterRegistry.registerBuiltins()` registers 11 Wave 1 adapters (`ftbteams`, `ftbchunks`, `curios`, `sophisticatedbackpacks`, `travelersbackpack`, `tombstone`, `corpse`, `waystones`, `ftbquests`, `ftbultimine`, `apotheosis`), 10 Wave 2 adapters (`ae2`, `refinedstorage`, `toms_storage`, `integrateddynamics`, `irons_spellbooks`, `ars_nouveau`, `ironjetpacks`, `mekanism`, `relics`, `draconicevolution`), and 3 Wave 3 decorative chiseling adapters (`chipped`, `rechiseled`, `chisel`) by class-name constants (`24` built-in adapters total).
 - `MuseModAdapter` defines lifecycle hooks (`onCompanionJoin`, `onCompanionLeave`, `onRealPlayerJoin`), generic RPC (`call`), and optional capability sub-interfaces: `ChunkClaimProvider`, `CuriosAccessProvider`, `QuestAccessProvider`, `GearMetadataProvider`, `UltimineProvider`, and `ProviderAware` (receiving `ProviderContext`, including `FlightHierarchy`, `SkillTreeRegistry`, `SpellRegistry`, `storageNetworkScanRadius`, `combatSpellMinManaRatio`, `jetpackLandingReserveRatio`, and `requireConfirmationForEndgameUpgrades`).
 - `CallResult` wraps RPC `data` in `Collections.unmodifiableMap(new LinkedHashMap<>(data))` so explicit `null` values in wire-contract payloads never throw `NullPointerException`.
 - Uses `System.Logger` and a testable `Predicate<String>` constructor so `AdapterRegistryTest` and `AdapterCallDispatchTest` run offline without FML `ModList`.
@@ -30,7 +30,7 @@ Citations: `src/main/java/dev/aurelia/adapter/AdapterRegistry.java:30-215`, `src
 
 - **owns:** `RegisteredAdapter` map, reflective factories, RPC dispatch & capability lookup (`ChunkClaimProvider`, `CuriosAccessProvider`)
 - **owned-by:** [AureliaMod](../core/aurelia-mod.md)
-- **joins:** [CompanionSessionManager](../companion/session-manager.md) (`providerContext()` -> `bindProviders`), [FTB Adapters](ftb-adapters.md), [Backpacks and Curios](backpacks-and-curios.md), [Graves and Waystones](graves-and-waystones.md), [Wave 2 Storage and Magic](wave2-storage-and-magic.md), [Wave 2 Tech and Endgame](wave2-tech-and-endgame.md), [BrainBridgeServer](../core/brain-bridge-server.md) (`GET /adapters/list`, `POST /adapters/call`)
+- **joins:** [CompanionSessionManager](../companion/session-manager.md) (`providerContext()` -> `bindProviders`), [FTB Adapters](ftb-adapters.md), [Backpacks and Curios](backpacks-and-curios.md), [Graves and Waystones](graves-and-waystones.md), [Wave 2 Storage and Magic](wave2-storage-and-magic.md), [Wave 2 Tech and Endgame](wave2-tech-and-endgame.md), [Decorative Chiseling Adapters](decorative-chiseling-adapters.md), [BrainBridgeServer](../core/brain-bridge-server.md) (`GET /adapters/list`, `POST /adapters/call`)
 - **looks-like-but-is-not:** [Category Providers](category-providers.md) (category registries hold gameplay capabilities; `AdapterRegistry` owns mod presence, lifecycle, and raw RPC)
 
 ## If you change this

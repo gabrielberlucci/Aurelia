@@ -52,6 +52,9 @@ public final class AdapterRegistry {
     public static final String MEKANISM_ADAPTER_CLASS = "dev.aurelia.adapter.tech.MekanismAdapter";
     public static final String RELICS_ADAPTER_CLASS = "dev.aurelia.adapter.tech.RelicsAdapter";
     public static final String DRACONIC_EVOLUTION_ADAPTER_CLASS = "dev.aurelia.adapter.tech.DraconicEvolutionAdapter";
+    public static final String CHIPPED_ADAPTER_CLASS = "dev.aurelia.adapter.decorative.ChippedAdapter";
+    public static final String RECHISELED_ADAPTER_CLASS = "dev.aurelia.adapter.decorative.RechiseledAdapter";
+    public static final String CHISEL_ADAPTER_CLASS = "dev.aurelia.adapter.decorative.ChiselAdapter";
 
     private static final System.Logger LOGGER = System.getLogger("aurelia-adapters");
 
@@ -200,6 +203,24 @@ public final class AdapterRegistry {
                 "draconicevolution",
                 List.of("upgrade_ui_provider", "teleport_provider", "modular_grid", "dislocator_teleport"),
                 () -> instantiateReflectively(DRACONIC_EVOLUTION_ADAPTER_CLASS)
+        );
+        register(
+                "chipped",
+                "chipped",
+                List.of("chipped_benches", "chipped_variants", "chipped_convert"),
+                () -> instantiateReflectively(CHIPPED_ADAPTER_CLASS)
+        );
+        register(
+                "rechiseled",
+                "rechiseled",
+                List.of("rechiseled_variants", "rechiseled_inventory", "rechiseled_world", "rechiseled_addons"),
+                () -> instantiateReflectively(RECHISELED_ADAPTER_CLASS)
+        );
+        register(
+                "chisel",
+                "chisel",
+                List.of("chisel_variants", "chisel_inventory", "chisel_world"),
+                () -> instantiateReflectively(CHISEL_ADAPTER_CLASS)
         );
     }
 
