@@ -1,23 +1,40 @@
 package dev.aurelia.adapter.storage;
 
+import appeng.api.networking.IGrid;
+import appeng.api.networking.IGridNode;
+import appeng.api.networking.IInWorldGridNodeHost;
+import appeng.api.networking.security.IActionHost;
+import appeng.api.networking.security.IActionSource;
+import appeng.api.networking.storage.IStorageService;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
+import appeng.api.storage.StorageHelper;
+import appeng.items.tools.powered.WirelessTerminalItem;
+import appeng.me.helpers.IGridConnectedBlockEntity;
 import dev.aurelia.adapter.AdapterRegistry;
 import dev.aurelia.adapter.MuseModAdapter;
 import dev.aurelia.memory.WorldMemoryStore;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.provider.StorageProvider;
 import dev.aurelia.safety.SafetyGuard;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import org.jetbrains.annotations.Nullable;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -26,8 +43,7 @@ import java.util.function.IntSupplier;
 
 /**
  * Optional Applied Energistics 2 adapter loaded strictly when {@code ModList.get().isLoaded("ae2")}.
- * Uses an isolated reflective bridge for AE2 grid/ME storage calls so partial modpacks and
- * unbundled transitive dependencies never break compilation or server startup.
+ * Compiled against AE2 19.x ({@code compileOnly}) with zero runtime dependency when AE2 is absent.
  */
 public final class Ae2StorageAdapter implements MuseModAdapter, MuseModAdapter.ProviderAware, StorageProvider {
 
@@ -35,11 +51,7 @@ public final class Ae2StorageAdapter implements MuseModAdapter, MuseModAdapter.P
     public static final String TARGET_MOD_ID = "ae2";
     public static final int PRIORITY = 90;
 
-    private static final String IACTION_HOST_CLASS = "appeng.api.networking.security.IActionHost";
-    private static final String ACTIONABLE_CLASS = "appeng.api.config.Actionable";
-    private static final String AE_ITEM_KEY_CLASS = "appeng.api.stacks.AEItemKey";
-    private static final String STORAGE_HELPER_CLASS = "appeng.api.storage.StorageHelper";
-    private static final String IACTION_SOURCE_CLASS = "appeng.api.networking.security.IActionSource";
+    private static final int VERTICAL_SCAN_HALF_HEIGHT = 6;
 
     @Nullable
     private AdapterRegistry adapterRegistry;
@@ -95,8 +107,14 @@ public final class Ae2StorageAdapter implements MuseModAdapter, MuseModAdapter.P
         List<StorageMatch> matches = new ArrayList<>();
         String q = query != null ? query.query() : "";
         int limit = query != null ? query.limit() : StorageNetworkSupport.DEFAULT_SEARCH_LIMIT;
+        Set<IGrid> visitedGrids = Collections.newSetFromMap(new IdentityHashMap<>());
+
         for (StorageNetworkSupport.NetworkAnchor anchor : anchors) {
-            List<StorageNetworkSupport.NetworkItemEntry> raw = readItemsFromAnchor(player, anchor);
+            IGrid grid = resolveGrid(player, anchor);
+            if (grid == null || !visitedGrids.add(grid)) {
+                continue;
+            }
+            List<StorageNetworkSupport.NetworkItemEntry> raw = readItemsFromGrid(grid);
             if (raw.isEmpty()) {
                 continue;
             }
@@ -120,16 +138,27 @@ public final class Ae2StorageAdapter implements MuseModAdapter, MuseModAdapter.P
             }
         }
         List<StorageNetworkSupport.NetworkAnchor> anchors = discoverAnchors(player, null);
+        Set<IGrid> visitedGrids = Collections.newSetFromMap(new IdentityHashMap<>());
+        boolean sawGrid = false;
+
         for (StorageNetworkSupport.NetworkAnchor anchor : anchors) {
             if (!anchor.wireless() && !checkBlockInteractPermission(player, anchor, null).allowed()) {
                 continue;
             }
-            ExtractResult res = extractFromAnchor(player, anchor, normId, count);
+            IGrid grid = resolveGrid(player, anchor);
+            if (grid == null || !visitedGrids.add(grid)) {
+                continue;
+            }
+            sawGrid = true;
+            ExtractResult res = extractFromGrid(player, grid, normId, count);
             if (res.extractedCount() > 0) {
                 return res;
             }
         }
-        return ExtractResult.empty("No accessible AE2 network contained " + normId + ".");
+        if (!sawGrid) {
+            return ExtractResult.empty("No active AE2 network grid was reachable.");
+        }
+        return ExtractResult.empty("No accessible AE2 network contained " + normId + " (or grid lacked AE power).");
     }
 
     @Override
@@ -138,11 +167,17 @@ public final class Ae2StorageAdapter implements MuseModAdapter, MuseModAdapter.P
             return new InsertResult(0, stack == null ? ItemStack.EMPTY : stack, "Nothing to insert.");
         }
         List<StorageNetworkSupport.NetworkAnchor> anchors = discoverAnchors(player, null);
+        Set<IGrid> visitedGrids = Collections.newSetFromMap(new IdentityHashMap<>());
+
         for (StorageNetworkSupport.NetworkAnchor anchor : anchors) {
             if (!anchor.wireless() && !checkBlockInteractPermission(player, anchor, null).allowed()) {
                 continue;
             }
-            InsertResult res = insertIntoAnchor(player, anchor, stack);
+            IGrid grid = resolveGrid(player, anchor);
+            if (grid == null || !visitedGrids.add(grid)) {
+                continue;
+            }
+            InsertResult res = insertIntoGrid(player, grid, stack);
             if (res.insertedCount() > 0) {
                 return res;
             }
@@ -191,11 +226,19 @@ public final class Ae2StorageAdapter implements MuseModAdapter, MuseModAdapter.P
                     }
                 }
                 ExtractResult res = extract(companion, itemId, count);
-                if (res.extractedCount() > 0) {
-                    for (ItemStack s : res.stacks()) {
-                        if (!companion.getInventory().add(s)) {
-                            companion.drop(s, false);
-                        }
+                if (res.extractedCount() <= 0) {
+                    yield new AdapterRegistry.CallResult(
+                            false,
+                            "extract_failed",
+                            ADAPTER_ID,
+                            norm,
+                            res.message(),
+                            StorageNetworkSupport.buildExtractResponse(ADAPTER_ID, itemId, count, 0, null)
+                    );
+                }
+                for (ItemStack s : res.stacks()) {
+                    if (!companion.getInventory().add(s)) {
+                        companion.drop(s, false);
                     }
                 }
                 yield AdapterRegistry.CallResult.success(ADAPTER_ID, norm, res.message(),
@@ -235,19 +278,31 @@ public final class Ae2StorageAdapter implements MuseModAdapter, MuseModAdapter.P
             case "stats" -> {
                 List<StorageNetworkSupport.NetworkAnchor> anchors = discoverAnchors(companion, confirmationId);
                 int wirelessCount = 0;
-                Set<String> distinct = new java.util.HashSet<>();
+                Set<String> distinct = new HashSet<>();
                 long total = 0;
+                Set<IGrid> visitedGrids = Collections.newSetFromMap(new IdentityHashMap<>());
                 for (StorageNetworkSupport.NetworkAnchor a : anchors) {
                     if (a.wireless()) {
                         wirelessCount++;
                     }
-                    for (StorageNetworkSupport.NetworkItemEntry e : readItemsFromAnchor(companion, a)) {
+                    IGrid grid = resolveGrid(companion, a);
+                    if (grid == null || !visitedGrids.add(grid)) {
+                        continue;
+                    }
+                    for (StorageNetworkSupport.NetworkItemEntry e : readItemsFromGrid(grid)) {
                         distinct.add(e.itemId());
                         total += e.count();
                     }
                 }
                 yield AdapterRegistry.CallResult.success(ADAPTER_ID, norm, "Read AE2 network stats.",
-                        StorageNetworkSupport.buildStatsResponse(ADAPTER_ID, anchors.size(), wirelessCount, distinct.size(), total, Map.of()));
+                        StorageNetworkSupport.buildStatsResponse(
+                                ADAPTER_ID,
+                                anchors.size(),
+                                wirelessCount,
+                                distinct.size(),
+                                total,
+                                Map.of("unique_grids", visitedGrids.size())
+                        ));
             }
             case "register_terminal" -> handleRegisterTerminal(companion, params, norm);
             default -> AdapterRegistry.CallResult.unsupported(ADAPTER_ID, action);
@@ -324,9 +379,9 @@ public final class Ae2StorageAdapter implements MuseModAdapter, MuseModAdapter.P
             }
         }
 
-        // 3. Scan near companion (bounded radius)
+        // 3. Full-coverage scan of loaded chunk BlockEntities within radius (no strided skips)
         int radius = Math.clamp(scanRadiusSupplier.getAsInt(), 4, 32);
-        scanNearbyGridHosts(player, level, dim, player.blockPosition(), Math.min(radius, 12), found, confirmationId);
+        scanNearbyGridHosts(player, level, dim, player.blockPosition(), radius, found, confirmationId);
         return StorageNetworkSupport.deduplicateAndRankAnchors(found);
     }
 
@@ -339,32 +394,41 @@ public final class Ae2StorageAdapter implements MuseModAdapter, MuseModAdapter.P
             List<StorageNetworkSupport.NetworkAnchor> out,
             @Nullable String confirmationId
     ) {
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        for (int dx = -radius; dx <= radius; dx += 2) {
-            for (int dz = -radius; dz <= radius; dz += 2) {
-                for (int dy = -4; dy <= 4; dy++) {
-                    cursor.set(center.getX() + dx, center.getY() + dy, center.getZ() + dz);
-                    if (!level.isLoaded(cursor)) {
-                        continue;
-                    }
-                    BlockEntity be = level.getBlockEntity(cursor);
+        int minChunkX = (center.getX() - radius) >> 4;
+        int maxChunkX = (center.getX() + radius) >> 4;
+        int minChunkZ = (center.getZ() - radius) >> 4;
+        int maxChunkZ = (center.getZ() + radius) >> 4;
+
+        for (int cx = minChunkX; cx <= maxChunkX; cx++) {
+            for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
+                LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
+                if (chunk == null) {
+                    continue;
+                }
+                for (BlockEntity be : chunk.getBlockEntities().values()) {
                     if (!isAe2GridHost(be)) {
                         continue;
                     }
-                    BlockState state = level.getBlockState(cursor);
+                    BlockPos pos = be.getBlockPos();
+                    if (Math.abs(pos.getX() - center.getX()) > radius
+                            || Math.abs(pos.getZ() - center.getZ()) > radius
+                            || Math.abs(pos.getY() - center.getY()) > VERTICAL_SCAN_HALF_HEIGHT) {
+                        continue;
+                    }
+                    BlockState state = level.getBlockState(pos);
                     String blockId = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
                     double dist = Math.sqrt(player.position().distanceToSqr(
-                            cursor.getX() + 0.5, cursor.getY() + 0.5, cursor.getZ() + 0.5));
+                            pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5));
                     StorageNetworkSupport.NetworkAnchor anchor = new StorageNetworkSupport.NetworkAnchor(
                             ADAPTER_ID,
-                            "ae2:" + dim + "@" + cursor.getX() + "," + cursor.getY() + "," + cursor.getZ(),
-                            dim, cursor.getX(), cursor.getY(), cursor.getZ(), false, dist, blockId, null
+                            "ae2:" + dim + "@" + pos.getX() + "," + pos.getY() + "," + pos.getZ(),
+                            dim, pos.getX(), pos.getY(), pos.getZ(), false, dist, blockId, null
                     );
                     if (checkBlockInteractPermission(player, anchor, confirmationId).allowed()) {
                         out.add(anchor);
                         if (worldMemoryStore != null) {
                             worldMemoryStore.upsertStorageTerminal(
-                                    ADAPTER_ID, dim, cursor.getX(), cursor.getY(), cursor.getZ(), blockId, null);
+                                    ADAPTER_ID, dim, pos.getX(), pos.getY(), pos.getZ(), blockId, null);
                         }
                     }
                 }
@@ -392,176 +456,236 @@ public final class Ae2StorageAdapter implements MuseModAdapter, MuseModAdapter.P
         );
     }
 
-    private static boolean isAe2WirelessTerminal(ItemStack stack) {
+    private static boolean isAe2WirelessTerminal(@Nullable ItemStack stack) {
         if (stack == null || stack.isEmpty()) {
             return false;
         }
-        String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
-        return id.startsWith("ae2:") && id.contains("wireless") && id.contains("terminal");
+        return stack.getItem() instanceof WirelessTerminalItem;
     }
 
     private static boolean isAe2GridHost(@Nullable BlockEntity be) {
         if (be == null) {
             return false;
         }
-        try {
-            Class<?> actionHostClass = Class.forName(IACTION_HOST_CLASS);
-            return actionHostClass.isInstance(be);
-        } catch (ClassNotFoundException | LinkageError ignored) {
-            String blockId = BuiltInRegistries.BLOCK.getKey(be.getBlockState().getBlock()).toString();
-            return blockId.startsWith("ae2:");
-        }
+        return be instanceof IGridConnectedBlockEntity
+                || be instanceof IActionHost
+                || be instanceof IInWorldGridNodeHost;
     }
 
     @Nullable
-    private static Object resolveGridStorage(SyntheticPlayer player, StorageNetworkSupport.NetworkAnchor anchor) {
-        if (anchor.wireless() || anchor.x() == null || anchor.y() == null || anchor.z() == null) {
+    private IGrid resolveGrid(SyntheticPlayer player, StorageNetworkSupport.NetworkAnchor anchor) {
+        if (anchor.wireless()) {
+            return resolveWirelessGrid(player, anchor);
+        }
+        if (anchor.x() == null || anchor.y() == null || anchor.z() == null) {
             return null;
         }
-        BlockEntity be = player.serverLevel().getBlockEntity(new BlockPos(anchor.x(), anchor.y(), anchor.z()));
+        BlockPos pos = new BlockPos(anchor.x(), anchor.y(), anchor.z());
+        ServerLevel level = player.serverLevel();
+        if (!level.isLoaded(pos)) {
+            return null;
+        }
+        return resolveGridFromBlockEntity(level.getBlockEntity(pos));
+    }
+
+    @Nullable
+    private IGrid resolveWirelessGrid(SyntheticPlayer player, StorageNetworkSupport.NetworkAnchor anchor) {
+        ItemStack stack = findWirelessTerminalStack(player, anchor.sourceId());
+        if (stack.isEmpty() || !(stack.getItem() instanceof WirelessTerminalItem wt)) {
+            return null;
+        }
+        if (!wt.hasPower(player, 0.5, stack)) {
+            return null;
+        }
+        try {
+            return wt.getLinkedGrid(stack, player.serverLevel(), null);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private ItemStack findWirelessTerminalStack(SyntheticPlayer player, @Nullable String sourceId) {
+        if (sourceId != null && sourceId.startsWith("ae2:wireless:inv:")) {
+            try {
+                int slot = Integer.parseInt(sourceId.substring("ae2:wireless:inv:".length()));
+                if (slot >= 0 && slot < player.getInventory().items.size()) {
+                    ItemStack s = player.getInventory().items.get(slot);
+                    if (isAe2WirelessTerminal(s)) {
+                        return s;
+                    }
+                }
+            } catch (NumberFormatException ignored) {
+                // Fall through to scan
+            }
+        }
+        if (sourceId != null && sourceId.startsWith("ae2:wireless:curios:")
+                && adapterRegistry != null && adapterRegistry.hasCuriosAccess()) {
+            String suffix = sourceId.substring("ae2:wireless:curios:".length());
+            int sep = suffix.lastIndexOf(':');
+            if (sep > 0) {
+                String slotType = suffix.substring(0, sep);
+                try {
+                    int slotIndex = Integer.parseInt(suffix.substring(sep + 1));
+                    for (MuseModAdapter.CurioSlotEntry curio : adapterRegistry.listCurioSlots(player)) {
+                        if (slotType.equals(curio.slotType()) && slotIndex == curio.slotIndex()
+                                && isAe2WirelessTerminal(curio.stack())) {
+                            return curio.stack();
+                        }
+                    }
+                } catch (NumberFormatException ignored) {
+                    // Fall through to scan
+                }
+            }
+        }
+        for (int i = 0; i < player.getInventory().items.size(); i++) {
+            ItemStack s = player.getInventory().items.get(i);
+            if (isAe2WirelessTerminal(s)) {
+                return s;
+            }
+        }
+        if (adapterRegistry != null && adapterRegistry.hasCuriosAccess()) {
+            for (MuseModAdapter.CurioSlotEntry curio : adapterRegistry.listCurioSlots(player)) {
+                if (isAe2WirelessTerminal(curio.stack())) {
+                    return curio.stack();
+                }
+            }
+        }
+        return ItemStack.EMPTY;
+    }
+
+    @Nullable
+    private static IGrid resolveGridFromBlockEntity(@Nullable BlockEntity be) {
         if (be == null) {
             return null;
         }
         try {
-            Method getActionableNode = be.getClass().getMethod("getActionableNode");
-            Object node = getActionableNode.invoke(be);
-            if (node == null) {
-                return null;
+            if (be instanceof IGridConnectedBlockEntity connected) {
+                IGrid grid = connected.getMainNode().getGrid();
+                if (grid != null) {
+                    return grid;
+                }
             }
-            Object grid = node.getClass().getMethod("getGrid").invoke(node);
-            if (grid == null) {
-                return null;
+            if (be instanceof IActionHost host) {
+                IGridNode node = host.getActionableNode();
+                if (node != null && node.getGrid() != null) {
+                    return node.getGrid();
+                }
             }
-            return grid.getClass().getMethod("getStorageService").invoke(grid);
-        } catch (ReflectiveOperationException | LinkageError ignored) {
+            if (be instanceof IInWorldGridNodeHost nodeHost) {
+                IGridNode centerNode = nodeHost.getGridNode(null);
+                if (centerNode != null && centerNode.getGrid() != null) {
+                    return centerNode.getGrid();
+                }
+                for (Direction dir : Direction.values()) {
+                    IGridNode sideNode = nodeHost.getGridNode(dir);
+                    if (sideNode != null && sideNode.getGrid() != null) {
+                        return sideNode.getGrid();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
             return null;
         }
+        return null;
     }
 
-    private static List<StorageNetworkSupport.NetworkItemEntry> readItemsFromAnchor(
-            SyntheticPlayer player,
-            StorageNetworkSupport.NetworkAnchor anchor
-    ) {
-        Object storageService = resolveGridStorage(player, anchor);
-        if (storageService == null) {
-            return List.of();
-        }
+    private static List<StorageNetworkSupport.NetworkItemEntry> readItemsFromGrid(IGrid grid) {
         try {
-            Object inventory = storageService.getClass().getMethod("getInventory").invoke(storageService);
-            Object counter = inventory.getClass().getMethod("getAvailableStacks").invoke(inventory);
-            if (!(counter instanceof Iterable<?> iterable)) {
+            IStorageService storageService = grid.getStorageService();
+            if (storageService == null) {
                 return List.of();
             }
-            Class<?> aeItemKeyClass = Class.forName(AE_ITEM_KEY_CLASS);
             List<StorageNetworkSupport.NetworkItemEntry> out = new ArrayList<>();
-            for (Object entry : iterable) {
+            for (Object2LongMap.Entry<AEKey> entry : storageService.getCachedInventory()) {
                 if (entry == null) {
                     continue;
                 }
-                Object key = entry.getClass().getMethod("getKey").invoke(entry);
-                if (!aeItemKeyClass.isInstance(key)) {
+                long amount = entry.getLongValue();
+                if (amount <= 0L || !(entry.getKey() instanceof AEItemKey itemKey)) {
                     continue;
                 }
-                long amount = ((Number) entry.getClass().getMethod("getLongValue").invoke(entry)).longValue();
-                if (amount <= 0) {
-                    continue;
-                }
-                ItemStack stack = (ItemStack) key.getClass().getMethod("toStack", int.class).invoke(key, 1);
-                String itemId = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+                String itemId = itemKey.getId().toString();
+                String displayName = itemKey.getDisplayName().getString();
                 int clamped = amount > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) amount;
-                out.add(new StorageNetworkSupport.NetworkItemEntry(
-                        itemId, clamped, stack.getHoverName().getString(), List.of()));
+                out.add(new StorageNetworkSupport.NetworkItemEntry(itemId, clamped, displayName, List.of()));
             }
             return out;
-        } catch (ReflectiveOperationException | LinkageError ignored) {
+        } catch (Throwable ignored) {
             return List.of();
         }
     }
 
-    private static ExtractResult extractFromAnchor(
+    private static ExtractResult extractFromGrid(
             SyntheticPlayer player,
-            StorageNetworkSupport.NetworkAnchor anchor,
+            IGrid grid,
             String itemId,
             int count
     ) {
-        Object storageService = resolveGridStorage(player, anchor);
-        if (storageService == null) {
-            return ExtractResult.empty("AE2 grid storage unavailable.");
+        ResourceLocation loc = ResourceLocation.tryParse(itemId);
+        if (loc == null) {
+            return ExtractResult.empty("Invalid item id: " + itemId);
         }
+        var itemOpt = BuiltInRegistries.ITEM.getOptional(loc);
+        if (itemOpt.isEmpty()) {
+            return ExtractResult.empty("Unknown item: " + itemId);
+        }
+        Item item = itemOpt.get();
         try {
-            var itemOpt = BuiltInRegistries.ITEM.getOptional(net.minecraft.resources.ResourceLocation.tryParse(itemId));
-            if (itemOpt.isEmpty()) {
-                return ExtractResult.empty("Unknown item: " + itemId);
+            IStorageService storageService = grid.getStorageService();
+            if (storageService == null) {
+                return ExtractResult.empty("AE2 storage service unavailable.");
             }
-            Class<?> aeItemKeyClass = Class.forName(AE_ITEM_KEY_CLASS);
-            Class<?> actionableClass = Class.forName(ACTIONABLE_CLASS);
-            Class<?> storageHelperClass = Class.forName(STORAGE_HELPER_CLASS);
-            Class<?> actionSourceClass = Class.forName(IACTION_SOURCE_CLASS);
-
-            Object key = aeItemKeyClass.getMethod("of", ItemStack.class).invoke(null, new ItemStack(itemOpt.get()));
-            Object energyService = storageService;
-            Object inventory = storageService.getClass().getMethod("getInventory").invoke(storageService);
-            Object source = actionSourceClass.getMethod("ofPlayer", net.minecraft.world.entity.player.Player.class).invoke(null, player);
-            Object modulate = actionableClass.getField("MODULATE").get(null);
-
-            for (Method m : storageHelperClass.getMethods()) {
-                if (!m.getName().equals("poweredExtraction") || m.getParameterCount() != 5) {
-                    continue;
-                }
-                Object extracted = m.invoke(null, energyService, inventory, key, (long) count, source);
-                if (extracted instanceof Number n && n.longValue() > 0) {
-                    int amt = (int) Math.min(n.longValue(), Integer.MAX_VALUE);
-                    ItemStack stack = (ItemStack) key.getClass().getMethod("toStack", int.class).invoke(key, amt);
-                    return new ExtractResult(amt, List.of(stack), "Extracted " + amt + "x " + itemId + " from AE2.");
-                }
+            AEItemKey key = AEItemKey.of(item);
+            long extracted = StorageHelper.poweredExtraction(
+                    grid.getEnergyService(),
+                    storageService.getInventory(),
+                    key,
+                    count,
+                    IActionSource.ofPlayer(player)
+            );
+            if (extracted <= 0L) {
+                return ExtractResult.empty("Could not extract " + itemId + " from AE2 (absent or insufficient AE power).");
             }
-            // Fallback to direct MEStorage.extract if poweredExtraction signature differs
-            for (Method m : inventory.getClass().getMethods()) {
-                if (m.getName().equals("extract") && m.getParameterCount() == 4) {
-                    Object extracted = m.invoke(inventory, key, (long) count, modulate, source);
-                    if (extracted instanceof Number n && n.longValue() > 0) {
-                        int amt = (int) Math.min(n.longValue(), Integer.MAX_VALUE);
-                        ItemStack stack = (ItemStack) key.getClass().getMethod("toStack", int.class).invoke(key, amt);
-                        return new ExtractResult(amt, List.of(stack), "Extracted " + amt + "x " + itemId + " from AE2.");
-                    }
-                }
+            int total = (int) Math.min(extracted, Integer.MAX_VALUE);
+            List<Integer> chunkSizes = StorageNetworkSupport.splitStackCounts(total, item.getDefaultMaxStackSize());
+            List<ItemStack> stacks = new ArrayList<>(chunkSizes.size());
+            for (int size : chunkSizes) {
+                stacks.add(key.toStack(size));
             }
-        } catch (ReflectiveOperationException | LinkageError ignored) {
+            return new ExtractResult(total, List.copyOf(stacks), "Extracted " + total + "x " + itemId + " from AE2.");
+        } catch (Throwable t) {
+            return ExtractResult.empty("AE2 extraction error: "
+                    + t.getClass().getSimpleName() + (t.getMessage() != null ? ": " + t.getMessage() : ""));
         }
-        return ExtractResult.empty("AE2 extraction unavailable for " + itemId + ".");
     }
 
-    private static InsertResult insertIntoAnchor(
+    private static InsertResult insertIntoGrid(
             SyntheticPlayer player,
-            StorageNetworkSupport.NetworkAnchor anchor,
+            IGrid grid,
             ItemStack stack
     ) {
-        Object storageService = resolveGridStorage(player, anchor);
-        if (storageService == null) {
-            return new InsertResult(0, stack, "AE2 grid storage unavailable.");
-        }
         try {
-            Class<?> aeItemKeyClass = Class.forName(AE_ITEM_KEY_CLASS);
-            Class<?> actionableClass = Class.forName(ACTIONABLE_CLASS);
-            Class<?> actionSourceClass = Class.forName(IACTION_SOURCE_CLASS);
-
-            Object key = aeItemKeyClass.getMethod("of", ItemStack.class).invoke(null, stack);
-            Object inventory = storageService.getClass().getMethod("getInventory").invoke(storageService);
-            Object source = actionSourceClass.getMethod("ofPlayer", net.minecraft.world.entity.player.Player.class).invoke(null, player);
-            Object modulate = actionableClass.getField("MODULATE").get(null);
-
-            for (Method m : inventory.getClass().getMethods()) {
-                if (m.getName().equals("insert") && m.getParameterCount() == 4) {
-                    Object inserted = m.invoke(inventory, key, (long) stack.getCount(), modulate, source);
-                    if (inserted instanceof Number n) {
-                        int ins = (int) Math.min(n.longValue(), stack.getCount());
-                        ItemStack rem = stack.copyWithCount(Math.max(0, stack.getCount() - ins));
-                        return new InsertResult(ins, rem, "Inserted " + ins + " items into AE2.");
-                    }
-                }
+            IStorageService storageService = grid.getStorageService();
+            if (storageService == null) {
+                return new InsertResult(0, stack, "AE2 storage service unavailable.");
             }
-        } catch (ReflectiveOperationException | LinkageError ignored) {
+            AEItemKey key = AEItemKey.of(stack);
+            if (key == null) {
+                return new InsertResult(0, stack, "Item cannot be represented as an AEItemKey.");
+            }
+            long inserted = StorageHelper.poweredInsert(
+                    grid.getEnergyService(),
+                    storageService.getInventory(),
+                    key,
+                    stack.getCount(),
+                    IActionSource.ofPlayer(player)
+            );
+            int ins = (int) Math.min(inserted, stack.getCount());
+            ItemStack rem = stack.copyWithCount(Math.max(0, stack.getCount() - ins));
+            return new InsertResult(ins, rem, "Inserted " + ins + " items into AE2.");
+        } catch (Throwable t) {
+            return new InsertResult(0, stack, "AE2 insertion error: "
+                    + t.getClass().getSimpleName() + (t.getMessage() != null ? ": " + t.getMessage() : ""));
         }
-        return new InsertResult(0, stack, "AE2 insertion unavailable.");
     }
 }

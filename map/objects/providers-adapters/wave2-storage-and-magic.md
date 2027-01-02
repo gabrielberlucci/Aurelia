@@ -5,7 +5,7 @@ description: ModList-guarded AE2, Refined Storage, Tom's Simple Storage, Integra
 cluster: providers-adapters
 universe: live
 status: verified
-verified: 2026-12-26 (commit 5b69fb4 on main)
+verified: 2027-01-02 (commit 4ff39a1 on main)
 entity: src/main/java/dev/aurelia/adapter/storage/StorageNetworkSupport.java
 ---
 
@@ -20,7 +20,7 @@ Splitting the 4 storage network mods into separate `ModList.isLoaded("<mod_id>")
 ## Shape
 
 - **Storage network adapters (`dev.aurelia.adapter.storage.*`, `StorageProvider` at `Tier.NETWORK`):**
-  - `Ae2StorageAdapter` (`id = "ae2"`, priority `90`) — AE2 grid hosts and carried/Curios wireless terminals
+  - `Ae2StorageAdapter` (`id = "ae2"`, priority `90`) — typed AE2 19.x (`compileOnly`, `ModList`-guarded) adapter supporting `IGridConnectedBlockEntity`, `IActionHost`, `CableBusBlockEntity`/`IInWorldGridNodeHost`, and carried/Curios `WirelessTerminalItem#getLinkedGrid`; full-coverage chunk-BE scan (no strided skips), per-`IGrid` identity deduplication, `IStorageService#getCachedInventory()`, `StorageHelper.poweredExtraction/Insert` with `grid.getEnergyService()`, stack splitting, and honest `extract_failed` reporting
   - `RefinedStorageAdapter` (`id = "refinedstorage"`, priority `80`) — Refined Storage 2 network nodes and wireless grids
   - `TomsStorageAdapter` (`id = "toms_storage"`, priority `70`) — Tom's Simple Storage terminals/connectors via `Capabilities.ItemHandler`
   - `IntegratedDynamicsStorageAdapter` (`id = "integrateddynamics"`, priority `60`) — Integrated Dynamics / Integrated Terminals network blocks

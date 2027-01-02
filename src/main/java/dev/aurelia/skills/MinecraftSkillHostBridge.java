@@ -388,6 +388,12 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
                 slotOut.put("count", empty ? 0 : count);
                 slotOut.put("max_stack", maxStack);
                 slotOut.put("role", role);
+                if (m.get("slot_semantic") instanceof String sem && !sem.isBlank()) {
+                    slotOut.put("slot_semantic", sem);
+                }
+                if (m.get("inner_slot_class") instanceof String inner && !inner.isBlank()) {
+                    slotOut.put("inner_slot_class", inner);
+                }
                 slotOut.put("may_place_mode", mayPlaceMode);
                 slotOut.put("may_place", mayPlace);
                 luaSlots.add(slotOut);

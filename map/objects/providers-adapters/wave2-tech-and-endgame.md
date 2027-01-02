@@ -5,7 +5,7 @@ description: ModList-guarded Iron Jetpacks, Mekanism, Relics, and Draconic Evolu
 cluster: providers-adapters
 universe: live
 status: verified
-verified: 2026-12-27 (commit 694f5d5 on main)
+verified: 2027-01-02 (commit 4ff39a1 on main)
 entity: src/main/java/dev/aurelia/adapter/tech/TechAdapterSupport.java
 ---
 
@@ -20,7 +20,7 @@ All optional mod API calls stay inside isolated reflective bridges within each a
 ## Shape
 
 - **`JetpackAdapter` (`id = "ironjetpacks"`):** registers `FlightProvider` (`priority = 75`, `canHover() = true`), reads/drains FE via `Capabilities.EnergyStorage.ITEM`, enforces `jetpackLandingReserveRatio`. RPC actions: `status`, `set_engine`, `set_hover`.
-- **`MekanismAdapter` (`id = "mekanism"`):** registers both `UpgradeUiProvider` (`priority = 80`) and `FlightProvider` (`id = "mekanism_jetpack"`, `priority = 78`, `canHover() = true`). Gates expensive MekaSuit module installs/removals via `SafetyGuard` when `requireConfirmationForEndgameUpgrades` is true. RPC actions: `inspect_machine`, `set_side_config`, `set_machine_mode`, `inspect_mekasuit`, `configure_mekasuit_module`, `install_module`, `remove_module`.
+- **`MekanismAdapter` (`id = "mekanism"`):** compiled against Mekanism 10.7 (`compileOnly`, strictly `ModList`-guarded with zero runtime requirement); registers both `UpgradeUiProvider` (`priority = 80`) and `FlightProvider` (`id = "mekanism_jetpack"`, `priority = 78`, `canHover() = true`). Provides real machine telemetry and controls (`TileComponentConfig`/`ConfigInfo`, `IRedstoneControl`, `TileEntityFactory` auto-sort, `IMekanismChemicalHandler` tank reading & dump, `TileComponentUpgrade` install/remove, `IBlockSecurityUtils` checks, and real `IModuleHelper` MekaSuit toggle). RPC actions: `inspect_machine`, `set_side_config`, `set_machine_mode`, `install_upgrade`, `remove_upgrade`, `inspect_mekasuit`, `configure_mekasuit_module`, `install_module`, `remove_module`.
 - **`RelicsAdapter` (`id = "relics"`):** registers `SkillTreeProvider` (`priority = 80`) feeding `OpportunitySnapshotBuilder.collectUnspentPerks(...)`. RPC actions: `status`, `list_relics`, `list_abilities`, `upgrade_ability`, `trigger_active`.
 - **`DraconicEvolutionAdapter` (`id = "draconicevolution"`):** registers both `UpgradeUiProvider` (`priority = 90`, validated by `TechAdapterSupport.validateGridPlacement`) and `TeleportProvider` (`priority = 70`, Advanced Dislocator). Gates module mutations via `SafetyGuard` when `requireConfirmationForEndgameUpgrades` is true. RPC actions: `inspect_grid`, `install_module`, `remove_module`, `configure_module`, `list_dislocator_targets`, `teleport_dislocator`.
 - **Pure-Java helpers (zero `net.minecraft.*`, `net.neoforged.*`, or `org.slf4j.*` imports):**

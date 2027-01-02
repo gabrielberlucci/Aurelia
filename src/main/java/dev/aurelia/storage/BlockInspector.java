@@ -305,27 +305,48 @@ public final class BlockInspector {
             return;
         }
 
-        if (provider == null) {
-            body.put("container_data_skipped_reason", "no_menu");
-            return;
-        }
-
         AbstractContainerMenu previousMenu = companion.containerMenu;
         AbstractContainerMenu menu = null;
+        boolean openedViaInteraction = false;
         try {
-            menu = provider.createMenu(1, companion.getInventory(), companion);
+            if (provider != null) {
+                menu = provider.createMenu(1, companion.getInventory(), companion);
+                if (menu != null) {
+                    companion.containerMenu = menu;
+                }
+            }
+            if (menu == null) {
+                Map<String, Object> securityDenied = ContainerInspector.checkMekanismSecurityDenied(companion, level, pos, be);
+                if (securityDenied != null) {
+                    body.put("container_data_skipped_reason", "access_denied_security");
+                    body.put("security", securityDenied);
+                    return;
+                }
+                if (ContainerInspector.tryOpenMenuViaBlockInteraction(
+                        companion, level, pos, Direction.NORTH, Vec3.atCenterOf(pos))) {
+                    menu = companion.containerMenu;
+                    openedViaInteraction = true;
+                }
+            }
             if (menu == null) {
                 body.put("container_data_skipped_reason", "no_menu");
                 return;
             }
-            companion.containerMenu = menu;
             List<Integer> data = ContainerInspector.readContainerDataSnapshot(menu);
             body.put("container_data", data);
             body.put("menu_class", menu.getClass().getSimpleName());
         } catch (Throwable t) {
             body.put("container_data_skipped_reason", "menu_error");
         } finally {
-            if (menu != null) {
+            if (openedViaInteraction) {
+                if (companion.containerMenu != companion.inventoryMenu) {
+                    try {
+                        companion.closeContainer();
+                    } catch (Throwable ignored) {
+                        // Isolate modded cleanup faults
+                    }
+                }
+            } else if (menu != null) {
                 try {
                     menu.removed(companion);
                 } catch (Throwable ignored) {

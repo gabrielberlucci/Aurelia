@@ -26,11 +26,19 @@ public final class TechAdapterSupport {
     );
 
     public static final Set<String> MEKANISM_SIDE_MODES = Set.of(
-            "none", "input", "output", "input_output", "input_1", "input_2", "extra", "energy"
+            "none", "input", "output", "output_1", "output_2", "input_output", "input_1", "input_2", "extra", "energy"
     );
 
     public static final Set<String> MEKANISM_REDSTONE_MODES = Set.of(
             "disabled", "high", "low", "pulse"
+    );
+
+    public static final Set<String> MEKANISM_UPGRADES = Set.of(
+            "speed", "energy", "muffling", "filter", "gas", "anchor", "stone_generator"
+    );
+
+    public static final Set<String> MEKANISM_DUMP_MODES = Set.of(
+            "idle", "dumping_excess", "dump", "all"
     );
 
     private TechAdapterSupport() {
@@ -95,6 +103,67 @@ public final class TechAdapterSupport {
             norm = "disabled";
         }
         return MEKANISM_REDSTONE_MODES.contains(norm) ? Optional.of(norm) : Optional.empty();
+    }
+
+    /**
+     * Normalizes a Mekanism machine upgrade type ({@code chemical} aliases to {@code gas};
+     * accepts item ID prefixes such as {@code mekanism:upgrade_speed} or {@code upgrade_energy}).
+     */
+    public static Optional<String> normalizeMekanismUpgrade(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Optional.empty();
+        }
+        String norm = raw.trim().toLowerCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
+        if (norm.startsWith("mekanism:")) {
+            norm = norm.substring("mekanism:".length());
+        }
+        if (norm.startsWith("upgrade_")) {
+            norm = norm.substring("upgrade_".length());
+        }
+        if ("chemical".equals(norm) || "chem".equals(norm)) {
+            norm = "gas";
+        } else if ("muffler".equals(norm) || "silent".equals(norm)) {
+            norm = "muffling";
+        } else if ("stone".equals(norm) || "stonegen".equals(norm)) {
+            norm = "stone_generator";
+        }
+        return MEKANISM_UPGRADES.contains(norm) ? Optional.of(norm) : Optional.empty();
+    }
+
+    /**
+     * Normalizes a Mekanism chemical/infusion dump mode ({@code empty}/{@code clear}/{@code dumping}
+     * alias to {@code dump}; {@code excess} aliases to {@code dumping_excess}).
+     */
+    public static Optional<String> normalizeDumpMode(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Optional.empty();
+        }
+        String norm = raw.trim().toLowerCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
+        if ("dumping".equals(norm) || "empty".equals(norm) || "clear".equals(norm) || "flush".equals(norm)) {
+            norm = "dump";
+        } else if ("excess".equals(norm)) {
+            norm = "dumping_excess";
+        } else if ("dump_all".equals(norm) || "clear_all".equals(norm)) {
+            norm = "all";
+        }
+        return MEKANISM_DUMP_MODES.contains(norm) ? Optional.of(norm) : Optional.empty();
+    }
+
+    /**
+     * Computes how many machine upgrades can actually be installed given the requested count,
+     * current installed count, machine max capacity, and available count in inventory.
+     */
+    public static int computeInstallCount(int requested, int installed, int max, int availableInInventory) {
+        int headroom = Math.max(0, max - Math.max(0, installed));
+        return Math.max(0, Math.min(Math.min(Math.max(0, requested), headroom), Math.max(0, availableInInventory)));
+    }
+
+    /**
+     * Computes how many machine upgrades can actually be removed given the requested count and
+     * current installed count.
+     */
+    public static int computeRemoveCount(int requested, int installed) {
+        return Math.max(0, Math.min(Math.max(0, requested), Math.max(0, installed)));
     }
 
     /**

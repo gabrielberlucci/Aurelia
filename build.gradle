@@ -122,10 +122,10 @@ dependencies {
     compileOnly 'maven.modrinth:irons-spells-n-spellbooks:ZRR0xe46'
     compileOnly 'maven.modrinth:ars-nouveau:QdnXYimH'
 
-    // Wave 2 optional tech, flight, skill-tree, and endgame adapters (ironjetpacks, mekanism,
-    // relics, draconicevolution) use strictly isolated reflective bridges inside each adapter
-    // class so compilation never breaks on unbundled transitive dependencies (Cucumber, OctoLib,
-    // BrandonsCore, CodeChickenLib). Zero runtime requirement.
+    // Wave 2 optional tech, flight, skill-tree, and endgame adapters (strictly compileOnly; zero runtime requirement).
+    // ironjetpacks, relics, and draconicevolution remain isolated reflective bridges to avoid unbundled
+    // transitive dependencies (Cucumber, OctoLib, BrandonsCore, CodeChickenLib).
+    compileOnly 'maven.modrinth:mekanism:FySlQ9qE'
 
     // Optional client-side Jade HUD integration (strictly compileOnly; zero runtime requirement)
     compileOnly 'maven.modrinth:jade:15.11.0+neoforge'

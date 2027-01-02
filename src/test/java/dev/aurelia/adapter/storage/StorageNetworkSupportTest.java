@@ -79,4 +79,30 @@ class StorageNetworkSupportTest {
         assertEquals(0.75, StorageNetworkSupport.doubleParam(params, "ratio", 0.0));
         assertEquals("minecraft:diamond", StorageNetworkSupport.normalizeItemId("DIAMOND"));
     }
+
+    @Test
+    void splitsExtractedStackCountsAndDeduplicatesByGridIdentity() {
+        assertEquals(List.of(64, 64, 22), StorageNetworkSupport.splitStackCounts(150, 64));
+        assertEquals(List.of(1, 1, 1), StorageNetworkSupport.splitStackCounts(3, 1));
+        assertEquals(List.of(), StorageNetworkSupport.splitStackCounts(0, 64));
+        assertEquals(List.of(16, 4), StorageNetworkSupport.splitStackCounts(20, 16));
+
+        Object gridA = new Object();
+        Object gridB = new Object();
+        record AnchorGrid(String id, Object grid) {}
+        List<AnchorGrid> raw = List.of(
+                new AnchorGrid("wireless", gridA),
+                new AnchorGrid("cable_terminal_1", gridA),
+                new AnchorGrid("drive_2", gridB),
+                new AnchorGrid("unlinked", null)
+        );
+        List<AnchorGrid> unique = StorageNetworkSupport.deduplicateByIdentity(raw, AnchorGrid::grid);
+        assertEquals(List.of("wireless", "drive_2"), unique.stream().map(AnchorGrid::id).toList());
+
+        Map<String, Object> failData = StorageNetworkSupport.buildExtractResponse("ae2", "diamond", 10, 0, null);
+        assertEquals("ae2", failData.get("network_type"));
+        assertEquals("minecraft:diamond", failData.get("item_id"));
+        assertEquals(10, failData.get("requested_count"));
+        assertEquals(0, failData.get("extracted_count"));
+    }
 }

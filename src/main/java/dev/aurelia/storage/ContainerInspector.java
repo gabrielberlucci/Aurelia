@@ -17,6 +17,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.MenuProvider;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -26,16 +27,29 @@ import net.minecraft.world.inventory.DataSlot;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.AbstractBannerBlock;
+import net.minecraft.world.level.block.AbstractSkullBlock;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.BellBlock;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.BrushableBlock;
 import net.minecraft.world.level.block.CampfireBlock;
+import net.minecraft.world.level.block.ChiseledBookShelfBlock;
+import net.minecraft.world.level.block.CommandBlock;
 import net.minecraft.world.level.block.ComparatorBlock;
 import net.minecraft.world.level.block.DaylightDetectorBlock;
 import net.minecraft.world.level.block.DecoratedPotBlock;
+import net.minecraft.world.level.block.EndGatewayBlock;
 import net.minecraft.world.level.block.EnderChestBlock;
+import net.minecraft.world.level.block.JigsawBlock;
 import net.minecraft.world.level.block.JukeboxBlock;
+import net.minecraft.world.level.block.LecternBlock;
+import net.minecraft.world.level.block.SculkCatalystBlock;
+import net.minecraft.world.level.block.SculkSensorBlock;
 import net.minecraft.world.level.block.SignBlock;
+import net.minecraft.world.level.block.StructureBlock;
+import net.minecraft.world.level.block.TrialSpawnerBlock;
+import net.minecraft.world.level.block.VaultBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -139,35 +153,54 @@ public final class ContainerInspector {
             return err;
         }
 
-        MenuProvider provider;
-        try {
-            provider = state.getMenuProvider(level, pos);
-            if (provider == null && be instanceof MenuProvider mp) {
-                provider = mp;
-            }
-        } catch (Throwable t) {
-            return BlockInspectionSupport.errorResponse(
-                    "menu_button_error",
-                    "Failed to resolve MenuProvider: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName())
-            );
-        }
-        if (provider == null) {
-            return BlockInspectionSupport.errorResponse(
-                    "no_menu_provider",
-                    "Block " + blockId + " at (" + pos.toShortString() + ") does not expose a MenuProvider"
-            );
-        }
-
         AbstractContainerMenu menu = null;
+        boolean openedViaInteraction = false;
         try {
-            menu = provider.createMenu(1, companion.getInventory(), companion);
+            MenuProvider provider = null;
+            try {
+                provider = state.getMenuProvider(level, pos);
+                if (provider == null && be instanceof MenuProvider mp) {
+                    provider = mp;
+                }
+            } catch (Throwable t) {
+                return BlockInspectionSupport.errorResponse(
+                        "menu_button_error",
+                        "Failed to resolve MenuProvider: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName())
+                );
+            }
+
+            if (provider != null) {
+                menu = provider.createMenu(1, companion.getInventory(), companion);
+                if (menu != null) {
+                    companion.containerMenu = menu;
+                }
+            }
+
+            if (menu == null) {
+                Map<String, Object> securityDenied = checkMekanismSecurityDenied(companion, level, pos, be);
+                if (securityDenied != null) {
+                    Map<String, Object> err = BlockInspectionSupport.errorResponse(
+                            "access_denied_security",
+                            "Mekanism machine at (" + pos.toShortString() + ") is locked by security ("
+                                    + securityDenied.getOrDefault("mode", "private") + ")"
+                    );
+                    err.put("security_blocked", true);
+                    err.put("security", securityDenied);
+                    return err;
+                }
+                if (tryOpenMenuViaBlockInteraction(companion, level, pos, Direction.NORTH, Vec3.atCenterOf(pos))) {
+                    menu = companion.containerMenu;
+                    openedViaInteraction = true;
+                }
+            }
+
             if (menu == null) {
                 return BlockInspectionSupport.errorResponse(
                         "no_menu_provider",
-                        "MenuProvider for " + blockId + " returned a null menu"
+                        "Block " + blockId + " at (" + pos.toShortString() + ") does not expose an openable container menu"
                 );
             }
-            companion.containerMenu = menu;
+
             Inventory playerInv = companion.getInventory();
             List<Integer> dataBefore = readContainerDataSnapshot(menu);
             List<String> slotsBefore = snapshotContainerSlotFingerprints(menu, playerInv);
@@ -211,14 +244,24 @@ public final class ContainerInspector {
                             + (t.getMessage() != null ? ": " + t.getMessage() : "")
             );
         } finally {
-            if (menu != null) {
-                try {
-                    menu.removed(companion);
-                } catch (Throwable ignored) {
-                    // Isolate modded menu close faults
+            if (openedViaInteraction) {
+                if (companion.containerMenu != companion.inventoryMenu) {
+                    try {
+                        companion.closeContainer();
+                    } catch (Throwable ignored) {
+                        companion.containerMenu = companion.inventoryMenu;
+                    }
                 }
+            } else {
+                if (menu != null) {
+                    try {
+                        menu.removed(companion);
+                    } catch (Throwable ignored) {
+                        // Isolate modded menu close faults
+                    }
+                }
+                companion.containerMenu = companion.inventoryMenu;
             }
-            companion.containerMenu = companion.inventoryMenu;
         }
     }
 
@@ -543,7 +586,10 @@ public final class ContainerInspector {
                             + ") requires authentic player interaction (set read_only=false, omit side, and be within survival reach)");
         }
 
-        // Try authentic MenuProvider (AbstractContainerMenu) when in reach and not forced read-only / sided
+        // Try authentic menu opening when in reach and not forced read-only / sided:
+        // 1. Standard MenuProvider (preserving CraftingMenu reuse).
+        // 2. Safe block interaction (useWithoutItem + empty-hand useItemOn) BEFORE IItemHandler fallback
+        //    so interaction-opened modded machines (Mekanism Metallurgic Infuser, AE2 Inscriber) open their real menu.
         if (!readOnly && sameDimension && inReach && side == null) {
             MenuProvider provider = resolveMenuProvider(level, primaryPos);
             if (provider != null) {
@@ -554,9 +600,24 @@ public final class ContainerInspector {
                     return menuResult;
                 }
             }
+            Map<String, Object> securityDenied = checkMekanismSecurityDenied(companion, level, primaryPos, primaryBe);
+            if (securityDenied != null) {
+                Map<String, Object> err = errorMap("access_denied_security",
+                        "Container " + canonical.blockId() + " at (" + primaryPos.toShortString()
+                                + ") is locked by Mekanism security (" + securityDenied.getOrDefault("mode", "private") + ")");
+                err.put("security_blocked", true);
+                err.put("security", securityDenied);
+                return err;
+            }
+            Map<String, Object> interactionResult = inspectViaBlockInteraction(
+                    companion, level, canonical, probeStack, probeItemId, memoryStore, upgradeUiRegistry, accessTarget
+            );
+            if (interactionResult != null) {
+                return interactionResult;
+            }
         }
 
-        // Safe IItemHandler fallback (read-only, sided, blocked chest, or menuless container)
+        // Safe IItemHandler fallback (read-only, sided, blocked chest, or truly menuless container)
         String fallbackReason = readOnly ? "read_only"
                 : side != null ? "sided_query"
                 : !sameDimension ? "cross_dimension_readonly"
@@ -568,16 +629,6 @@ public final class ContainerInspector {
         );
         if (handlerResult != null) {
             return handlerResult;
-        }
-
-        // Fallback for other modded player-context containers that expose neither getMenuProvider nor IItemHandler
-        if (!readOnly && sameDimension && inReach && side == null) {
-            Map<String, Object> interactionResult = inspectViaBlockInteraction(
-                    companion, level, canonical, probeStack, probeItemId, memoryStore, upgradeUiRegistry, accessTarget
-            );
-            if (interactionResult != null) {
-                return interactionResult;
-            }
         }
 
         // Auto-prune if tracked position no longer hosts an IItemHandler
@@ -701,7 +752,8 @@ public final class ContainerInspector {
                     errReqCount);
         }
 
-        // Prefer authentic AbstractContainerMenu when no explicit block side is requested
+        // Prefer authentic AbstractContainerMenu (MenuProvider, then safe block interaction)
+        // before falling back to Capabilities.ItemHandler.BLOCK when no explicit side is requested.
         if (side == null) {
             MenuProvider provider = resolveMenuProvider(level, primaryPos);
             if (provider != null) {
@@ -714,6 +766,24 @@ public final class ContainerInspector {
                     return menuOutcome;
                 }
             }
+            Map<String, Object> securityDenied = checkMekanismSecurityDenied(companion, level, primaryPos, primaryBe);
+            if (securityDenied != null) {
+                Map<String, Object> err = transferErrorMap("access_denied_security",
+                        "Container " + canonical.blockId() + " at (" + primaryPos.toShortString()
+                                + ") is locked by Mekanism security (" + securityDenied.getOrDefault("mode", "private") + ")",
+                        errReqCount);
+                err.put("security_blocked", true);
+                err.put("security", securityDenied);
+                return err;
+            }
+            Map<String, Object> interactionOutcome = transferViaBlockInteraction(
+                    companion, level, canonical, direction,
+                    normalizedItemId, request.sourceSlot(), request.targetSlot(), requestedCount, explicitCount,
+                    safetyGuard, request.confirmationId(), memoryStore, accessTarget
+            );
+            if (interactionOutcome != null) {
+                return interactionOutcome;
+            }
         }
 
         // Fallback to Capabilities.ItemHandler.BLOCK
@@ -724,18 +794,6 @@ public final class ContainerInspector {
         );
         if (handlerOutcome != null) {
             return handlerOutcome;
-        }
-
-        // Fallback for other modded player-context containers that open via useWithoutItem
-        if (side == null) {
-            Map<String, Object> interactionOutcome = transferViaBlockInteraction(
-                    companion, level, canonical, direction,
-                    normalizedItemId, request.sourceSlot(), request.targetSlot(), requestedCount, explicitCount,
-                    safetyGuard, request.confirmationId(), memoryStore, accessTarget
-            );
-            if (interactionOutcome != null) {
-                return interactionOutcome;
-            }
         }
 
         memoryStore.removeChestCoveringPosNoSave(targetDim, requestedPos.getX(), requestedPos.getY(), requestedPos.getZ());
@@ -848,8 +906,15 @@ public final class ContainerInspector {
                 Slot slot = menu.slots.get(i);
                 boolean isPlayerInv = (slot.container == playerInv);
                 ItemStack stack = slot.getItem();
-                SlotClassifier.SlotRole role = SlotClassifier.classifyFromClass(
-                        slot.getClass(), i, menuClassName, isPlayerInv
+                String slotSemanticId = resolveSlotSemanticId(menu, slot);
+                List<String> innerSlotHierarchy = resolveInnerSlotClassHierarchy(slot);
+                SlotClassifier.SlotRole role = SlotClassifier.classify(
+                        SlotClassifier.classHierarchyNames(slot.getClass()),
+                        slotSemanticId,
+                        innerSlotHierarchy,
+                        i,
+                        menuClassName,
+                        isPlayerInv
                 );
                 Boolean mayPlace = probeStack != null ? safeMayPlace(slot, probeStack) : null;
                 boolean mayPickup = safeMayPickup(slot, companion);
@@ -870,6 +935,12 @@ public final class ContainerInspector {
                 entry.put("item", stackSummaryOrNull(stack));
                 entry.put("max_stack_size", probeStack != null ? slot.getMaxStackSize(probeStack) : slot.getMaxStackSize());
                 entry.put("slot_class", slot.getClass().getSimpleName());
+                if (slotSemanticId != null) {
+                    entry.put("slot_semantic", slotSemanticId);
+                }
+                if (innerSlotHierarchy != null && !innerSlotHierarchy.isEmpty()) {
+                    entry.put("inner_slot_class", innerSlotHierarchy.get(0));
+                }
                 entry.put("role", role.name());
                 entry.put("may_place", mayPlace);
                 entry.put("may_pickup", mayPickup);
@@ -1073,7 +1144,16 @@ public final class ContainerInspector {
                 Slot slot = menu.slots.get(i);
                 if (slot.container != playerInv) {
                     containerSlotIndices.add(i);
-                    roles.put(i, SlotClassifier.classifyFromClass(slot.getClass(), i, menuClassName, false));
+                    String slotSemanticId = resolveSlotSemanticId(menu, slot);
+                    List<String> innerSlotHierarchy = resolveInnerSlotClassHierarchy(slot);
+                    roles.put(i, SlotClassifier.classify(
+                            SlotClassifier.classHierarchyNames(slot.getClass()),
+                            slotSemanticId,
+                            innerSlotHierarchy,
+                            i,
+                            menuClassName,
+                            false
+                    ));
                 }
             }
 
@@ -1868,12 +1948,13 @@ public final class ContainerInspector {
     }
 
     /**
-     * Attempts to open a container menu by invoking {@link BlockState#useWithoutItem} on blocks
-     * that require player context to construct their menu (e.g., Lootr instanced containers or
-     * vanilla Ender Chests). Guards against known non-container interactive block entities with
-     * side effects (beds, signs, comparators, daylight detectors, jukeboxes, bells, pots, campfires).
+     * Attempts to open a container menu by invoking {@link BlockState#useWithoutItem} (and, if no
+     * menu opened, {@link BlockState#useItemOn} with {@link ItemStack#EMPTY}) on blocks that open
+     * their authentic menu through block interaction (e.g., Mekanism machines, AE2 Inscriber,
+     * Lootr instanced containers, or vanilla Ender Chests). Guards against known non-container
+     * interactive block entities with unwanted side effects.
      */
-    private static boolean tryOpenMenuViaBlockInteraction(
+    static boolean tryOpenMenuViaBlockInteraction(
             SyntheticPlayer companion,
             ServerLevel level,
             BlockPos pos,
@@ -1893,12 +1974,106 @@ public final class ContainerInspector {
         companion.setShiftKeyDown(false);
         try {
             state.useWithoutItem(level, companion, hit);
+            if (companion.containerMenu == companion.inventoryMenu) {
+                state.useItemOn(ItemStack.EMPTY, level, companion, InteractionHand.MAIN_HAND, hit);
+            }
         } catch (Throwable ignored) {
             return false;
         } finally {
             companion.setShiftKeyDown(prevSneak);
         }
         return companion.containerMenu != companion.inventoryMenu;
+    }
+
+    @Nullable
+    private static String resolveSlotSemanticId(AbstractContainerMenu menu, Slot slot) {
+        if (!menu.getClass().getName().startsWith("appeng.")) {
+            return null;
+        }
+        try {
+            Object semantic = menu.getClass().getMethod("getSlotSemantic", Slot.class).invoke(menu, slot);
+            if (semantic == null) {
+                return null;
+            }
+            Object id = semantic.getClass().getMethod("id").invoke(semantic);
+            return id instanceof String s && !s.isBlank() ? s : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    @Nullable
+    private static List<String> resolveInnerSlotClassHierarchy(Slot slot) {
+        if (!slot.getClass().getName().startsWith("mekanism.")) {
+            return null;
+        }
+        try {
+            Object inner = slot.getClass().getMethod("getInventorySlot").invoke(slot);
+            if (inner == null) {
+                return null;
+            }
+            List<String> hierarchy = SlotClassifier.classHierarchyNames(inner.getClass());
+            return hierarchy.isEmpty() ? null : hierarchy;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    @Nullable
+    static Map<String, Object> checkMekanismSecurityDenied(
+            SyntheticPlayer companion,
+            ServerLevel level,
+            BlockPos pos,
+            @Nullable BlockEntity be
+    ) {
+        if (be == null || !be.getClass().getName().startsWith("mekanism.")) {
+            return null;
+        }
+        try {
+            Class<?> secUtilsClass = Class.forName("mekanism.api.security.IBlockSecurityUtils");
+            Object instance = secUtilsClass.getField("INSTANCE").get(null);
+            Object canAccess = secUtilsClass.getMethod(
+                    "canAccess",
+                    net.minecraft.world.entity.player.Player.class,
+                    net.minecraft.world.level.Level.class,
+                    BlockPos.class,
+                    BlockEntity.class
+            ).invoke(instance, companion, level, pos, be);
+            if (Boolean.FALSE.equals(canAccess)) {
+                Map<String, Object> info = new LinkedHashMap<>();
+                info.put("accessible", false);
+                try {
+                    Object mode = secUtilsClass.getMethod(
+                            "getSecurityMode",
+                            net.minecraft.world.level.Level.class,
+                            BlockPos.class,
+                            BlockEntity.class
+                    ).invoke(instance, level, pos, be);
+                    if (mode != null) {
+                        info.put("mode", mode.toString().toLowerCase(Locale.ROOT));
+                    }
+                } catch (Throwable ignored) {
+                    info.put("mode", "private");
+                }
+                try {
+                    Object ownerUuid = secUtilsClass.getMethod(
+                            "getOwnerUUID",
+                            net.minecraft.world.level.Level.class,
+                            BlockPos.class,
+                            BlockEntity.class
+                    ).invoke(instance, level, pos, be);
+                    if (ownerUuid != null) {
+                        info.put("owner_uuid", ownerUuid.toString());
+                    }
+                } catch (Throwable ignored) {
+                    // Optional owner UUID
+                }
+                return info;
+            }
+        } catch (Throwable ignored) {
+            // Mekanism not present or security API unavailable
+        }
+        return null;
     }
 
     /**
@@ -1981,7 +2156,20 @@ public final class ContainerInspector {
                 && !(block instanceof JukeboxBlock)
                 && !(block instanceof BellBlock)
                 && !(block instanceof DecoratedPotBlock)
-                && !(block instanceof CampfireBlock);
+                && !(block instanceof CampfireBlock)
+                && !(block instanceof LecternBlock)
+                && !(block instanceof ChiseledBookShelfBlock)
+                && !(block instanceof BrushableBlock)
+                && !(block instanceof SculkSensorBlock)
+                && !(block instanceof SculkCatalystBlock)
+                && !(block instanceof TrialSpawnerBlock)
+                && !(block instanceof VaultBlock)
+                && !(block instanceof AbstractBannerBlock)
+                && !(block instanceof AbstractSkullBlock)
+                && !(block instanceof EndGatewayBlock)
+                && !(block instanceof CommandBlock)
+                && !(block instanceof StructureBlock)
+                && !(block instanceof JigsawBlock);
     }
 
     static boolean isLikelyPlayerContextContainer(@Nullable BlockState state, @Nullable BlockEntity be, @Nullable String blockId) {

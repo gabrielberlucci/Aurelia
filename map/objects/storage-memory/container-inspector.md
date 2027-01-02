@@ -5,7 +5,7 @@ description: Generic AbstractContainerMenu + IItemHandler slot introspection (ma
 cluster: storage-memory
 universe: live
 status: verified
-verified: 2026-12-27 (commit 1dcffde on main)
+verified: 2027-01-02 (commit 4ff39a1 on main)
 entity: src/main/java/dev/aurelia/storage/ContainerInspector.java
 ---
 
@@ -24,7 +24,8 @@ Opening a block's authentic `AbstractContainerMenu` (falling back to NeoForge `I
 - When out of reach or wall-occluded (`move_if_needed=true`, `read_only=false`), `ContainerInspector.inspect` reuses an existing matching `ContainerInspectAction` (`already_navigating: true`, refreshing mutable probe fields) or starts a new idempotent `ContainerInspectAction` that navigates to `stand_pos` and auto-inspects via `inspectInReach(...)` on arrival (emitting `container_inspected` + `action_completed`).
 - `ContainerAccessResolver` evaluates all faces of single and double chests (skipping internal shared faces), checks unobstructed `PathGrid` eye-to-face line-of-sight, prefers exposed horizontal/front faces, and feeds both `tryOpenMenuViaBlockInteraction` and `ContainerTransferAction` instead of hardcoded `Direction.UP` / solid centers.
 - Enforces `SURVIVAL_REACH = 4.5`, `MAX_MOVE_IF_NEEDED_DISTANCE = 64.0`, and `MAX_TRANSFER_COUNT = 2304`; pairs with `ContainerTransferAction` and pure-Java `ContainerTransferContract` for lossless `POST /container/transfer` (`deposit`, `withdraw`, `install_upgrade`) with explicit partial/full semantics, and uses `PlayerContextContainerClassifier` to fall back to `useWithoutItem` for player-context containers like Lootr.
-- `SlotClassifier` is pure Java (tested offline by `SlotClassifierTest`) and classifies slot roles (`input`, `fuel`, `output`, `upgrade`, `storage`, etc.) from slot class names, stack limits, and probe results.
+- `ContainerInspector` opens authentic menus in strict order when in reach (`!read_only`, same dimension, `side == null`): (1) `MenuProvider` (preserving `CraftingMenu` reuse), (2) safe block interaction (`tryOpenMenuViaBlockInteraction` calling `useWithoutItem` then empty-hand `useItemOn`, with a hardened blocklist of non-menu side-effect `BlockEntity` blocks and explicit Mekanism security denial reporting `access_denied_security`), and (3) `Capabilities.ItemHandler.BLOCK` fallback only for truly menuless/sided/read-only/out-of-reach containers. `BlockInspector.populateContainerData` and `clickMenuButton` share the same interaction-opened menu path.
+- `SlotClassifier` is pure Java (tested offline by `SlotClassifierTest`) and classifies slot roles (`UPGRADE`, `AUGMENT`, `FUEL`, `EXTRA`, `ENERGY`, `OUTPUT`, `INPUT`, `ARMOR`, `GENERAL`) using optional mod semantic IDs (AE2 `AEBaseMenu#getSlotSemantic`), wrapped inner slot hierarchies (Mekanism `InventoryContainerSlot#getInventorySlot`), outer slot class names, and vanilla menu fallbacks. `/container/inspect` and Lua `host.container_inspect` emit additive `slot_semantic` and `inner_slot_class` metadata per slot.
 - `ContainerInspector.clickMenuButton` serves `POST /container/click_button` (alive companion, reach `<= 4.5`, `SafetyGuard` `BlockOperation.INTERACT`, `button_id` in `0..1024`), snapshots `AbstractContainerMenu` `DataSlot` integers (`readContainerDataSnapshot`) and slot fingerprints before/after `clickMenuButton`, and always closes the menu in `finally`.
 - `BlockInspector` + pure-Java `BlockInspectionSupport` serve `POST /world/inspect_block` (loaded blocks within `<= 64` blocks, `BlockState` properties, per-face Energy/Fluid/Item capabilities across `center` + 6 faces, in-reach `DataSlot` snapshot, and opt-in bounded read-only NBT capped at depth 4 / list 16 / keys 32 / string 160 / 8192 bytes).
 

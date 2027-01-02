@@ -37,7 +37,7 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `POST /vision/capture_player_view`
 * **Storage & Containers:**
   * `GET /storage/search` (unified search: inventory + backpack + network + base chest map)
-  * `POST /container/inspect` (returns slots and `mayPlace`/UpgradeSlots, or starts an idempotent ground/hover multi-face approach; attaches compact `blockage` summary on terminal failure; crafting table menus stay open with `manual_crafting: true` + `menu_kept_open: true`)
+  * `POST /container/inspect` (opens authentic `MenuProvider` or interaction-opened modded `AbstractContainerMenu` before `IItemHandler` fallback, returns slots with mod-aware roles including `EXTRA`/`ENERGY`, optional `slot_semantic`/`inner_slot_class`, and `mayPlace`/UpgradeSlots, or starts an idempotent ground/hover multi-face approach; attaches compact `blockage` summary on terminal failure; crafting table menus stay open with `manual_crafting: true` + `menu_kept_open: true`)
   * `POST /container/click_button` (guarded `AbstractContainerMenu.clickMenuButton` with `button_id` in `0..1024`)
   * `POST /container/transfer` (crafting table `CraftingMenu` stays open and is reused at the same block for manual 3x3 crafting: deposit into grid slots 1..9, withdraw the result from `source_slot: 0`)
 * **Vanilla Actions, Magic & Locomotion:**
@@ -91,5 +91,5 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `GET/POST /memory/world`
 * **Mod Adapters, Providers & Dynamic Mod API:**
   * `GET /adapters/list`
-  * `POST /adapters/call`
+  * `POST /adapters/call` (typed `ae2` storage network queries/extractions/insertions + real `mekanism` machine controls: `inspect_machine`, `set_side_config`, `set_machine_mode`, `install_upgrade`, `remove_upgrade`, plus Wave 1 & Wave 2 adapters)
   * `GET /mod_api/approvals` (lists permanently approved signatures and active pending `maN` requests)

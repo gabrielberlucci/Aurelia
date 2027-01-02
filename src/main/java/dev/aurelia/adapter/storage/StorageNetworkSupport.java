@@ -5,11 +5,15 @@ import dev.aurelia.storage.UnifiedStorageService;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Pure-Java shared helpers for Wave 2 storage network adapters ({@code ae2}, {@code refinedstorage},
@@ -204,6 +208,52 @@ public final class StorageNetworkSupport {
             ));
         }
         return List.copyOf(matches);
+    }
+
+    /**
+     * Splits a total extracted item count into valid stack sizes capped at {@code maxStackSize}
+     * (e.g., {@code 150} with max {@code 64} -> {@code [64, 64, 22]}) so large extractions never
+     * produce oversized {@code ItemStack}s.
+     */
+    public static List<Integer> splitStackCounts(int totalCount, int maxStackSize) {
+        if (totalCount <= 0) {
+            return List.of();
+        }
+        int cap = Math.max(1, maxStackSize);
+        List<Integer> chunks = new ArrayList<>((totalCount + cap - 1) / cap);
+        int remaining = totalCount;
+        while (remaining > 0) {
+            int next = Math.min(remaining, cap);
+            chunks.add(next);
+            remaining -= next;
+        }
+        return List.copyOf(chunks);
+    }
+
+    /**
+     * Deduplicates ordered items by object identity of the key returned by {@code identityExtractor}
+     * (keeping the first occurrence in list order and skipping items whose extracted key is null).
+     * Used to deduplicate multiple anchors belonging to the same {@code IGrid} instance.
+     */
+    public static <T> List<T> deduplicateByIdentity(
+            @Nullable List<T> items,
+            Function<T, @Nullable Object> identityExtractor
+    ) {
+        if (items == null || items.isEmpty()) {
+            return List.of();
+        }
+        Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<T> unique = new ArrayList<>(items.size());
+        for (T item : items) {
+            if (item == null) {
+                continue;
+            }
+            Object identity = identityExtractor.apply(item);
+            if (identity != null && seen.add(identity)) {
+                unique.add(item);
+            }
+        }
+        return List.copyOf(unique);
     }
 
     // --- Standardized RPC response builders ---

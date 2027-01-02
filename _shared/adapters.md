@@ -37,8 +37,8 @@ Generic containers, upgrades, and usable items are handled by the core 95% path 
 
 ### Wave 2 — Proprietary UI/System Mega-Mods (10 Adapters)
 
-* `Ae2StorageAdapter`, `RefinedStorageAdapter`, `TomsStorageAdapter`, `IntegratedDynamicsStorageAdapter` — `StorageProvider` adapters for AE2, Refined Storage, Tom's Simple Storage, and Integrated Dynamics.
-* `MekanismAdapter` — Side Config, machine modes, MekaSuit/Jetpack.
+* `Ae2StorageAdapter`, `RefinedStorageAdapter`, `TomsStorageAdapter`, `IntegratedDynamicsStorageAdapter` — `StorageProvider` adapters for AE2 (typed `IStorageService`/`StorageHelper`/`CableBusBlockEntity`/`WirelessTerminalItem`), Refined Storage, Tom's Simple Storage, and Integrated Dynamics.
+* `MekanismAdapter` — real Side Config (`TileComponentConfig`), machine modes & chemical/infusion tank dump (`IRedstoneControl`, `TileEntityFactory`, `IMekanismChemicalHandler`), machine upgrades (`install_upgrade`/`remove_upgrade` via `TileComponentUpgrade`), security checks, and MekaSuit/Jetpack flight.
 * `IronsSpellsAdapter` — `SpellProvider` (swap spells in Spellbook, cast, read mana/cooldowns).
 * `ArsNouveauAdapter` — `SpellProvider` + glyph creation/selection in Spellbook.
 * `RelicsAdapter` — `SkillTreeProvider` (spend XP on abilities + trigger actives).

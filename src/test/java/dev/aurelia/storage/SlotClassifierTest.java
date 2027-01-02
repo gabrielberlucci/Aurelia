@@ -65,4 +65,40 @@ class SlotClassifierTest {
         assertEquals(SlotClassifier.SlotRole.UPGRADE,
                 SlotClassifier.classifyFromClass(ModdedUpgradeSlot.class, 10, "SomeMenu", false));
     }
+
+    @Test
+    void classifiesAe2SlotSemanticsOverOuterRestrictedInputSlot() {
+        List<String> ae2Restricted = List.of("RestrictedInputSlot", "AppEngSlot", "Slot");
+        assertEquals(SlotClassifier.SlotRole.UPGRADE,
+                SlotClassifier.classify(ae2Restricted, "UPGRADE", null, 4, "InscriberMenu", false));
+        assertTrue(SlotClassifier.SlotRole.UPGRADE.isUpgradeOrAugment());
+
+        assertEquals(SlotClassifier.SlotRole.INPUT,
+                SlotClassifier.classify(ae2Restricted, "INSCRIBER_PLATE_TOP", null, 0, "InscriberMenu", false));
+        assertEquals(SlotClassifier.SlotRole.INPUT,
+                SlotClassifier.classify(ae2Restricted, "MACHINE_INPUT", null, 1, "InscriberMenu", false));
+        assertEquals(SlotClassifier.SlotRole.OUTPUT,
+                SlotClassifier.classify(List.of("OutputSlot", "AppEngSlot", "Slot"), "MACHINE_OUTPUT", null, 3, "InscriberMenu", false));
+    }
+
+    @Test
+    void classifiesMekanismInnerInventorySlotHierarchyIntoExtraEnergyInputOutputUpgrade() {
+        List<String> outerWrapper = List.of("InventoryContainerSlot", "Slot");
+        assertEquals(SlotClassifier.SlotRole.EXTRA,
+                SlotClassifier.classify(outerWrapper, null, List.of("InfusionInventorySlot", "BasicInventorySlot"), 0, "MekanismTileContainer", false));
+        assertEquals(SlotClassifier.SlotRole.EXTRA,
+                SlotClassifier.classify(outerWrapper, null, List.of("ChemicalConversionSlot", "BasicInventorySlot"), 0, "MekanismTileContainer", false));
+        assertEquals(SlotClassifier.SlotRole.ENERGY,
+                SlotClassifier.classify(outerWrapper, null, List.of("EnergyInventorySlot", "BasicInventorySlot"), 3, "MekanismTileContainer", false));
+        assertEquals(SlotClassifier.SlotRole.INPUT,
+                SlotClassifier.classify(outerWrapper, null, List.of("InputInventorySlot", "BasicInventorySlot"), 1, "MekanismTileContainer", false));
+        assertEquals(SlotClassifier.SlotRole.OUTPUT,
+                SlotClassifier.classify(outerWrapper, null, List.of("OutputInventorySlot", "BasicInventorySlot"), 2, "MekanismTileContainer", false));
+        assertEquals(SlotClassifier.SlotRole.UPGRADE,
+                SlotClassifier.classify(outerWrapper, null, List.of("UpgradeInventorySlot", "BasicInventorySlot"), 4, "MekanismTileContainer", false));
+
+        // Player inventory slots ignore inner/semantic hints and stay GENERAL
+        assertEquals(SlotClassifier.SlotRole.GENERAL,
+                SlotClassifier.classify(outerWrapper, "UPGRADE", List.of("InfusionInventorySlot"), 10, "MekanismTileContainer", true));
+    }
 }

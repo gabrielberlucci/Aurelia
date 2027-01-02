@@ -80,4 +80,31 @@ class TechAdapterSupportTest {
         assertEquals(List.of("low_cheap", "low_costly", "high"),
                 ranked.stream().map(SkillTreeProvider.SkillNode::nodeId).toList());
     }
+
+    @Test
+    void normalizesMekanismUpgradesDumpModesAndClampsTransferCounts() {
+        assertEquals(Optional.of("speed"), TechAdapterSupport.normalizeMekanismUpgrade("speed"));
+        assertEquals(Optional.of("speed"), TechAdapterSupport.normalizeMekanismUpgrade("mekanism:upgrade_speed"));
+        assertEquals(Optional.of("energy"), TechAdapterSupport.normalizeMekanismUpgrade("upgrade_energy"));
+        assertEquals(Optional.of("muffling"), TechAdapterSupport.normalizeMekanismUpgrade("muffler"));
+        assertEquals(Optional.of("filter"), TechAdapterSupport.normalizeMekanismUpgrade("FILTER"));
+        assertEquals(Optional.of("gas"), TechAdapterSupport.normalizeMekanismUpgrade("chemical"));
+        assertEquals(Optional.of("gas"), TechAdapterSupport.normalizeMekanismUpgrade("gas"));
+        assertEquals(Optional.of("anchor"), TechAdapterSupport.normalizeMekanismUpgrade("anchor"));
+        assertEquals(Optional.of("stone_generator"), TechAdapterSupport.normalizeMekanismUpgrade("stone-generator"));
+        assertTrue(TechAdapterSupport.normalizeMekanismUpgrade("quantum").isEmpty());
+
+        assertEquals(Optional.of("dump"), TechAdapterSupport.normalizeDumpMode("empty"));
+        assertEquals(Optional.of("dump"), TechAdapterSupport.normalizeDumpMode("clear"));
+        assertEquals(Optional.of("all"), TechAdapterSupport.normalizeDumpMode("dump_all"));
+        assertEquals(Optional.of("dumping_excess"), TechAdapterSupport.normalizeDumpMode("excess"));
+        assertEquals(Optional.of("idle"), TechAdapterSupport.normalizeDumpMode("idle"));
+        assertTrue(TechAdapterSupport.normalizeDumpMode("bogus").isEmpty());
+
+        assertEquals(3, TechAdapterSupport.computeInstallCount(5, 5, 8, 10));
+        assertEquals(2, TechAdapterSupport.computeInstallCount(5, 1, 8, 2));
+        assertEquals(0, TechAdapterSupport.computeInstallCount(5, 8, 8, 10));
+        assertEquals(3, TechAdapterSupport.computeRemoveCount(5, 3));
+        assertEquals(0, TechAdapterSupport.computeRemoveCount(2, 0));
+    }
 }

@@ -3210,5 +3210,9 @@ class BrainBridgeServerTest {
         assertTrue(openApi.contains("operationId: updateCompanionStatus"));
         assertTrue(openApi.contains("StatusUpdateResponse:"));
         assertTrue(openApi.contains("player_item_transfer"));
+        assertTrue(openApi.contains("enum: [UPGRADE, AUGMENT, FUEL, EXTRA, ENERGY, OUTPUT, INPUT, ARMOR, GENERAL]"));
+        assertTrue(openApi.contains("slot_semantic:"));
+        assertTrue(openApi.contains("inner_slot_class:"));
+        assertTrue(openApi.contains("`install_upgrade`, `remove_upgrade`"));
     }
 }
