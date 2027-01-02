@@ -312,4 +312,53 @@ class WorldStateSerializerTest {
         assertTrue(suspendedJson.get("suspended").getAsBoolean());
         assertEquals("combat", suspendedJson.get("suspended_reason").getAsString());
     }
+
+    @Test
+    void serializesActiveEffectsAndBoundedItemComponents() {
+        java.util.Map<String, Object> components = new java.util.LinkedHashMap<>();
+        components.put("minecraft:custom_data", java.util.Map.of("charge", 4200));
+        components.put("modid:pylon_card", java.util.Map.of("filled", 75, "capacity", 100));
+        var pylonCard = new WorldStateSerializer.ItemStackData(
+                "modid:pylon_card", 1, "Pylon Card", components
+        );
+        var speed = new WorldStateSerializer.StatusEffectData(
+                "minecraft:speed", "Speed", 1, 600, false, false, true, true
+        );
+        var companion = new WorldStateSerializer.CompanionStateData(
+                "11111111-2222-3333-4444-555555555555", "Muse", "minecraft:overworld",
+                new WorldStateSerializer.Vec3Data(0.0, 64.0, 0.0),
+                new WorldStateSerializer.RotationData(0.0, 0.0),
+                20.0, 20.0, 20, 5.0, 0, true, false, "survival",
+                new WorldStateSerializer.HeldItemsData(pylonCard, null),
+                new WorldStateSerializer.InventorySummaryData(1, 35, 36, List.of(pylonCard)),
+                List.of(), List.of(), null, null, null, null, null,
+                0, true, false, false, List.of(speed)
+        );
+        var world = new WorldStateSerializer.WorldStateData(
+                true, false, "partner", List.of("minecraft:overworld"),
+                100L, 200L, "clear", List.of("Muse"), 17L, companion
+        );
+
+        JsonObject c = JsonParser.parseString(WorldStateSerializer.toJson(world))
+                .getAsJsonObject().getAsJsonObject("companion");
+        JsonArray effects = c.getAsJsonArray("effects");
+        assertEquals(1, effects.size());
+        JsonObject effect = effects.get(0).getAsJsonObject();
+        assertEquals("minecraft:speed", effect.get("id").getAsString());
+        assertEquals("Speed", effect.get("name").getAsString());
+        assertEquals(1, effect.get("amplifier").getAsInt());
+        assertEquals(600, effect.get("duration_ticks").getAsInt());
+        assertFalse(effect.get("infinite").getAsBoolean());
+        assertFalse(effect.get("ambient").getAsBoolean());
+        assertTrue(effect.get("show_particles").getAsBoolean());
+        assertTrue(effect.get("show_icon").getAsBoolean());
+
+        JsonObject held = c.getAsJsonObject("held_items").getAsJsonObject("main_hand");
+        assertEquals(75, held.getAsJsonObject("components")
+                .getAsJsonObject("modid:pylon_card").get("filled").getAsInt());
+        JsonObject invItem = c.getAsJsonObject("inventory_summary")
+                .getAsJsonArray("items").get(0).getAsJsonObject();
+        assertEquals(4200, invItem.getAsJsonObject("components")
+                .getAsJsonObject("minecraft:custom_data").get("charge").getAsInt());
+    }
 }

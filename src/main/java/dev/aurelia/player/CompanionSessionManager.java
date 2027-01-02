@@ -68,6 +68,7 @@ import dev.aurelia.storage.BaseChestIndexer;
 import dev.aurelia.storage.BlockInspectionSupport;
 import dev.aurelia.storage.BlockInspector;
 import dev.aurelia.storage.ContainerInspector;
+import dev.aurelia.storage.ItemComponentSupport;
 import dev.aurelia.storage.UnifiedStorageService;
 import dev.aurelia.survival.SurvivalReflexController;
 import net.neoforged.fml.ModList;
@@ -76,6 +77,7 @@ import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -91,6 +93,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.player.ChatVisiblity;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameRules;
@@ -2954,6 +2957,10 @@ public final class CompanionSessionManager {
         payload.put("z", z);
         payload.put("auto_respawn", autoRespawn);
         payload.put("awaiting_respawn", !autoRespawn);
+        payload.put("grave_recovery_locked", true);
+        payload.put("guidance",
+                "Grave and corpse recovery is locked while dead; call POST /action/respawn and wait for "
+                        + "companion_respawned before calling recover_grave.");
         payload.put("timestamp", timestamp);
         bridgeState.eventQueue().publish("companion_died", payload);
     }
@@ -3117,10 +3124,12 @@ public final class CompanionSessionManager {
         );
 
         WorldStateSerializer.HeldItemsData heldItems = new WorldStateSerializer.HeldItemsData(
-                toItemStackData(companion.getMainHandItem()),
-                toItemStackData(companion.getOffhandItem())
+                toItemStackData(companion.getMainHandItem(), level.registryAccess()),
+                toItemStackData(companion.getOffhandItem(), level.registryAccess())
         );
-        WorldStateSerializer.InventorySummaryData inventorySummary = summarizeInventory(companion.getInventory());
+        WorldStateSerializer.InventorySummaryData inventorySummary = summarizeInventory(
+                companion.getInventory(), level.registryAccess()
+        );
 
         double radius = Math.max(1.0, nearbyScanRadius);
         double radiusSq = radius * radius;
@@ -3202,7 +3211,7 @@ public final class CompanionSessionManager {
                         entry.slotType(),
                         entry.slotIndex(),
                         entry.cosmetic(),
-                        toItemStackData(entry.stack())
+                        toItemStackData(entry.stack(), level.registryAccess())
                 ));
             }
         }
@@ -3217,6 +3226,23 @@ public final class CompanionSessionManager {
                     bpStats.sources()
             );
         }
+
+        List<WorldStateSerializer.StatusEffectData> effects = new ArrayList<>();
+        for (MobEffectInstance instance : companion.getActiveEffects()) {
+            var effect = instance.getEffect().value();
+            ResourceLocation effectKey = BuiltInRegistries.MOB_EFFECT.getKey(effect);
+            effects.add(new WorldStateSerializer.StatusEffectData(
+                    effectKey != null ? effectKey.toString() : "unknown",
+                    effect.getDisplayName().getString(),
+                    instance.getAmplifier(),
+                    instance.getDuration(),
+                    instance.isInfiniteDuration(),
+                    instance.isAmbient(),
+                    instance.isVisible(),
+                    instance.showIcon()
+            ));
+        }
+        effects.sort(Comparator.comparing(WorldStateSerializer.StatusEffectData::id));
 
         return new WorldStateSerializer.CompanionStateData(
                 companion.getUUID().toString(),
@@ -3244,14 +3270,18 @@ public final class CompanionSessionManager {
                 companion.getInventory().selected,
                 companion.isAlive() && !companion.isAwaitingRespawn(),
                 companion.isAwaitingRespawn(),
-                companion.isSleeping()
+                companion.isSleeping(),
+                effects
         );
     }
 
-    private static WorldStateSerializer.InventorySummaryData summarizeInventory(Inventory inventory) {
+    private static WorldStateSerializer.InventorySummaryData summarizeInventory(
+            Inventory inventory,
+            RegistryAccess registryAccess
+    ) {
         int totalSlots = inventory.items.size();
         int usedSlots = 0;
-        Map<String, ItemAggregate> aggregated = new LinkedHashMap<>();
+        Map<ItemAggregateKey, ItemAggregate> aggregated = new LinkedHashMap<>();
 
         for (int i = 0; i < totalSlots; i++) {
             ItemStack stack = inventory.items.get(i);
@@ -3261,26 +3291,31 @@ public final class CompanionSessionManager {
             usedSlots++;
             String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
             String displayName = stack.getHoverName().getString();
-            aggregated.compute(id, (key, existing) -> existing == null
-                    ? new ItemAggregate(id, stack.getCount(), displayName)
-                    : new ItemAggregate(id, existing.count + stack.getCount(), existing.displayName));
+            Map<String, Object> components = ItemComponentSupport.nonDefaultComponents(stack, registryAccess);
+            ItemAggregateKey key = new ItemAggregateKey(id, components);
+            aggregated.compute(key, (k, existing) -> existing == null
+                    ? new ItemAggregate(id, stack.getCount(), displayName, components)
+                    : new ItemAggregate(id, existing.count + stack.getCount(), existing.displayName, existing.components));
         }
 
         List<WorldStateSerializer.ItemStackData> items = new ArrayList<>(aggregated.size());
         for (ItemAggregate agg : aggregated.values()) {
-            items.add(new WorldStateSerializer.ItemStackData(agg.id, agg.count, agg.displayName));
+            items.add(new WorldStateSerializer.ItemStackData(agg.id, agg.count, agg.displayName, agg.components));
         }
 
         return new WorldStateSerializer.InventorySummaryData(usedSlots, totalSlots - usedSlots, totalSlots, items);
     }
 
     @Nullable
-    private static WorldStateSerializer.ItemStackData toItemStackData(ItemStack stack) {
+    private static WorldStateSerializer.ItemStackData toItemStackData(ItemStack stack, RegistryAccess registryAccess) {
         if (stack == null || stack.isEmpty()) {
             return null;
         }
         String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
-        return new WorldStateSerializer.ItemStackData(id, stack.getCount(), stack.getHoverName().getString());
+        Map<String, Object> components = ItemComponentSupport.nonDefaultComponents(stack, registryAccess);
+        return new WorldStateSerializer.ItemStackData(
+                id, stack.getCount(), stack.getHoverName().getString(), components
+        );
     }
 
     private SyntheticPlayer spawnIntoServer(IdentityStore.IdentityProfile profile) {
@@ -3382,6 +3417,7 @@ public final class CompanionSessionManager {
         payload.put("dimension", respawnLevel.dimension().location().toString());
         payload.put("position", pos);
         payload.put("last_death", lastDeathMap());
+        payload.put("grave_recovery_unlocked", true);
         EventQueue.BridgeEvent event = bridgeState.eventQueue().publish("companion_respawned", payload);
 
         LOGGER.info(
@@ -3503,7 +3539,15 @@ public final class CompanionSessionManager {
         return Math.round(value * 100.0) / 100.0;
     }
 
-    private record ItemAggregate(String id, int count, String displayName) {
+    private record ItemAggregateKey(String id, @Nullable Map<String, Object> components) {
+    }
+
+    private record ItemAggregate(
+            String id,
+            int count,
+            String displayName,
+            @Nullable Map<String, Object> components
+    ) {
     }
 
     public record TeleportResult(

@@ -28,7 +28,7 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `POST /status` (explicit HUD/overhead status label up to 64 chars with optional `ttl_seconds` 1..120 default 60 and `clear_on_wait` default true, or `clear: true` / `status: "idle"`; 409 `companion_offline` when offline)
   * `POST /safety/request_confirmation`
 * **Perception & Vision:**
-  * `GET /world/state` (remains lean: no spatial dumps or multiblock lists; `nearby_entities` include nullable `variant` and `color`)
+  * `GET /world/state` (remains lean: no spatial dumps or multiblock lists; `nearby_entities` include nullable `variant` and `color`; companion includes active potion/status `effects` and bounded non-default item `components` on held/inventory/curios items)
   * `POST /world/scan` (adds on-demand `machines`, `pipes_cables`, `multiblocks` categories, optional `include_multiblocks` default false and auto-enabled by a `multiblocks` filter; emits compact `multiblocks` records and deduplicates raw casing/glass blocks)
   * `POST /world/spatial_summary` (on-demand compact surroundings: enclosure/`enclosure_bounds`, nearest `exits` with `walk|hover` clearance, 6-direction obstruction reports, immediate clearance flags, nearby obstacle summary, and overlapping multiblocks; radius default 8 clamped 3..16; never force-loads chunks)
   * `POST /world/inspect_block` (adapter-free `BlockState`, per-face Energy/Fluid/Item capabilities, `ContainerData`, opt-in bounded read-only NBT)
@@ -37,7 +37,7 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `POST /vision/capture_player_view`
 * **Storage & Containers:**
   * `GET /storage/search` (unified search: inventory + backpack + network + base chest map)
-  * `POST /container/inspect` (opens authentic `MenuProvider` or interaction-opened modded `AbstractContainerMenu` before `IItemHandler` fallback, returns slots with mod-aware roles including `EXTRA`/`ENERGY`, optional `slot_semantic`/`inner_slot_class`, and `mayPlace`/UpgradeSlots, or starts an idempotent ground/hover multi-face approach; attaches compact `blockage` summary on terminal failure; crafting table menus stay open with `manual_crafting: true` + `menu_kept_open: true`)
+  * `POST /container/inspect` (opens authentic `MenuProvider` or interaction-opened modded `AbstractContainerMenu` before `IItemHandler` fallback, returns slots with mod-aware roles including `EXTRA`/`ENERGY`, optional `slot_semantic`/`inner_slot_class`, bounded non-default item `components` on non-empty slots, and `mayPlace`/UpgradeSlots, or starts an idempotent ground/hover multi-face approach; attaches compact `blockage` summary on terminal failure; crafting table menus stay open with `manual_crafting: true` + `menu_kept_open: true`)
   * `POST /container/click_button` (guarded `AbstractContainerMenu.clickMenuButton` with `button_id` in `0..1024`)
   * `POST /container/transfer` (crafting table `CraftingMenu` stays open and is reused at the same block for manual 3x3 crafting: deposit into grid slots 1..9, withdraw the result from `source_slot: 0`)
 * **Vanilla Actions, Magic & Locomotion:**
@@ -91,5 +91,5 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `GET/POST /memory/world`
 * **Mod Adapters, Providers & Dynamic Mod API:**
   * `GET /adapters/list`
-  * `POST /adapters/call` (typed `ae2` storage network queries/extractions/insertions + real `mekanism` machine controls: `inspect_machine`, `set_side_config`, `set_machine_mode`, `install_upgrade`, `remove_upgrade`, plus Wave 1 & Wave 2 adapters)
+  * `POST /adapters/call` (typed `ae2` storage network queries/extractions/insertions + real `mekanism` machine controls: `inspect_machine`, `set_side_config`, `set_machine_mode`, `install_upgrade`, `remove_upgrade`, plus Wave 1 & Wave 2 adapters; tombstone/corpse `recover_grave` is locked with `companion_dead` while the companion is dead or awaiting respawn and unlocks after `companion_respawned`)
   * `GET /mod_api/approvals` (lists permanently approved signatures and active pending `maN` requests)

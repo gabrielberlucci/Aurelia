@@ -57,7 +57,7 @@ public final class ErrorHintPolicy {
                     "Companion is offline; call POST /session/join first, then retry.";
             case "companion_dead" ->
                     "Companion is dead or awaiting respawn; call POST /action/respawn (or wait for auto-respawn) "
-                            + "and POST /session/join before retrying.";
+                            + "and retry after companion_respawned. Grave/corpse recovery stays locked until respawn.";
             case "not_dead" ->
                     "Companion is alive; use POST /action/rescue with mode=unstuck for stuck recovery instead of respawn.";
             case "wrong_dimension", "unknown_dimension" ->

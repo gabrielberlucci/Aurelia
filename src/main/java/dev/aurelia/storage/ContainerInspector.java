@@ -932,7 +932,7 @@ public final class ContainerInspector {
                 Map<String, Object> entry = new LinkedHashMap<>();
                 entry.put("index", i);
                 entry.put("is_player_inventory", isPlayerInv);
-                entry.put("item", stackSummaryOrNull(stack));
+                entry.put("item", stackSummaryOrNull(stack, level.registryAccess()));
                 entry.put("max_stack_size", probeStack != null ? slot.getMaxStackSize(probeStack) : slot.getMaxStackSize());
                 entry.put("slot_class", slot.getClass().getSimpleName());
                 if (slotSemanticId != null) {
@@ -1024,7 +1024,7 @@ public final class ContainerInspector {
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("index", i);
             entry.put("is_player_inventory", false);
-            entry.put("item", stackSummaryOrNull(stack));
+            entry.put("item", stackSummaryOrNull(stack, level.registryAccess()));
             entry.put("max_stack_size", bundle.getSlotLimit(i));
             entry.put("slot_class", handlerClassName);
             entry.put("role", role.name());
@@ -2301,7 +2301,7 @@ public final class ContainerInspector {
     }
 
     @Nullable
-    private static Map<String, Object> stackSummaryOrNull(ItemStack stack) {
+    private static Map<String, Object> stackSummaryOrNull(ItemStack stack, net.minecraft.core.RegistryAccess registryAccess) {
         if (stack == null || stack.isEmpty()) {
             return null;
         }
@@ -2309,6 +2309,10 @@ public final class ContainerInspector {
         map.put("id", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
         map.put("count", stack.getCount());
         map.put("display_name", stack.getHoverName().getString());
+        Map<String, Object> components = ItemComponentSupport.nonDefaultComponents(stack, registryAccess);
+        if (components != null && !components.isEmpty()) {
+            map.put("components", components);
+        }
         return map;
     }
 

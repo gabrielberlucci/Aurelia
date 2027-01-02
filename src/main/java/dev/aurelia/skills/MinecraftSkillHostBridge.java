@@ -345,13 +345,21 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
                 int maxStack = m.get("max_stack_size") instanceof Number n ? Math.max(1, n.intValue()) : 64;
 
                 String itemId = null;
+                String displayName = null;
                 int count = 0;
+                Map<?, ?> itemComponents = null;
                 if (m.get("item") instanceof Map<?, ?> itemMap) {
                     if (itemMap.get("id") instanceof String id && !id.isBlank()) {
                         itemId = id;
                     }
+                    if (itemMap.get("display_name") instanceof String dn && !dn.isBlank()) {
+                        displayName = dn;
+                    }
                     if (itemMap.get("count") instanceof Number c) {
                         count = Math.max(0, c.intValue());
+                    }
+                    if (itemMap.get("components") instanceof Map<?, ?> comps && !comps.isEmpty()) {
+                        itemComponents = comps;
                     }
                 }
                 boolean empty = itemId == null || count <= 0;
@@ -385,9 +393,13 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
                 slotOut.put("index", idx);
                 slotOut.put("empty", empty);
                 slotOut.put("item_id", empty ? null : itemId);
+                slotOut.put("display_name", empty ? null : displayName);
                 slotOut.put("count", empty ? 0 : count);
                 slotOut.put("max_stack", maxStack);
                 slotOut.put("role", role);
+                if (itemComponents != null) {
+                    slotOut.put("components", itemComponents);
+                }
                 if (m.get("slot_semantic") instanceof String sem && !sem.isBlank()) {
                     slotOut.put("slot_semantic", sem);
                 }

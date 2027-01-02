@@ -5,14 +5,7 @@ import dev.aurelia.player.SyntheticPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.nbt.ByteArrayTag;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.IntArrayTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.LongArrayTag;
-import net.minecraft.nbt.NumericTag;
-import net.minecraft.nbt.StringTag;
-import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.MenuProvider;
@@ -34,7 +27,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Generic, adapter-free block and machine inspection for {@code POST /world/inspect_block}.
@@ -360,113 +352,14 @@ public final class BlockInspector {
     private static void populateBoundedNbt(ServerLevel level, BlockEntity be, Map<String, Object> body) {
         try {
             CompoundTag rawTag = be.saveWithoutMetadata(level.registryAccess());
-            AtomicBoolean preTruncated = new AtomicBoolean(false);
-            Object plain = tagToPlainJava(
-                    rawTag,
-                    0,
-                    BlockInspectionSupport.MAX_NBT_DEPTH,
-                    BlockInspectionSupport.MAX_NBT_LIST_ITEMS,
-                    BlockInspectionSupport.MAX_NBT_COMPOUND_KEYS,
-                    preTruncated
-            );
-            BlockInspectionSupport.SanitizedResult sanitized = BlockInspectionSupport.sanitizeNbtTree(
-                    plain, BlockInspectionSupport.SanitizeLimits.DEFAULT
-            );
+            BlockInspectionSupport.SanitizedResult sanitized = NbtTagSupport.bounded(rawTag);
             body.put("nbt", sanitized.value());
-            body.put("nbt_truncated", preTruncated.get() || sanitized.truncated());
+            body.put("nbt_truncated", sanitized.truncated());
         } catch (Throwable t) {
             body.put("nbt", null);
             body.put("nbt_truncated", false);
             body.put("nbt_error", t.getClass().getSimpleName() + (t.getMessage() != null ? ": " + t.getMessage() : ""));
         }
-    }
-
-    private static Object tagToPlainJava(
-            @Nullable Tag tag,
-            int depth,
-            int maxDepth,
-            int maxListItems,
-            int maxCompoundKeys,
-            AtomicBoolean truncated
-    ) {
-        if (tag == null) {
-            return null;
-        }
-        if (tag instanceof NumericTag numeric) {
-            return numeric.getAsNumber();
-        }
-        if (tag instanceof StringTag str) {
-            return str.getAsString();
-        }
-        if (tag instanceof CompoundTag compound) {
-            if (depth >= maxDepth) {
-                truncated.set(true);
-                return "{depth_limit}";
-            }
-            Map<String, Object> out = new LinkedHashMap<>();
-            int count = 0;
-            for (String key : compound.getAllKeys()) {
-                if (count >= maxCompoundKeys) {
-                    truncated.set(true);
-                    break;
-                }
-                out.put(key, tagToPlainJava(compound.get(key), depth + 1, maxDepth, maxListItems, maxCompoundKeys, truncated));
-                count++;
-            }
-            return out;
-        }
-        if (tag instanceof ListTag listTag) {
-            if (depth >= maxDepth) {
-                truncated.set(true);
-                return "[depth_limit]";
-            }
-            int limit = Math.min(listTag.size(), maxListItems);
-            if (listTag.size() > maxListItems) {
-                truncated.set(true);
-            }
-            List<Object> out = new ArrayList<>(limit);
-            for (int i = 0; i < limit; i++) {
-                out.add(tagToPlainJava(listTag.get(i), depth + 1, maxDepth, maxListItems, maxCompoundKeys, truncated));
-            }
-            return out;
-        }
-        if (tag instanceof ByteArrayTag byteArray) {
-            byte[] arr = byteArray.getAsByteArray();
-            if (arr.length > maxListItems) {
-                truncated.set(true);
-            }
-            int limit = Math.min(arr.length, maxListItems);
-            List<Object> out = new ArrayList<>(limit);
-            for (int i = 0; i < limit; i++) {
-                out.add(arr[i]);
-            }
-            return out;
-        }
-        if (tag instanceof IntArrayTag intArray) {
-            int[] arr = intArray.getAsIntArray();
-            if (arr.length > maxListItems) {
-                truncated.set(true);
-            }
-            int limit = Math.min(arr.length, maxListItems);
-            List<Object> out = new ArrayList<>(limit);
-            for (int i = 0; i < limit; i++) {
-                out.add(arr[i]);
-            }
-            return out;
-        }
-        if (tag instanceof LongArrayTag longArray) {
-            long[] arr = longArray.getAsLongArray();
-            if (arr.length > maxListItems) {
-                truncated.set(true);
-            }
-            int limit = Math.min(arr.length, maxListItems);
-            List<Object> out = new ArrayList<>(limit);
-            for (int i = 0; i < limit; i++) {
-                out.add(arr[i]);
-            }
-            return out;
-        }
-        return tag.getAsString();
     }
 
     @Nullable

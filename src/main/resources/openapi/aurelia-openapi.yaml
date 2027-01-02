@@ -213,6 +213,9 @@ paths:
         Supported `relics` actions: `status`, `list_relics`, `list_abilities`, `upgrade_ability`, `trigger_active`.
         Supported `draconicevolution` actions: `inspect_grid`, `install_module`, `remove_module`,
         `configure_module`, `list_dislocator_targets`, `teleport_dislocator`.
+        Tombstone `recover_grave` and Corpse `recover_grave` stay locked with code `companion_dead`
+        while Muse is dead or awaiting respawn (grave/corpse remains intact); call `POST /action/respawn`
+        and wait for `companion_respawned` before retrying recovery.
       requestBody:
         required: true
         content:
@@ -403,8 +406,9 @@ paths:
       summary: Retrieve live companion and world perception snapshot
       description: >
         Returns server dimensions, overworld time and weather, online players, active autonomy mode,
-        and when Muse is online, her full companion snapshot (position, rotation, vitals, inventory,
-        and bounded nearby players/entities).
+        and when Muse is online, her full companion snapshot (position, rotation, vitals, active
+        potion/status `effects`, inventory with bounded non-default item `components`, and bounded
+        nearby players/entities).
       responses:
         "200":
           description: Current world and companion state snapshot.
@@ -1495,6 +1499,7 @@ paths:
         slot roles (UPGRADE, AUGMENT, FUEL, EXTRA, ENERGY, OUTPUT, INPUT, ARMOR, GENERAL) with
         optional `slot_semantic` and `inner_slot_class` metadata, evaluates real
         `slot.mayPlace(ItemStack)` probes when `probe_item` or `probe_inventory_slot` is supplied,
+        exposes bounded non-default 1.21 item data `components` on each non-empty slot when present,
         closes the menu cleanly, and refreshes the Base Chest Map. Crafting table menus
         (`CraftingMenu`) are kept open after inspection so the 3x3 grid persists for manual
         crafting, returning `manual_crafting: true` and `menu_kept_open: true` (grid slots 1..9,
@@ -2561,6 +2566,14 @@ components:
           type: integer
         display_name:
           type: string
+        components:
+          type: ["object", "null"]
+          additionalProperties: true
+          description: >
+            Bounded non-default 1.21 item data components (NBT-equivalent: `minecraft:custom_data`,
+            `minecraft:potion_contents`, `minecraft:damage`, enchantments, modded charge/storage
+            components) capped at depth 4, 16 list items, 32 keys, 160-char strings, and 8192 bytes.
+            Null for plain items without non-default components or when encoding fails.
     HeldItems:
       type: object
       required:
@@ -2645,6 +2658,34 @@ components:
           format: double
         position:
           $ref: "#/components/schemas/Vec3"
+    StatusEffect:
+      type: object
+      required:
+        - id
+        - name
+        - amplifier
+        - duration_ticks
+        - infinite
+        - ambient
+        - show_particles
+        - show_icon
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        amplifier:
+          type: integer
+        duration_ticks:
+          type: integer
+        infinite:
+          type: boolean
+        ambient:
+          type: boolean
+        show_particles:
+          type: boolean
+        show_icon:
+          type: boolean
     CompanionState:
       type: object
       required:
@@ -2665,6 +2706,7 @@ components:
         - inventory_summary
         - nearby_players
         - nearby_entities
+        - effects
       properties:
         uuid:
           type: string
@@ -2705,6 +2747,11 @@ components:
           type: boolean
         sleeping:
           type: boolean
+        effects:
+          type: array
+          description: Active potion/status effects on the companion (id, name, amplifier, duration_ticks, infinite, ambient, show_particles, show_icon).
+          items:
+            $ref: "#/components/schemas/StatusEffect"
         held_items:
           $ref: "#/components/schemas/HeldItems"
         inventory_summary:

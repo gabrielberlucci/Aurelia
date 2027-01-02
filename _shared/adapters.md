@@ -32,7 +32,7 @@ Generic containers, upgrades, and usable items are handled by the core 95% path 
 * `CuriosAdapter` — ring/amulet/backpack/spellbook/relic slots.
 * `ApotheosisAdapter` — World Tier sync + Affix/Gem reading + Reforging Table.
 * `BackpacksAdapter` & `TravelersBackpackAdapter` — Sophisticated Backpacks/Storage (inventory integration + upgrade filter config) and Traveler's Backpack.
-* `GraveAdapter` & `CorpseAdapter` — Corail Tombstone (perks/Knowledge of Death + grave recovery) and Corpse.
+* `GraveAdapter` & `CorpseAdapter` — Corail Tombstone (perks/Knowledge of Death + grave recovery) and Corpse. Both defer `recover_grave` with `companion_dead` (`recovery_locked: true`, `await_respawn: true`, `grave_intact: true`) while the companion is dead or awaiting respawn, expose `recovery_locked` from `list_graves`, and unlock only after `companion_respawned`.
 * `WaystonesAdapter` — `TeleportProvider` for Waystones.
 
 ### Wave 2 — Proprietary UI/System Mega-Mods (10 Adapters)

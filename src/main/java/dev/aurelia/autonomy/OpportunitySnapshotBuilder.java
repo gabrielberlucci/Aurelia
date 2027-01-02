@@ -2,6 +2,7 @@ package dev.aurelia.autonomy;
 
 import dev.aurelia.adapter.AdapterRegistry;
 import dev.aurelia.adapter.MuseModAdapter;
+import dev.aurelia.adapter.grave.GraveRecoveryGuard;
 import dev.aurelia.combat.CombatController;
 import dev.aurelia.combat.GearEvaluator;
 import dev.aurelia.memory.WorldMemoryStore;
@@ -183,6 +184,7 @@ public final class OpportunitySnapshotBuilder {
             MinecraftServer server,
             boolean trustedMode
     ) {
+        boolean awaitingRespawn = GraveRecoveryGuard.deferRecovery(companion);
         try {
             worldMemoryStore.latestDeath().ifPresent(death -> {
                 Map<String, Object> meta = new LinkedHashMap<>();
@@ -192,6 +194,10 @@ public final class OpportunitySnapshotBuilder {
                 meta.put("z", death.z());
                 meta.put("cause", death.cause());
                 meta.put("timestamp", death.timestamp());
+                if (awaitingRespawn) {
+                    meta.put("recovery_locked", true);
+                    meta.put("await_respawn", true);
+                }
                 out.add(OpportunityPolicy.create(
                         "base:death:" + death.dimension(),
                         "base_alert",
@@ -200,8 +206,11 @@ public final class OpportunitySnapshotBuilder {
                         "high",
                         "Recent death location recorded",
                         String.format(Locale.ROOT, "Died in %s at (%.0f, %.0f, %.0f) from %s.",
-                                death.dimension(), death.x(), death.y(), death.z(), death.cause()),
-                        "check_grave_recovery",
+                                death.dimension(), death.x(), death.y(), death.z(), death.cause())
+                                + (awaitingRespawn
+                                ? " Respawn first (POST /action/respawn); grave recovery is locked until respawn."
+                                : ""),
+                        awaitingRespawn ? "respawn_before_grave_recovery" : "check_grave_recovery",
                         meta
                 ));
             });
@@ -220,6 +229,10 @@ public final class OpportunitySnapshotBuilder {
                     Map<String, Object> meta = new LinkedHashMap<>();
                     meta.put("adapter_id", adapterId);
                     meta.put("grave_count", list.size());
+                    if (awaitingRespawn) {
+                        meta.put("recovery_locked", true);
+                        meta.put("await_respawn", true);
+                    }
                     out.add(OpportunityPolicy.create(
                             "base:grave:" + adapterId,
                             "base_alert",
@@ -227,8 +240,11 @@ public final class OpportunitySnapshotBuilder {
                             trustedMode,
                             "high",
                             "Unrecovered grave/corpse (" + adapterId + ")",
-                            list.size() + " recoverable grave(s)/corpse(s) detected via " + adapterId + ".",
-                            "recover_grave",
+                            list.size() + " recoverable grave(s)/corpse(s) detected via " + adapterId + "."
+                                    + (awaitingRespawn
+                                    ? " Locked until respawn: call POST /action/respawn first, then recover_grave."
+                                    : ""),
+                            awaitingRespawn ? "respawn_before_grave_recovery" : "recover_grave",
                             meta
                     ));
                 }

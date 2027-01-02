@@ -279,7 +279,7 @@ public final class SkillHostApiCatalog {
                         r("ok", "boolean", "Inspection success flag"),
                         r("container_type", "string", "Block ID or unknown"),
                         r("pos", "object", "Inspected block coordinates"),
-                        r("slots", "array", "Normalized slot objects with empty/item_id/count/role/may_place"),
+                        r("slots", "array", "Normalized slot objects with empty/item_id/display_name/count/role/may_place; non-empty slots also include bounded non-default item components when present"),
                         r("error", "string", "Present when ok=false")
                 ),
                 List.of("inspect_failed", "not_container", "chunk_unloaded", "invalid_argument"),

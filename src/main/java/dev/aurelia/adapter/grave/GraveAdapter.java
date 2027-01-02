@@ -119,7 +119,21 @@ public final class GraveAdapter implements MuseModAdapter, MuseModAdapter.Provid
         }
         return AdapterRegistry.CallResult.success(ADAPTER_ID, "list_graves",
                 "Listed " + graves.size() + " grave/death records.",
-                Map.of("graves", graves, "has_enchanted_key", findEnchantedGraveKeySlot(companion) >= 0));
+                listGravesData(companion, graves));
+    }
+
+    private static Map<String, Object> listGravesData(SyntheticPlayer companion, List<Map<String, Object>> graves) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("graves", graves);
+        data.put("has_enchanted_key", findEnchantedGraveKeySlot(companion) >= 0);
+        boolean locked = GraveRecoveryGuard.deferRecovery(companion);
+        data.put("recovery_locked", locked);
+        if (locked) {
+            data.put("recovery_locked_reason", "companion_dead");
+            data.put("recovery_locked_hint",
+                    "Respawn first with POST /action/respawn; grave recovery unlocks after companion_respawned.");
+        }
+        return data;
     }
 
     private AdapterRegistry.CallResult recoverGrave(
@@ -127,6 +141,9 @@ public final class GraveAdapter implements MuseModAdapter, MuseModAdapter.Provid
             MinecraftServer server,
             Map<String, Object> params
     ) {
+        if (GraveRecoveryGuard.deferRecovery(companion)) {
+            return GraveRecoveryGuard.deferredResult(ADAPTER_ID, "recover_grave");
+        }
         boolean useKey = !Boolean.FALSE.equals(asBoolean(params.get("use_key")));
         boolean navigate = !Boolean.FALSE.equals(asBoolean(params.get("navigate")));
 
@@ -393,6 +410,11 @@ public final class GraveAdapter implements MuseModAdapter, MuseModAdapter.Provid
         @Override
         public ActionTickResult tick(ActionContext ctx) {
             SyntheticPlayer companion = ctx.companion();
+            if (GraveRecoveryGuard.deferRecovery(companion)) {
+                return ActionTickResult.failed("companion_dead",
+                        "Companion died before recovering the grave; call POST /action/respawn, then retry recover_grave.",
+                        summary());
+            }
             ServerLevel level = resolveLevel(ctx.server(), target.dimension());
             if (level == null || companion.serverLevel() != level) {
                 return ActionTickResult.failed("wrong_dimension",

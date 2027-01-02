@@ -106,8 +106,17 @@ public final class CorpseAdapter implements MuseModAdapter, MuseModAdapter.Provi
             row.put("source", "corpse_death_manager");
             graves.add(row);
         }
+        Map<String, Object> listData = new LinkedHashMap<>();
+        listData.put("graves", graves);
+        boolean locked = GraveRecoveryGuard.deferRecovery(companion);
+        listData.put("recovery_locked", locked);
+        if (locked) {
+            listData.put("recovery_locked_reason", "companion_dead");
+            listData.put("recovery_locked_hint",
+                    "Respawn first with POST /action/respawn; corpse recovery unlocks after companion_respawned.");
+        }
         return AdapterRegistry.CallResult.success(ADAPTER_ID, "list_graves",
-                "Listed " + graves.size() + " Corpse death records.", Map.of("graves", graves));
+                "Listed " + graves.size() + " Corpse death records.", listData);
     }
 
     private AdapterRegistry.CallResult recoverCorpse(
@@ -115,6 +124,9 @@ public final class CorpseAdapter implements MuseModAdapter, MuseModAdapter.Provi
             MinecraftServer server,
             Map<String, Object> params
     ) {
+        if (GraveRecoveryGuard.deferRecovery(companion)) {
+            return GraveRecoveryGuard.deferredResult(ADAPTER_ID, "recover_grave");
+        }
         boolean navigate = !Boolean.FALSE.equals(asBoolean(params.get("navigate")));
 
         // 1. Check for a nearby live CorpseEntity matching Muse's UUID
@@ -369,6 +381,11 @@ public final class CorpseAdapter implements MuseModAdapter, MuseModAdapter.Provi
         @Override
         public ActionTickResult tick(ActionContext ctx) {
             SyntheticPlayer companion = ctx.companion();
+            if (GraveRecoveryGuard.deferRecovery(companion)) {
+                return ActionTickResult.failed("companion_dead",
+                        "Companion died before recovering the corpse; call POST /action/respawn, then retry recover_grave.",
+                        summary());
+            }
             ServerLevel level = resolveLevel(ctx.server(), target.dimension());
             if (level == null || companion.serverLevel() != level) {
                 return ActionTickResult.failed("wrong_dimension",

@@ -64,6 +64,9 @@ public final class WorldStateSerializer {
         map.put("alive", c.alive());
         map.put("awaiting_respawn", c.awaitingRespawn());
         map.put("sleeping", c.sleeping());
+        map.put("effects", c.effects() != null
+                ? c.effects().stream().map(WorldStateSerializer::toEffectMap).toList()
+                : List.of());
 
         Map<String, Object> held = new LinkedHashMap<>();
         held.put("main_hand", c.heldItems().mainHand() != null ? toItemMap(c.heldItems().mainHand()) : null);
@@ -149,11 +152,27 @@ public final class WorldStateSerializer {
         return map;
     }
 
+    private static Map<String, Object> toEffectMap(StatusEffectData effect) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", effect.id());
+        map.put("name", effect.name());
+        map.put("amplifier", effect.amplifier());
+        map.put("duration_ticks", effect.durationTicks());
+        map.put("infinite", effect.infinite());
+        map.put("ambient", effect.ambient());
+        map.put("show_particles", effect.showParticles());
+        map.put("show_icon", effect.showIcon());
+        return map;
+    }
+
     private static Map<String, Object> toItemMap(ItemStackData item) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("id", item.id());
         map.put("count", item.count());
         map.put("display_name", item.displayName());
+        map.put("components", item.components() != null && !item.components().isEmpty()
+                ? item.components()
+                : null);
         return map;
     }
 
@@ -185,7 +204,10 @@ public final class WorldStateSerializer {
     public record RotationData(double yaw, double pitch) {
     }
 
-    public record ItemStackData(String id, int count, String displayName) {
+    public record ItemStackData(String id, int count, String displayName, Map<String, Object> components) {
+        public ItemStackData(String id, int count, String displayName) {
+            this(id, count, displayName, null);
+        }
     }
 
     public record HeldItemsData(ItemStackData mainHand, ItemStackData offHand) {
@@ -255,6 +277,18 @@ public final class WorldStateSerializer {
     ) {
     }
 
+    public record StatusEffectData(
+            String id,
+            String name,
+            int amplifier,
+            int durationTicks,
+            boolean infinite,
+            boolean ambient,
+            boolean showParticles,
+            boolean showIcon
+    ) {
+    }
+
     public record CompanionStateData(
             String uuid,
             String username,
@@ -281,8 +315,43 @@ public final class WorldStateSerializer {
             int selectedHotbarSlot,
             boolean alive,
             boolean awaitingRespawn,
-            boolean sleeping
+            boolean sleeping,
+            List<StatusEffectData> effects
     ) {
+        public CompanionStateData(
+                String uuid,
+                String username,
+                String dimension,
+                Vec3Data position,
+                RotationData rotation,
+                double health,
+                double maxHealth,
+                int foodLevel,
+                double saturation,
+                int experienceLevel,
+                boolean onGround,
+                boolean inWater,
+                String gameMode,
+                HeldItemsData heldItems,
+                InventorySummaryData inventorySummary,
+                List<NearbyPlayerData> nearbyPlayers,
+                List<NearbyEntityData> nearbyEntities,
+                SurvivalStatusData survival,
+                LastDeathData lastDeath,
+                List<CurioSlotData> curios,
+                BackpackSummaryData backpack,
+                Map<String, Object> currentAction,
+                int selectedHotbarSlot,
+                boolean alive,
+                boolean awaitingRespawn,
+                boolean sleeping
+        ) {
+            this(uuid, username, dimension, position, rotation, health, maxHealth, foodLevel, saturation,
+                    experienceLevel, onGround, inWater, gameMode, heldItems, inventorySummary, nearbyPlayers,
+                    nearbyEntities, survival, lastDeath, curios, backpack, currentAction,
+                    selectedHotbarSlot, alive, awaitingRespawn, sleeping, List.of());
+        }
+
         public CompanionStateData(
                 String uuid,
                 String username,
@@ -310,7 +379,7 @@ public final class WorldStateSerializer {
             this(uuid, username, dimension, position, rotation, health, maxHealth, foodLevel, saturation,
                     experienceLevel, onGround, inWater, gameMode, heldItems, inventorySummary, nearbyPlayers,
                     nearbyEntities, survival, lastDeath, curios, backpack, currentAction,
-                    0, true, false, false);
+                    0, true, false, false, List.of());
         }
 
         public CompanionStateData(
@@ -339,7 +408,7 @@ public final class WorldStateSerializer {
             this(uuid, username, dimension, position, rotation, health, maxHealth, foodLevel, saturation,
                     experienceLevel, onGround, inWater, gameMode, heldItems, inventorySummary, nearbyPlayers,
                     nearbyEntities, survival, lastDeath, curios, backpack, null,
-                    0, true, false, false);
+                    0, true, false, false, List.of());
         }
 
         public CompanionStateData(
@@ -365,7 +434,7 @@ public final class WorldStateSerializer {
         ) {
             this(uuid, username, dimension, position, rotation, health, maxHealth, foodLevel, saturation,
                     experienceLevel, onGround, inWater, gameMode, heldItems, inventorySummary, nearbyPlayers,
-                    nearbyEntities, survival, lastDeath, null, null, null);
+                    nearbyEntities, survival, lastDeath, null, null, null, 0, true, false, false, List.of());
         }
 
         public CompanionStateData(
@@ -389,7 +458,7 @@ public final class WorldStateSerializer {
         ) {
             this(uuid, username, dimension, position, rotation, health, maxHealth, foodLevel, saturation,
                     experienceLevel, onGround, inWater, gameMode, heldItems, inventorySummary, nearbyPlayers,
-                    nearbyEntities, null, null, null, null, null);
+                    nearbyEntities, null, null, null, null, null, 0, true, false, false, List.of());
         }
     }
 
