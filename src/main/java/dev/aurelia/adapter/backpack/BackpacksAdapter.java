@@ -27,6 +27,8 @@ import net.p3pp3rf1y.sophisticatedcore.upgrades.FilterLogic;
 import net.p3pp3rf1y.sophisticatedcore.upgrades.IFilteredUpgrade;
 import net.p3pp3rf1y.sophisticatedcore.upgrades.IUpgradeWrapper;
 import net.p3pp3rf1y.sophisticatedcore.upgrades.UpgradeHandler;
+import net.p3pp3rf1y.sophisticatedcore.upgrades.feeding.FeedingUpgradeWrapper;
+import net.p3pp3rf1y.sophisticatedcore.upgrades.feeding.HungerLevel;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -360,6 +362,31 @@ public final class BackpacksAdapter implements MuseModAdapter, MuseModAdapter.Pr
                     "Inspected " + items.size() + " occupied slots.", data);
         }
 
+        if ("insert".equals(normalizedAction) || "deposit".equals(normalizedAction)) {
+            return BackpackTransferHelper.deposit(
+                    ADAPTER_ID,
+                    normalizedAction,
+                    companion,
+                    selected.sourceLocation(),
+                    selected.stack(),
+                    selected.wrapper().getInventoryHandler(),
+                    selected.wrapper()::onContentsNbtUpdated,
+                    params
+            );
+        }
+
+        if ("extract".equals(normalizedAction) || "withdraw".equals(normalizedAction)) {
+            return BackpackTransferHelper.withdraw(
+                    ADAPTER_ID,
+                    normalizedAction,
+                    companion,
+                    selected.sourceLocation(),
+                    selected.wrapper().getInventoryHandler(),
+                    selected.wrapper()::onContentsNbtUpdated,
+                    params
+            );
+        }
+
         if ("install_upgrade".equals(normalizedAction)) {
             Inventory inv = companion.getInventory();
             Integer invSlot = asInt(params.get("inventory_slot"));
@@ -418,6 +445,51 @@ public final class BackpacksAdapter implements MuseModAdapter, MuseModAdapter.Pr
             data.put("item_id", installedId);
             return AdapterRegistry.CallResult.success(ADAPTER_ID, normalizedAction,
                     "Installed " + installedId + " into upgrade slot " + installedSlot + ".", data);
+        }
+
+        if ("remove_upgrade".equals(normalizedAction)) {
+            Integer upgradeSlot = asInt(params.get("upgrade_slot"));
+            if (upgradeSlot == null) {
+                return AdapterRegistry.CallResult.failure("invalid_params",
+                        "upgrade_slot is required for remove_upgrade.", ADAPTER_ID, normalizedAction);
+            }
+            UpgradeHandler uh = selected.wrapper().getUpgradeHandler();
+            if (upgradeSlot < 0 || upgradeSlot >= uh.getSlots()) {
+                return AdapterRegistry.CallResult.failure("invalid_slot",
+                        "upgrade_slot must be between 0 and " + (uh.getSlots() - 1) + ".", ADAPTER_ID, normalizedAction);
+            }
+            Inventory inv = companion.getInventory();
+            Integer targetSlot = asInt(params.get("target_slot"));
+            if (targetSlot != null && (targetSlot < 0 || targetSlot >= inv.items.size())) {
+                return AdapterRegistry.CallResult.failure("invalid_slot",
+                        "target_slot must be between 0 and " + (inv.items.size() - 1) + ".", ADAPTER_ID, normalizedAction);
+            }
+            ItemStack existing = uh.getStackInSlot(upgradeSlot);
+            if (existing.isEmpty()) {
+                return AdapterRegistry.CallResult.failure("upgrade_not_found",
+                        "No upgrade installed in slot " + upgradeSlot + ".", ADAPTER_ID, normalizedAction);
+            }
+            ItemStack pulled = uh.extractItem(upgradeSlot, 1, false);
+            if (pulled.isEmpty()) {
+                return AdapterRegistry.CallResult.failure("cannot_remove_upgrade",
+                        "Upgrade in slot " + upgradeSlot + " could not be extracted.", ADAPTER_ID, normalizedAction);
+            }
+            String removedId = BuiltInRegistries.ITEM.getKey(pulled.getItem()).toString();
+            ItemStack leftover = BackpackTransferHelper.insertIntoInventory(inv, pulled, targetSlot);
+            if (!leftover.isEmpty()) {
+                uh.insertItem(upgradeSlot, leftover, false);
+                return AdapterRegistry.CallResult.failure("inventory_full",
+                        "No space available in Muse's inventory for " + removedId + ".", ADAPTER_ID, normalizedAction);
+            }
+            inv.setChanged();
+            uh.saveInventory();
+            selected.wrapper().onContentsNbtUpdated();
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("source_location", selected.sourceLocation());
+            data.put("upgrade_slot", upgradeSlot);
+            data.put("item_id", removedId);
+            return AdapterRegistry.CallResult.success(ADAPTER_ID, normalizedAction,
+                    "Removed " + removedId + " from upgrade slot " + upgradeSlot + ".", data);
         }
 
         return applyUpgradeAction(selected.wrapper(), normalizedAction, params);
@@ -527,6 +599,44 @@ public final class BackpacksAdapter implements MuseModAdapter, MuseModAdapter.Pr
                         "Updated filter configuration for upgrade slot " + upgradeSlot + ".",
                         describeFilter(filter));
             }
+            case "configure_feeding" -> {
+                Integer upgradeSlot = asInt(params.get("upgrade_slot"));
+                if (upgradeSlot == null) {
+                    yield AdapterRegistry.CallResult.failure("invalid_params",
+                            "upgrade_slot is required for configure_feeding.", ADAPTER_ID, action);
+                }
+                IUpgradeWrapper upgradeWrapper = uh.getSlotWrappers().get(upgradeSlot);
+                if (!(upgradeWrapper instanceof FeedingUpgradeWrapper feeding)) {
+                    yield AdapterRegistry.CallResult.failure("upgrade_not_feeding",
+                            "Upgrade in slot " + upgradeSlot + " is not a feeding upgrade.", ADAPTER_ID, action);
+                }
+                String rawHunger = asString(params.get("feed_at_hunger_level"));
+                if (rawHunger != null && !rawHunger.isBlank()) {
+                    HungerLevel parsed = switch (rawHunger.trim().toLowerCase(Locale.ROOT)) {
+                        case "any" -> HungerLevel.ANY;
+                        case "half" -> HungerLevel.HALF;
+                        case "full" -> HungerLevel.FULL;
+                        default -> null;
+                    };
+                    if (parsed == null) {
+                        yield AdapterRegistry.CallResult.failure("invalid_params",
+                                "feed_at_hunger_level must be one of: any, half, full.", ADAPTER_ID, action);
+                    }
+                    feeding.setFeedAtHungerLevel(parsed);
+                }
+                Boolean feedWhenHurt = asBoolean(params.get("feed_immediately_when_hurt"));
+                if (feedWhenHurt != null) {
+                    feeding.setFeedImmediatelyWhenHurt(feedWhenHurt);
+                }
+                uh.saveInventory();
+                wrapper.onContentsNbtUpdated();
+                Map<String, Object> data = new LinkedHashMap<>();
+                data.put("upgrade_slot", upgradeSlot);
+                data.put("feed_at_hunger_level", feeding.getFeedAtHungerLevel().getSerializedName());
+                data.put("feed_immediately_when_hurt", feeding.shouldFeedImmediatelyWhenHurt());
+                yield AdapterRegistry.CallResult.success(ADAPTER_ID, action,
+                        "Updated feeding configuration for upgrade slot " + upgradeSlot + ".", data);
+            }
             default -> AdapterRegistry.CallResult.unsupported(ADAPTER_ID, action);
         };
     }
@@ -616,6 +726,12 @@ public final class BackpacksAdapter implements MuseModAdapter, MuseModAdapter.Pr
                 row.put("filter", describeFilter(filtered.getFilterLogic()));
             } else {
                 row.put("filtered", false);
+            }
+            if (uw instanceof FeedingUpgradeWrapper feeding) {
+                Map<String, Object> feedingCfg = new LinkedHashMap<>();
+                feedingCfg.put("feed_at_hunger_level", feeding.getFeedAtHungerLevel().getSerializedName());
+                feedingCfg.put("feed_immediately_when_hurt", feeding.shouldFeedImmediatelyWhenHurt());
+                row.put("feeding", feedingCfg);
             }
             upgrades.add(row);
         }

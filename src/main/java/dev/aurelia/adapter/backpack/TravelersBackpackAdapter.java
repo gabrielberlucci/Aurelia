@@ -245,12 +245,40 @@ public final class TravelersBackpackAdapter implements MuseModAdapter, MuseModAd
                     "Found " + rows.size() + " Traveler's Backpacks.", Map.of("backpacks", rows));
         }
 
-        if ("inspect_contents".equals(normalizedAction)) {
-            if (backpacks.isEmpty()) {
+        if ("inspect_contents".equals(normalizedAction)
+                || "insert".equals(normalizedAction)
+                || "deposit".equals(normalizedAction)
+                || "extract".equals(normalizedAction)
+                || "withdraw".equals(normalizedAction)) {
+            BackpackRef selected = selectBackpack(backpacks, params);
+            if (selected == null) {
                 return AdapterRegistry.CallResult.failure("backpack_not_found",
-                        "No Traveler's Backpack found.", ADAPTER_ID, normalizedAction);
+                        "No matching Traveler's Backpack found in inventory, worn, or Curios slots.",
+                        ADAPTER_ID, normalizedAction);
             }
-            BackpackRef selected = backpacks.get(0);
+            if ("insert".equals(normalizedAction) || "deposit".equals(normalizedAction)) {
+                return BackpackTransferHelper.deposit(
+                        ADAPTER_ID,
+                        normalizedAction,
+                        companion,
+                        selected.sourceLocation(),
+                        selected.stack(),
+                        selected.wrapper().getStorage(),
+                        selected.wrapper()::saveStorage,
+                        params
+                );
+            }
+            if ("extract".equals(normalizedAction) || "withdraw".equals(normalizedAction)) {
+                return BackpackTransferHelper.withdraw(
+                        ADAPTER_ID,
+                        normalizedAction,
+                        companion,
+                        selected.sourceLocation(),
+                        selected.wrapper().getStorage(),
+                        selected.wrapper()::saveStorage,
+                        params
+                );
+            }
             ItemStackHandler storage = selected.wrapper().getStorage();
             List<Map<String, Object>> items = new ArrayList<>();
             for (int slot = 0; slot < storage.getSlots(); slot++) {
@@ -271,6 +299,41 @@ public final class TravelersBackpackAdapter implements MuseModAdapter, MuseModAd
         }
 
         return AdapterRegistry.CallResult.unsupported(ADAPTER_ID, action);
+    }
+
+    @Nullable
+    private static BackpackRef selectBackpack(List<BackpackRef> backpacks, Map<String, Object> params) {
+        if (backpacks.isEmpty()) {
+            return null;
+        }
+        Object rawLoc = params.get("source_location");
+        if (rawLoc instanceof String loc && !loc.isBlank()) {
+            String trimmed = loc.trim();
+            for (BackpackRef ref : backpacks) {
+                if (ref.sourceLocation().equalsIgnoreCase(trimmed)) {
+                    return ref;
+                }
+            }
+            return null;
+        }
+        Object rawIdx = params.get("backpack_index");
+        Integer idx = null;
+        if (rawIdx instanceof Number n) {
+            idx = n.intValue();
+        } else if (rawIdx instanceof String s) {
+            try {
+                idx = Integer.parseInt(s.trim());
+            } catch (NumberFormatException ignored) {
+                idx = null;
+            }
+        }
+        if (idx != null) {
+            if (idx < 0 || idx >= backpacks.size()) {
+                return null;
+            }
+            return backpacks.get(idx);
+        }
+        return backpacks.get(0);
     }
 
     private List<BackpackRef> discoverBackpacks(SyntheticPlayer player) {

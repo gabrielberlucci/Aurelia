@@ -204,6 +204,9 @@ paths:
         `inspect_equipped`, `inspect_reforging_table`, `reforge_item`.
         Supported storage network actions (`ae2`, `refinedstorage`, `toms_storage`, `integrateddynamics`):
         `list_terminals`, `search`, `extract`, `insert`, `stats`, `register_terminal`.
+        Supported carried/equipped backpack actions (`sophisticatedbackpacks`, `travelersbackpack`):
+        `list_backpacks`, `inspect_contents`, `insert` (`deposit`), `extract` (`withdraw`)
+        (plus `install_upgrade`, `remove_upgrade`, `list_upgrades`, `toggle_upgrade`, `set_filter`, `configure_feeding` for `sophisticatedbackpacks`).
         Supported `irons_spellbooks` actions: `status`, `list_spells`, `select_slot`, `inscribe_scroll`, `cast`.
         Supported `ars_nouveau` actions: `status`, `list_glyphs`, `list_spells`, `select_slot`, `set_spell`, `cast`.
         Supported `ironjetpacks` actions: `status`, `set_engine`, `set_hover`.
