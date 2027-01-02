@@ -58,6 +58,19 @@ class EventQueueTest {
     }
 
     @Test
+    void failureEventsCarryHintsWhileSuccessEventsStayLean() {
+        EventQueue queue = new EventQueue();
+        EventQueue.BridgeEvent failed = queue.publish("build_failed", Map.of(
+                "code", "out_of_reach",
+                "reason", "Build position is outside reach"
+        ));
+        assertTrue(String.valueOf(failed.payload().get("hint")).contains("Move the companion"));
+
+        EventQueue.BridgeEvent ok = queue.publish("build_completed", Map.of("build_id", "bld-1"));
+        assertFalse(ok.payload().containsKey("hint"));
+    }
+
+    @Test
     void wakesUpImmediatelyWhenEventIsPublishedConcurrently() throws Exception {
         EventQueue queue = new EventQueue();
         CompletableFuture<EventQueue.WaitResult> waiter = CompletableFuture.supplyAsync(() -> {

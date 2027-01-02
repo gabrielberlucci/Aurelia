@@ -3,6 +3,7 @@ package dev.aurelia.builder;
 import com.google.gson.JsonObject;
 import dev.aurelia.action.ActionRunner;
 import dev.aurelia.bridge.BridgeState;
+import dev.aurelia.bridge.ErrorHintPolicy;
 import dev.aurelia.knowledge.ModpackKnowledgeService;
 import dev.aurelia.memory.WorldMemoryStore;
 import dev.aurelia.network.AureliaPayloads;
@@ -637,6 +638,7 @@ public final class BlueprintManager {
                 confirmRes.put("confirmation_id", confirmationId);
                 confirmRes.put("total_blocks", transformed.blockCount());
                 confirmRes.put("direct_limit", directBlueprintMaxBlocks);
+                ErrorHintPolicy.attachHint(confirmRes, "confirmation_required");
                 return new SkillBuildPrepResult(null, confirmRes);
             }
 
@@ -675,6 +677,7 @@ public final class BlueprintManager {
         map.put("ok", false);
         map.put("error", errorCode);
         map.put("reason", reason != null ? reason : errorCode);
+        ErrorHintPolicy.attachHint(map, errorCode);
         return map;
     }
 
@@ -991,6 +994,7 @@ public final class BlueprintManager {
         map.put("ok", false);
         map.put("code", code);
         map.put("error", message);
+        ErrorHintPolicy.attachHint(map, code);
         return map;
     }
 }

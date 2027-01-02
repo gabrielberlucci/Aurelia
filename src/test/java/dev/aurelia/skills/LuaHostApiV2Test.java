@@ -226,6 +226,35 @@ class LuaHostApiV2Test {
     }
 
     @Test
+    void hostErrorsAndContainerInspectNormalizationCarryActionableHints() throws Exception {
+        Map<String, Object> normalized = LuaSandboxEngine.normalizeInspectResult(
+                Map.of("ok", false, "code", "not_a_container", "message", "no menu or handler"),
+                1, 64, 2
+        );
+        String inspectHint = String.valueOf(normalized.get("hint"));
+        assertTrue(inspectHint.contains("host.inspect_block_api"), "Got: " + inspectHint);
+        assertTrue(inspectHint.contains("dedicated mod adapter"), "Got: " + inspectHint);
+
+        String lua = """
+                function run(params)
+                    local p = host.place_block({ item_id = "minecraft:stone", x = 0, y = 64, z = 0 })
+                    return { ok = not p.ok, error = p.error, hint = p.hint }
+                end
+                """;
+        var session = LuaSandboxEngine.createSession(
+                "v2-hint", "hint_v2", lua, new JsonObject(),
+                new V1OnlyMinimalBridge(), SkillRecord.SkillRunConfig.defaults(), 50
+        );
+        var res = runToCompletion(session, 30);
+        assertEquals(LuaSandboxEngine.SessionStatus.COMPLETED, res.status());
+        assertEquals(Boolean.TRUE, res.returnValue().get("ok"));
+        assertEquals("place_block_unavailable", res.returnValue().get("error"));
+        String hint = String.valueOf(res.returnValue().get("hint"));
+        assertTrue(hint.contains("/skills/host_api"), "Got: " + hint);
+        assertTrue(hint.contains("dedicated mod adapter is only needed"), "Got: " + hint);
+    }
+
+    @Test
     void directBlueprintPolicyMatchesSpecThresholdRules() {
         assertTrue(SkillHostBridge.allowDirectBlueprint(12, 64, false, true, false));
         assertTrue(SkillHostBridge.allowDirectBlueprint(64, 64, false, true, false));

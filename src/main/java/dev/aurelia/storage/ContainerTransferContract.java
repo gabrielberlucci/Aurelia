@@ -1,5 +1,6 @@
 package dev.aurelia.storage;
 
+import dev.aurelia.bridge.ErrorHintPolicy;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.LinkedHashMap;
@@ -74,6 +75,7 @@ public final class ContainerTransferContract {
         map.put("code", code);
         map.put("message", message);
         applyOutcomeFields(map, 0, Math.max(0, requestedCount), null, 0);
+        ErrorHintPolicy.attachHint(map, code);
         return map;
     }
 

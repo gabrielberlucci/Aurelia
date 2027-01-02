@@ -985,7 +985,9 @@ class BrainBridgeServerTest {
                 HttpResponse.BodyHandlers.ofString()
         );
         assertEquals(401, missing.statusCode());
-        assertEquals("unauthorized", JsonParser.parseString(missing.body()).getAsJsonObject().get("code").getAsString());
+        JsonObject missingJson = JsonParser.parseString(missing.body()).getAsJsonObject();
+        assertEquals("unauthorized", missingJson.get("code").getAsString());
+        assertTrue(missingJson.get("hint").getAsString().contains("X-Muse-Api-Key"));
 
         HttpResponse<String> wrong = client.send(
                 HttpRequest.newBuilder(URI.create(baseUrl + "/openapi.yaml"))

@@ -3023,7 +3023,13 @@ public final class BrainBridgeServer implements AutoCloseable {
     }
 
     private static void sendJson(HttpExchange exchange, int status, Object payload) throws IOException {
-        byte[] bytes = GSON.toJson(payload).getBytes(StandardCharsets.UTF_8);
+        Object hinted = payload;
+        if (payload instanceof Map<?, ?> rawMap) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> map = (Map<String, Object>) rawMap;
+            hinted = ErrorHintPolicy.withHint(map);
+        }
+        byte[] bytes = GSON.toJson(hinted).getBytes(StandardCharsets.UTF_8);
         sendBytes(exchange, status, "application/json; charset=utf-8", bytes);
     }
 
@@ -3031,6 +3037,7 @@ public final class BrainBridgeServer implements AutoCloseable {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("error", message);
         body.put("code", code);
+        body.put("hint", ErrorHintPolicy.hintFor(code));
         sendJson(exchange, status, body);
     }
 

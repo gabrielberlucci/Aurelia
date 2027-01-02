@@ -56,8 +56,9 @@ info:
     HUD/overhead status, and automatic debounced player_item_transfer perception for real-player
     Q drops and inventory UI exchanges. Agent guidance: when a native action fails or a task needs
     custom/multi-step logic, reuse or author a Lua skill via GET /skills/list, GET /skills/host_api,
-    and POST /skills/run; action_failed and action_stuck events include a `hint` field pointing to
-    the Lua skill runtime.
+    and POST /skills/run; every HTTP error, `ok: false` response, Lua host.* error, and failure event
+    includes a `hint` with the next step. Hints prefer native actions and host.* bindings and only
+    recommend a dedicated mod adapter when no existing route can reach the mod.
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -243,9 +244,10 @@ paths:
         action_completed, action_failed, action_cancelled, survival_alert, survival_ate, survival_retreat,
         combat_engaged, combat_resolved, spell_cast, teleport_executed, container_inspected, container_transferred,
         quest_reward_claimed, player_view_shared, player_item_transfer, and opportunity_snapshot.
-        `action_failed` and `action_stuck` payloads include a `hint` field pointing Muse to the
-        sandboxed Lua skill runtime (`GET /skills/host_api`, `GET /skills/list`, `POST /skills/run`)
-        when a native action fails or cannot cover the task.
+        `action_failed`, `action_stuck`, `build_failed`, and `skill_failed` payloads include a `hint`
+        field with the next native or Lua skill step (`GET /skills/host_api`, `GET /skills/list`,
+        `POST /skills/run`); hints only recommend a dedicated mod adapter when no native action or
+        host.* binding can reach the mod.
       parameters:
         - name: since_id
           in: query
@@ -2060,7 +2062,8 @@ paths:
         default 64, returning `confirmation_required` with a Ghost Preview when exceeded and untrusted),
         plus `inspect_block_api`/`invoke_block_api` and synchronous `spatial_summary(opts?)`.
         Use this runtime when a native `/action/*` cannot complete the task or the task needs
-        custom/multi-step logic; `action_failed`/`action_stuck` events carry a `hint` reminder.
+        custom/multi-step logic; every error payload and failure event carries a `hint` reminding
+        the next native or Lua skill step.
       requestBody:
         required: true
         content:
@@ -2485,11 +2488,15 @@ components:
       required:
         - error
         - code
+        - hint
       properties:
         error:
           type: string
         code:
           type: string
+        hint:
+          type: string
+          description: Actionable next step; prefers native actions and Lua host.* bindings, mentioning a dedicated mod adapter only when no existing route can reach the mod.
     Vec3:
       type: object
       required:

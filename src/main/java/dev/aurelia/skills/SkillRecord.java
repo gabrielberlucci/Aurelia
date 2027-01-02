@@ -2,6 +2,7 @@ package dev.aurelia.skills;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import dev.aurelia.bridge.ErrorHintPolicy;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -137,6 +138,7 @@ public final class SkillRecord {
             map.put("source_snippet", sourceSnippet != null ? sourceSnippet : List.of());
             map.put("step_trace", stepTrace != null ? stepTrace : List.of());
             map.put("environment_diagnostics", environmentDiagnostics != null ? environmentDiagnostics : Map.of());
+            map.put("hint", ErrorHintPolicy.hintFor(errorCode));
             return map;
         }
     }

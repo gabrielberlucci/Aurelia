@@ -4,6 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.aurelia.action.InteractHitMath;
 import dev.aurelia.action.UseItemTracker;
+import dev.aurelia.bridge.ErrorHintPolicy;
 import dev.aurelia.storage.BlockInspectionSupport;
 import org.jetbrains.annotations.Nullable;
 import org.squiddev.cobalt.Constants;
@@ -329,7 +330,7 @@ public final class LuaSandboxEngine {
                 pendingOpMeta = null;
 
                 resumeInput = completedMap != null && !completedMap.isEmpty()
-                        ? LuaJsonCodec.javaToLua(luaState, completedMap)
+                        ? LuaJsonCodec.javaToLua(luaState, ErrorHintPolicy.withHint(completedMap))
                         : Constants.NIL;
             } else if (!started) {
                 started = true;
@@ -778,7 +779,7 @@ public final class LuaSandboxEngine {
                         elapsedTicks, line, "host.container_inspect", traceArgs,
                         ok, 0, ok ? ("slots=" + slotCount) : ("failed: " + err), err
                 );
-                return LuaJsonCodec.javaToLua(state, normalized);
+                return resultToLua(state, normalized);
             }
         }
 
@@ -800,7 +801,7 @@ public final class LuaSandboxEngine {
                         Map.of("adapter_id", adapterId, "action", action),
                         ok, 0, ok ? "ok" : ("failed: " + err), err
                 );
-                return LuaJsonCodec.javaToLua(state, result);
+                return resultToLua(state, result);
             }
         }
 
@@ -870,7 +871,7 @@ public final class LuaSandboxEngine {
                     boolean ok = Boolean.TRUE.equals(immediate.get("ok"));
                     String err = ok ? null : String.valueOf(immediate.getOrDefault("error", "move_failed"));
                     stepTrace.record(elapsedTicks, line, "host.move_to", traceArgs, ok, 0, ok ? "arrived" : ("failed: " + err), err);
-                    return LuaJsonCodec.javaToLua(state, immediate);
+                    return resultToLua(state, immediate);
                 }
 
                 pendingOperation = op;
@@ -934,7 +935,7 @@ public final class LuaSandboxEngine {
                                     Map.of("from", fromPos.toCompactObject(), "to", toPos.toCompactObject(), "slot_index", legacySlot, "max_count", maxCount),
                                     false, 0, "ambiguous_slot_index", "ambiguous_slot_index"
                             );
-                            return LuaJsonCodec.javaToLua(state, ambiguous);
+                            return resultToLua(state, ambiguous);
                         }
                     }
                 }
@@ -949,7 +950,7 @@ public final class LuaSandboxEngine {
                             "reason", "from_pos and to_pos cannot both be 'inventory'"
                     );
                     stepTrace.record(elapsedTicks, line, "host.container_transfer", Map.of("from", "inventory", "to", "inventory"), false, 0, "invalid_endpoints", "invalid_endpoints");
-                    return LuaJsonCodec.javaToLua(state, invalid);
+                    return resultToLua(state, invalid);
                 }
 
                 Map<String, Object> traceArgs = new LinkedHashMap<>();
@@ -975,7 +976,7 @@ public final class LuaSandboxEngine {
                     String err = ok ? null : String.valueOf(normalized.getOrDefault("error", "transfer_failed"));
                     String summary = buildCallSummary("host.container_transfer", normalized, warning);
                     stepTrace.record(elapsedTicks, line, "host.container_transfer", traceArgs, ok, 0, summary, err);
-                    return LuaJsonCodec.javaToLua(state, normalized);
+                    return resultToLua(state, normalized);
                 }
 
                 pendingOperation = op;
@@ -1003,7 +1004,7 @@ public final class LuaSandboxEngine {
                     boolean ok = Boolean.TRUE.equals(immediate.get("ok"));
                     String err = ok ? null : String.valueOf(immediate.getOrDefault("error", "craft_failed"));
                     stepTrace.record(elapsedTicks, line, "host.craft", traceArgs, ok, 0, buildCallSummary("host.craft", immediate, null), err);
-                    return LuaJsonCodec.javaToLua(state, immediate);
+                    return resultToLua(state, immediate);
                 }
 
                 pendingOperation = op;
@@ -1082,7 +1083,7 @@ public final class LuaSandboxEngine {
                         elapsedTicks, line, "host.inspect_block", traceArgs,
                         ok, 0, ok ? "inspected" : ("failed: " + err), err
                 );
-                return LuaJsonCodec.javaToLua(state, result);
+                return resultToLua(state, result);
             }
         }
 
@@ -1126,7 +1127,7 @@ public final class LuaSandboxEngine {
                         elapsedTicks, line, "host.click_menu_button", traceArgs,
                         ok, 0, ok ? ("clicked=" + buttonId) : ("failed: " + err), err
                 );
-                return LuaJsonCodec.javaToLua(state, result);
+                return resultToLua(state, result);
             }
         }
 
@@ -1150,7 +1151,7 @@ public final class LuaSandboxEngine {
                         Map.of("slot", slot), ok, 0,
                         ok ? ("slot=" + slot + (empty ? " (empty)" : "")) : ("failed: " + err), err
                 );
-                return LuaJsonCodec.javaToLua(state, result);
+                return resultToLua(state, result);
             }
         }
 
@@ -1199,7 +1200,7 @@ public final class LuaSandboxEngine {
                         elapsedTicks, line, "host.drop_item", traceArgs,
                         ok, 0, ok ? ("dropped=" + dropped) : ("failed: " + err), err
                 );
-                return LuaJsonCodec.javaToLua(state, result);
+                return resultToLua(state, result);
             }
         }
 
@@ -1260,7 +1261,7 @@ public final class LuaSandboxEngine {
                         elapsedTicks, line, "host.equip", traceArgs,
                         ok, 0, ok ? ("status=" + status) : ("failed: " + err), err
                 );
-                return LuaJsonCodec.javaToLua(state, result);
+                return resultToLua(state, result);
             }
         }
 
@@ -1304,7 +1305,7 @@ public final class LuaSandboxEngine {
                         elapsedTicks, line, "host.unequip", traceArgs,
                         ok, 0, ok ? ("status=" + status) : ("failed: " + err), err
                 );
-                return LuaJsonCodec.javaToLua(state, result);
+                return resultToLua(state, result);
             }
         }
 
@@ -1345,7 +1346,7 @@ public final class LuaSandboxEngine {
                         elapsedTicks, line, "host.knowledge_recipe", traceArgs,
                         ok, 0, ok ? ("recipes=" + count) : ("failed: " + err), err
                 );
-                return LuaJsonCodec.javaToLua(state, result);
+                return resultToLua(state, result);
             }
         }
 
@@ -1390,7 +1391,7 @@ public final class LuaSandboxEngine {
                         elapsedTicks, line, "host.inspect_block_api", traceArgs,
                         ok, 0, ok ? ("methods=" + methodCount) : ("failed: " + err), err
                 );
-                return LuaJsonCodec.javaToLua(state, result);
+                return resultToLua(state, result);
             }
         }
 
@@ -1460,7 +1461,7 @@ public final class LuaSandboxEngine {
                         elapsedTicks, line, "host.invoke_block_api", traceArgs,
                         ok, 0, ok ? "invoked" : ("failed: " + err), err
                 );
-                return LuaJsonCodec.javaToLua(state, result);
+                return resultToLua(state, result);
             }
         }
 
@@ -1694,7 +1695,7 @@ public final class LuaSandboxEngine {
                         err,
                         extractFailureDetails(result)
                 );
-                return LuaJsonCodec.javaToLua(state, result);
+                return resultToLua(state, result);
             }
         }
 
@@ -1771,7 +1772,7 @@ public final class LuaSandboxEngine {
                 String err = ok ? null : String.valueOf(immediate.getOrDefault("error", unavailableError));
                 stepTrace.record(elapsedTicks, line, callName, traceArgs, ok, 0,
                         buildCallSummary(callName, immediate, null), err, extractFailureDetails(immediate));
-                return LuaJsonCodec.javaToLua(state, immediate);
+                return resultToLua(state, immediate);
             }
             pendingOperation = op;
             pendingOpMeta = new PendingOpMeta(callName, line, traceArgs, elapsedTicks, false, 0, null);
@@ -1996,6 +1997,7 @@ public final class LuaSandboxEngine {
             out.put("pos", Map.of("x", x, "y", y, "z", z));
             out.put("slots", List.of());
             out.put("error", "inspect_failed");
+            ErrorHintPolicy.attachHint(out, "inspect_failed");
             return out;
         }
         boolean ok = Boolean.TRUE.equals(raw.get("ok"));
@@ -2007,6 +2009,12 @@ public final class LuaSandboxEngine {
             out.put("error", raw.getOrDefault("error", raw.getOrDefault("code", "inspect_failed")));
             if (raw.get("reason") != null || raw.get("message") != null) {
                 out.put("reason", raw.getOrDefault("reason", raw.get("message")));
+            }
+            String errorCode = String.valueOf(out.get("error"));
+            if (raw.get("hint") instanceof String rawHint && !rawHint.isBlank()) {
+                out.put("hint", rawHint);
+            } else {
+                ErrorHintPolicy.attachHint(out, errorCode);
             }
             return out;
         }
@@ -2092,15 +2100,25 @@ public final class LuaSandboxEngine {
         out.put("partial", partial);
         if (!ok) {
             Object err = raw != null ? raw.getOrDefault("error", raw.getOrDefault("code", "transfer_failed")) : "transfer_failed";
-            out.put("error", err != null ? String.valueOf(err) : "transfer_failed");
+            String errorCode = err != null ? String.valueOf(err) : "transfer_failed";
+            out.put("error", errorCode);
             Object reason = raw != null ? raw.getOrDefault("reason", raw.get("message")) : "No items moved";
             if (reason != null) {
                 out.put("reason", String.valueOf(reason));
+            }
+            if (raw != null && raw.get("hint") instanceof String rawHint && !rawHint.isBlank()) {
+                out.put("hint", rawHint);
+            } else {
+                ErrorHintPolicy.attachHint(out, errorCode);
             }
         } else if (partial && raw != null && raw.get("reason") != null) {
             out.put("reason", String.valueOf(raw.get("reason")));
         }
         return out;
+    }
+
+    private static LuaValue resultToLua(LuaState state, @Nullable Map<String, Object> result) {
+        return LuaJsonCodec.javaToLua(state, ErrorHintPolicy.withHint(result));
     }
 
     private static String buildCallSummary(String call, Map<String, Object> result, String warning) {

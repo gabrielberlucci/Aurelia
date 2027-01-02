@@ -1,5 +1,6 @@
 package dev.aurelia.skills;
 
+import dev.aurelia.bridge.ErrorHintPolicy;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayDeque;
@@ -95,6 +96,7 @@ public final class SkillStepTrace {
             failure.put("lua_line", luaLine);
             failure.put("call", call);
             failure.put("error", safeError != null ? safeError : "host_call_failed");
+            failure.put("hint", ErrorHintPolicy.hintFor(safeError != null ? safeError : "host_call_failed"));
             failure.put("reason", failureReason);
             failure.put("args", compactArgs);
             if (resultDetails != null && !resultDetails.isEmpty()) {
@@ -202,8 +204,10 @@ public final class SkillStepTrace {
                 map.put("error", error);
             }
             if (!ok) {
-                map.put("error_code", error != null ? error : "host_call_failed");
+                String errorCode = error != null ? error : "host_call_failed";
+                map.put("error_code", errorCode);
                 map.put("reason", failureReason != null ? failureReason : summary);
+                map.put("hint", ErrorHintPolicy.hintFor(errorCode));
             }
             return map;
         }

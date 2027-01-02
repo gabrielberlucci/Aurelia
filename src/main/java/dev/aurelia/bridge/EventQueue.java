@@ -45,7 +45,7 @@ public final class EventQueue {
         }
         Map<String, Object> safePayload = payload == null
                 ? Map.of()
-                : new LinkedHashMap<>(payload);
+                : ErrorHintPolicy.withHintForEvent(type, new LinkedHashMap<>(payload));
 
         lock.lock();
         try {

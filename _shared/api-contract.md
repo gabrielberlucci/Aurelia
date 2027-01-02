@@ -13,6 +13,7 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
 
 ## Endpoint Groups
 
+* **Error Contract:** Every error response (HTTP errors, endpoint `ok: false` payloads, Lua `host.*` errors, and failure events) includes a `hint` with the next action. Hints prefer native actions and Lua `host.*` bindings; a dedicated mod adapter is recommended only when no existing route can reach the mod (for example `not_a_container` suggests `host.inspect_block_api` / `POST /world/inspect_block_api` before an adapter).
 * **Health & Schema Discovery:**
   * `GET /health` (unauthenticated liveness + `schema_version`, `schema_hash`, `openapi_path`)
   * `GET /openapi.yaml` (authenticated OpenAPI 3.1.0 contract with `ETag` and `Cache-Control: no-store`)
@@ -22,7 +23,7 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `PATCH /identity` (username, PNG/URL/Mojang skin, `slim`/`classic`)
   * `PATCH /autonomy`
 * **Events & Chat:**
-  * `GET /events/wait` (long-polling, 20–25s timeout; includes `opportunity_snapshot` when idle in `partner` mode and `player_item_transfer` events for real-player `drop` and `inventory_ui` item handoffs; `action_failed` and `action_stuck` carry a `hint` pointing to the Lua skill runtime)
+  * `GET /events/wait` (long-polling, 20–25s timeout; includes `opportunity_snapshot` when idle in `partner` mode and `player_item_transfer` events for real-player `drop` and `inventory_ui` item handoffs; failure events such as `action_failed`, `action_stuck`, `build_failed`, and `skill_failed` carry a `hint` pointing to the next native or Lua skill step)
   * `POST /chat/send` (optional `status` routes into the explicit status slot with 60s TTL and `clear_on_wait: true`)
   * `POST /status` (explicit HUD/overhead status label up to 64 chars with optional `ttl_seconds` 1..120 default 60 and `clear_on_wait` default true, or `clear: true` / `status: "idle"`; 409 `companion_offline` when offline)
   * `POST /safety/request_confirmation`

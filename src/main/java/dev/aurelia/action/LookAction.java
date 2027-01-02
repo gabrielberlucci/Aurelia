@@ -1,6 +1,7 @@
 package dev.aurelia.action;
 
 import dev.aurelia.bridge.BridgeState;
+import dev.aurelia.bridge.ErrorHintPolicy;
 import dev.aurelia.player.SyntheticPlayer;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -135,6 +136,7 @@ public final class LookAction {
         body.put("ok", false);
         body.put("code", code);
         body.put("message", message);
+        ErrorHintPolicy.attachHint(body, code);
         return body;
     }
 

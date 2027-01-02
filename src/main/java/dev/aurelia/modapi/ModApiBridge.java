@@ -1,6 +1,7 @@
 package dev.aurelia.modapi;
 
 import dev.aurelia.bridge.BridgeState;
+import dev.aurelia.bridge.ErrorHintPolicy;
 import dev.aurelia.bridge.EventQueue;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.safety.SafetyGuard;
@@ -429,6 +430,7 @@ public final class ModApiBridge {
                     resp.put("cheat_warning", cheatWarning);
                     resp.put("expires_at", pending.expiresAt().toString());
                     resp.put("message", "Waiting for player approval in chat (/aurelia modapi approve " + pending.id() + ")");
+                    ErrorHintPolicy.attachHint(resp, "approval_required");
                     return resp;
                 }
             }
@@ -619,6 +621,7 @@ public final class ModApiBridge {
         map.put("ok", false);
         map.put("error", code);
         map.put("message", message == null ? code : message);
+        ErrorHintPolicy.attachHint(map, code);
         return map;
     }
 }

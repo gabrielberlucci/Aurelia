@@ -16,7 +16,9 @@ final class ActionObservabilitySupport {
             "If this native action cannot complete the task, reuse or author a Lua skill: "
                     + "GET /skills/host_api lists all host.* bindings, GET /skills/list finds saved skills, "
                     + "POST /skills/save stores a reusable skill, and POST /skills/run runs a saved "
-                    + "skill_id or inline Lua source (use dry_validate_only to validate first).";
+                    + "skill_id or inline Lua source (use dry_validate_only to validate first). "
+                    + "Prefer native actions or Lua host.* bindings; a dedicated mod adapter is only needed "
+                    + "when no host.* binding can reach the mod.";
 
     private ActionObservabilitySupport() {
     }

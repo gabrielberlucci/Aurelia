@@ -3,6 +3,7 @@ package dev.aurelia.storage;
 import dev.aurelia.action.ActionRunner;
 import dev.aurelia.action.ContainerInspectAction;
 import dev.aurelia.bridge.BridgeState;
+import dev.aurelia.bridge.ErrorHintPolicy;
 import dev.aurelia.bridge.EventQueue;
 import dev.aurelia.locomotion.LocomotionController;
 import dev.aurelia.locomotion.PathGrid;
@@ -479,6 +480,7 @@ public final class ContainerInspector {
                 body.put("target_face", existingTarget.faceName());
                 body.put("stand_pos", nodePosMap(existingTarget.standPos()));
                 body.put("message", "Already navigating to container; inspection will complete automatically upon arrival.");
+                ErrorHintPolicy.attachHint(body);
                 return body;
             }
         }
@@ -508,6 +510,7 @@ public final class ContainerInspector {
             body.put("target_face", accessTarget.faceName());
             body.put("stand_pos", nodePosMap(accessTarget.standPos()));
             body.put("message", "Moving within reach of container; inspection will run automatically upon arrival (listen for container_inspected or action_completed).");
+            ErrorHintPolicy.attachHint(body);
             return body;
         }
 
@@ -2134,6 +2137,7 @@ public final class ContainerInspector {
         map.put("ok", false);
         map.put("code", code);
         map.put("message", message);
+        ErrorHintPolicy.attachHint(map, code);
         return map;
     }
 

@@ -922,7 +922,7 @@ public final class BridgeState {
         Map<String, Object> scanWorld(WorldScanRequest request);
 
         default Map<String, Object> spatialSummary(SpatialSummaryRequest request) {
-            return Map.of("ok", false, "error", "spatial_summary_unavailable");
+            return ErrorHintPolicy.withHint(Map.of("ok", false, "error", "spatial_summary_unavailable"));
         }
 
         Map<String, Object> inspectBlock(BlockInspectRequest request);

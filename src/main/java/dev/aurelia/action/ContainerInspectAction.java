@@ -1,6 +1,7 @@
 package dev.aurelia.action;
 
 import dev.aurelia.bridge.BridgeState;
+import dev.aurelia.bridge.ErrorHintPolicy;
 import dev.aurelia.bridge.EventQueue;
 import dev.aurelia.locomotion.LocomotionController;
 import dev.aurelia.locomotion.PathGrid;
@@ -383,6 +384,7 @@ public final class ContainerInspectAction implements CompanionAction {
         map.put("ok", false);
         map.put("code", code);
         map.put("message", message);
+        ErrorHintPolicy.attachHint(map, code);
         return map;
     }
 }

@@ -1,5 +1,7 @@
 package dev.aurelia.storage;
 
+import dev.aurelia.bridge.ErrorHintPolicy;
+
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -308,6 +310,7 @@ public final class BlockInspectionSupport {
         map.put("ok", false);
         map.put("code", code);
         map.put("message", message);
+        ErrorHintPolicy.attachHint(map, code);
         return map;
     }
 

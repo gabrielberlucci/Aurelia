@@ -1,5 +1,6 @@
 package dev.aurelia.adapter;
 
+import dev.aurelia.bridge.ErrorHintPolicy;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.safety.SafetyGuard;
 import net.minecraft.core.BlockPos;
@@ -721,6 +722,7 @@ public final class AdapterRegistry {
                 body.put("reason", "companion_offline");
                 body.put("claimed_count", 0);
                 body.put("claimed", List.of());
+                ErrorHintPolicy.attachHint(body, "companion_offline");
                 return body;
             }
             try {
@@ -738,6 +740,7 @@ public final class AdapterRegistry {
                 body.put("error", t.getClass().getSimpleName());
                 body.put("claimed_count", 0);
                 body.put("claimed", List.of());
+                ErrorHintPolicy.attachHint(body, "adapter_error");
                 return body;
             }
         }
@@ -747,6 +750,7 @@ public final class AdapterRegistry {
         body.put("reason", "ftbquests_not_loaded");
         body.put("claimed_count", 0);
         body.put("claimed", List.of());
+        ErrorHintPolicy.attachHint(body, "ftbquests_not_loaded");
         return body;
     }
 
@@ -971,6 +975,7 @@ public final class AdapterRegistry {
         body.put("reason", reason);
         body.put("team_name", null);
         body.put(listKey, List.of());
+        ErrorHintPolicy.attachHint(body, reason);
         return body;
     }
 
@@ -1122,6 +1127,9 @@ public final class AdapterRegistry {
             map.put("action", action);
             map.put("message", message);
             map.put("data", data);
+            if (!ok) {
+                ErrorHintPolicy.attachHint(map, code);
+            }
             return map;
         }
     }

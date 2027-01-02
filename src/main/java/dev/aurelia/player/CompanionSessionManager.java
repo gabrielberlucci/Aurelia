@@ -28,6 +28,7 @@ import dev.aurelia.autonomy.AutonomyIdleTracker;
 import dev.aurelia.autonomy.OpportunityItem;
 import dev.aurelia.autonomy.OpportunitySnapshotBuilder;
 import dev.aurelia.bridge.BridgeState;
+import dev.aurelia.bridge.ErrorHintPolicy;
 import dev.aurelia.bridge.EventQueue;
 import dev.aurelia.builder.BlueprintManager;
 import dev.aurelia.builder.BuildBlueprintAction;
@@ -728,7 +729,8 @@ public final class CompanionSessionManager {
         SyntheticPlayer companion = requireOnlineCompanion();
         ModApiBridge bridge = this.modApiBridge;
         if (bridge == null) {
-            return Map.of("ok", false, "error", "mod_api_unavailable", "message", "Mod API Bridge is not initialized");
+            return ErrorHintPolicy.withHint(Map.of(
+                    "ok", false, "error", "mod_api_unavailable", "message", "Mod API Bridge is not initialized"));
         }
         return bridge.inspectBlockApi(companion, request);
     }
@@ -737,7 +739,8 @@ public final class CompanionSessionManager {
         SyntheticPlayer companion = requireAliveCompanion();
         ModApiBridge bridge = this.modApiBridge;
         if (bridge == null) {
-            return Map.of("ok", false, "error", "mod_api_unavailable", "message", "Mod API Bridge is not initialized");
+            return ErrorHintPolicy.withHint(Map.of(
+                    "ok", false, "error", "mod_api_unavailable", "message", "Mod API Bridge is not initialized"));
         }
         return bridge.invokeBlockApi(companion, request);
     }
@@ -766,7 +769,7 @@ public final class CompanionSessionManager {
         ModApiApprovalStore store = this.modApiApprovalStore;
         ModApiBridge bridge = this.modApiBridge;
         if (store == null || bridge == null) {
-            return Map.of("ok", false, "error", "mod_api_unavailable");
+            return ErrorHintPolicy.withHint(Map.of("ok", false, "error", "mod_api_unavailable"));
         }
         ModApiApprovalStore.ResolutionResult res = switch (mode) {
             case "once" -> store.approveOnce(id, actor);
@@ -774,7 +777,7 @@ public final class CompanionSessionManager {
             default -> store.deny(id, actor);
         };
         if (!res.ok()) {
-            return Map.of("ok", false, "error", res.errorCode());
+            return ErrorHintPolicy.withHint(Map.of("ok", false, "error", res.errorCode()));
         }
         bridge.publishApprovalResolved(
                 res.request().id(),
@@ -1826,6 +1829,7 @@ public final class CompanionSessionManager {
             rejected.put("respawned", false);
             rejected.put("code", "not_dead");
             rejected.put("message", "Companion is alive; use POST /action/rescue for stuck recovery instead of respawn.");
+            ErrorHintPolicy.attachHint(rejected, "not_dead");
             return rejected;
         }
         autonomyIdleTracker.resetIdle();
@@ -1892,6 +1896,7 @@ public final class CompanionSessionManager {
                 denied.put("requires_confirmation", true);
                 denied.put("scope", decision.scope());
             }
+            ErrorHintPolicy.attachHint(denied, decision.code());
             return denied;
         }
 
@@ -1923,6 +1928,7 @@ public final class CompanionSessionManager {
             fail.put("rescued", false);
             fail.put("code", "rescue_destination_unavailable");
             fail.put("message", "Could not find a safe rescue destination.");
+            ErrorHintPolicy.attachHint(fail, "rescue_destination_unavailable");
             return fail;
         }
 
@@ -2345,6 +2351,7 @@ public final class CompanionSessionManager {
             disabled.put("ok", false);
             disabled.put("code", "skills_disabled");
             disabled.put("error", "Lua skill runtime is disabled in aurelia-common.toml ([skills].enabled = false)");
+            ErrorHintPolicy.attachHint(disabled, "skills_disabled");
             return disabled;
         }
         SkillRecord.ValidationResult validation = LuaStaticValidator.validate(request.source(), request.skillId());
@@ -2355,6 +2362,7 @@ public final class CompanionSessionManager {
             err.put("error", "Lua skill failed static validation");
             err.putAll(validation.toResponseMap());
             err.put("ok", false);
+            ErrorHintPolicy.attachHint(err, "validation_failed");
             return err;
         }
 
@@ -2419,6 +2427,7 @@ public final class CompanionSessionManager {
             disabled.put("ok", false);
             disabled.put("code", "skills_disabled");
             disabled.put("error", "Lua skill runtime is disabled in aurelia-common.toml ([skills].enabled = false)");
+            ErrorHintPolicy.attachHint(disabled, "skills_disabled");
             return disabled;
         }
 
@@ -2454,6 +2463,7 @@ public final class CompanionSessionManager {
             err.put("skill_id", resolvedSkillId);
             err.putAll(validation.toResponseMap());
             err.put("ok", false);
+            ErrorHintPolicy.attachHint(err, "validation_failed");
             return err;
         }
 
