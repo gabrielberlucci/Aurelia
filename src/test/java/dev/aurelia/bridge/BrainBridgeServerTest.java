@@ -462,6 +462,17 @@ class BrainBridgeServerTest {
             }
 
             @Override
+            public Map<String, Object> unequipAction(BridgeState.UnequipActionRequest request) {
+                return Map.of(
+                        "ok", true,
+                        "status", "unequipped",
+                        "slot", request.slot(),
+                        "unequipped", List.of(),
+                        "message", "unequipped"
+                );
+            }
+
+            @Override
             public Map<String, Object> lookAction(BridgeState.LookActionRequest request) {
                 if ("dead-check".equals(request.player())) {
                     throw new IllegalStateException("companion_dead: Companion is dead or awaiting respawn.");
@@ -1390,6 +1401,28 @@ class BrainBridgeServerTest {
         assertEquals(200, okEquip.statusCode());
         assertEquals("best_weapon", JsonParser.parseString(okEquip.body()).getAsJsonObject().get("preset").getAsString());
 
+        // /action/unequip
+        HttpResponse<String> badUnequip = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/unequip"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"slot\":\"bogus\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badUnequip.statusCode());
+
+        HttpResponse<String> okUnequip = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/action/unequip"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"slot\":\"chest\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, okUnequip.statusCode());
+        JsonObject unequipJson = JsonParser.parseString(okUnequip.body()).getAsJsonObject();
+        assertEquals("chest", unequipJson.get("slot").getAsString());
+        assertEquals("unequipped", unequipJson.get("status").getAsString());
+
         // /action/cast_spell
         HttpResponse<String> badSpell = client.send(
                 HttpRequest.newBuilder(URI.create(baseUrl + "/action/cast_spell"))
@@ -2311,7 +2344,7 @@ class BrainBridgeServerTest {
                 "/storage/search", "/container/inspect", "/container/transfer",
                 "/action/move", "/action/follow", "/action/board_vehicle", "/action/teleport",
                 "/action/mine", "/action/place", "/action/attack", "/action/drop", "/action/eat",
-                "/action/craft", "/action/equip", "/action/interact",
+                "/action/craft", "/action/equip", "/action/unequip", "/action/interact",
                 "/action/trade", "/action/cast_spell", "/action/stop",
                 "/knowledge/recipes/search", "/knowledge/recipes/tree",
                 "/knowledge/books/search", "/knowledge/blocks/palette",
@@ -2321,7 +2354,7 @@ class BrainBridgeServerTest {
                 "/skills/save", "/skills/run", "/skills/list", "/skills/host_api", "/memory/world",
                 "/adapters/list", "/adapters/call"
         );
-        assertEquals(52, expectedRoutes.size());
+        assertEquals(53, expectedRoutes.size());
         for (String route : expectedRoutes) {
             assertTrue(yaml.contains("  " + route + ":"), "Missing OpenAPI route: " + route);
         }
@@ -2741,8 +2774,8 @@ class BrainBridgeServerTest {
         assertEquals(200, hostApi.statusCode());
         JsonObject hostApiJson = JsonParser.parseString(hostApi.body()).getAsJsonObject();
         assertEquals("2.0", hostApiJson.get("api_version").getAsString());
-        assertEquals(28, hostApiJson.get("method_count").getAsInt());
-        assertEquals(28, hostApiJson.getAsJsonArray("methods").size());
+        assertEquals(30, hostApiJson.get("method_count").getAsInt());
+        assertEquals(30, hostApiJson.getAsJsonArray("methods").size());
 
         HttpResponse<String> filtered = client.send(
                 HttpRequest.newBuilder(URI.create(baseUrl + "/skills/host_api?category=world&method=spatial_summary"))

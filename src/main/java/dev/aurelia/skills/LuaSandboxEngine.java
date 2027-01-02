@@ -606,6 +606,8 @@ public final class LuaSandboxEngine {
             bindings.put("click_menu_button", new HostClickMenuButtonFn());
             bindings.put("select_slot", new HostSelectSlotFn());
             bindings.put("drop_item", new HostDropItemFn());
+            bindings.put("equip", new HostEquipFn());
+            bindings.put("unequip", new HostUnequipFn());
             bindings.put("knowledge_recipe", new HostKnowledgeRecipeFn());
             bindings.put("place_block", new HostPlaceBlockFn());
             bindings.put("mine_block", new HostMineBlockFn());
@@ -1196,6 +1198,111 @@ public final class LuaSandboxEngine {
                 stepTrace.record(
                         elapsedTicks, line, "host.drop_item", traceArgs,
                         ok, 0, ok ? ("dropped=" + dropped) : ("failed: " + err), err
+                );
+                return LuaJsonCodec.javaToLua(state, result);
+            }
+        }
+
+        private final class HostEquipFn extends VarArgFunction {
+            @Override
+            public Varargs invoke(LuaState state, Varargs args) throws LuaError {
+                LuaTable opts = args.arg(1).checkTable();
+                String preset = optNonBlankString(opts.rawget("preset"));
+                String itemId = optNonBlankString(opts.rawget("item_id"));
+                Integer inventorySlot = opts.rawget("inventory_slot").isNil()
+                        ? null
+                        : opts.rawget("inventory_slot").checkInteger();
+                Integer hotbarSlot = opts.rawget("hotbar_slot").isNil()
+                        ? null
+                        : opts.rawget("hotbar_slot").checkInteger();
+                String targetSlot = optNonBlankString(opts.rawget("slot"));
+                if (targetSlot == null) {
+                    targetSlot = optNonBlankString(opts.rawget("target_slot"));
+                }
+                if (preset == null && itemId == null && inventorySlot == null && hotbarSlot == null) {
+                    throw new LuaError("equip requires one of preset, item_id, inventory_slot, or hotbar_slot");
+                }
+                if (inventorySlot != null && (inventorySlot < 0 || inventorySlot > 35)) {
+                    throw new LuaError("inventory_slot must be between 0 and 35");
+                }
+                if (hotbarSlot != null && (hotbarSlot < MIN_HOTBAR_SLOT || hotbarSlot > MAX_HOTBAR_SLOT)) {
+                    throw new LuaError("hotbar_slot must be between " + MIN_HOTBAR_SLOT + " and " + MAX_HOTBAR_SLOT);
+                }
+
+                SkillHostBridge.EquipSpec spec = new SkillHostBridge.EquipSpec(
+                        preset, itemId, inventorySlot, targetSlot, hotbarSlot
+                );
+                int line = currentLuaLine(coroutine);
+                Map<String, Object> result = bridge.equip(spec);
+                if (result == null) {
+                    result = Map.of("ok", false, "error", "equip_failed");
+                }
+                boolean ok = Boolean.TRUE.equals(result.get("ok"));
+                String err = ok ? null : String.valueOf(result.getOrDefault("error", result.getOrDefault("status", "equip_failed")));
+                Map<String, Object> traceArgs = new LinkedHashMap<>();
+                if (preset != null) {
+                    traceArgs.put("preset", preset);
+                }
+                if (itemId != null) {
+                    traceArgs.put("item_id", itemId);
+                }
+                if (inventorySlot != null) {
+                    traceArgs.put("inventory_slot", inventorySlot);
+                }
+                if (hotbarSlot != null) {
+                    traceArgs.put("hotbar_slot", hotbarSlot);
+                }
+                if (targetSlot != null) {
+                    traceArgs.put("slot", targetSlot);
+                }
+                String status = String.valueOf(result.getOrDefault("status", "equipped"));
+                stepTrace.record(
+                        elapsedTicks, line, "host.equip", traceArgs,
+                        ok, 0, ok ? ("status=" + status) : ("failed: " + err), err
+                );
+                return LuaJsonCodec.javaToLua(state, result);
+            }
+        }
+
+        private final class HostUnequipFn extends VarArgFunction {
+            @Override
+            public Varargs invoke(LuaState state, Varargs args) throws LuaError {
+                LuaTable opts = args.arg(1).checkTable();
+                String slot = optNonBlankString(opts.rawget("slot"));
+                if (slot == null) {
+                    throw new LuaError("unequip requires slot");
+                }
+                Integer slotIndex = opts.rawget("slot_index").isNil()
+                        ? null
+                        : opts.rawget("slot_index").checkInteger();
+                if (slotIndex != null && slotIndex < 0) {
+                    throw new LuaError("slot_index must be >= 0");
+                }
+                boolean drop = !opts.rawget("drop").isNil() && opts.rawget("drop").checkBoolean();
+                String confirmationId = optNonBlankString(opts.rawget("confirmation_id"));
+
+                SkillHostBridge.UnequipSpec spec = new SkillHostBridge.UnequipSpec(
+                        slot, slotIndex, drop, confirmationId
+                );
+                int line = currentLuaLine(coroutine);
+                Map<String, Object> result = bridge.unequip(spec);
+                if (result == null) {
+                    result = Map.of("ok", false, "error", "unequip_failed");
+                }
+                boolean ok = Boolean.TRUE.equals(result.get("ok"));
+                String err = ok ? null : String.valueOf(result.getOrDefault("error", result.getOrDefault("status", "unequip_failed")));
+                Map<String, Object> traceArgs = new LinkedHashMap<>();
+                traceArgs.put("slot", slot);
+                if (slotIndex != null) {
+                    traceArgs.put("slot_index", slotIndex);
+                }
+                if (drop) {
+                    traceArgs.put("drop", true);
+                }
+                String status = String.valueOf(result.getOrDefault("status", "unequipped"));
+                stepTrace.record(
+                        elapsedTicks, line, "host.unequip", traceArgs,
+                        ok, 0, ok ? ("status=" + status) : ("failed: " + err), err
                 );
                 return LuaJsonCodec.javaToLua(state, result);
             }

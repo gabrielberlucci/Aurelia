@@ -35,7 +35,7 @@ class SkillHostApiCatalogParityTest {
         Set<String> catalog = SkillHostApiCatalog.methodNames();
         assertEquals(catalog, registered,
                 "LuaSandboxEngine host.* registrations must match SkillHostApiCatalog exactly");
-        assertEquals(28, catalog.size());
+        assertEquals(30, catalog.size());
         assertTrue(catalog.contains("host.spatial_summary"));
         assertTrue(registered.contains("host.spatial_summary"));
         assertEquals(catalog.size(), new LinkedHashSet<>(LuaStaticValidator.ALLOWED_HOST_METHODS).size() + 0);
@@ -67,15 +67,15 @@ class SkillHostApiCatalogParityTest {
                 assertFalse(r.type().isBlank());
             }
         }
-        assertEquals(28, seen.size());
+        assertEquals(30, seen.size());
     }
 
     @Test
     void hostApiResponseFiltersByCategoryAndMethod() {
         Map<String, Object> all = SkillHostApiCatalog.response(null, null);
         assertEquals(SkillHostApiCatalog.API_VERSION, all.get("api_version"));
-        assertEquals(28, all.get("method_count"));
-        assertEquals(28, ((List<?>) all.get("methods")).size());
+        assertEquals(30, all.get("method_count"));
+        assertEquals(30, ((List<?>) all.get("methods")).size());
 
         Map<String, Object> world = SkillHostApiCatalog.response("world", null);
         assertTrue((Integer) world.get("method_count") >= 3);

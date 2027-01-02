@@ -469,6 +469,14 @@ public final class BridgeState {
         }
     }
 
+    public record UnequipActionRequest(
+            String slot,
+            Integer slotIndex,
+            boolean drop,
+            String confirmationId
+    ) {
+    }
+
     public record LookActionRequest(
             Vec3Input target,
             BlockPosInput block,
@@ -952,6 +960,8 @@ public final class BridgeState {
         Map<String, Object> startInteractAction(InteractActionRequest request);
 
         Map<String, Object> equipAction(EquipActionRequest request);
+
+        Map<String, Object> unequipAction(UnequipActionRequest request);
 
         Map<String, Object> lookAction(LookActionRequest request);
 

@@ -501,6 +501,11 @@ public final class AureliaMod {
         }
 
         @Override
+        public Map<String, Object> unequipAction(BridgeState.UnequipActionRequest request) {
+            return sessionManager.unequipAction(request);
+        }
+
+        @Override
         public Map<String, Object> lookAction(BridgeState.LookActionRequest request) {
             return sessionManager.lookAction(request);
         }

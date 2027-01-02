@@ -20,6 +20,7 @@ import dev.aurelia.action.PlaceBlockAction;
 import dev.aurelia.action.SleepAction;
 import dev.aurelia.action.TeleportAction;
 import dev.aurelia.action.TradeAction;
+import dev.aurelia.action.UnequipAction;
 import dev.aurelia.action.UseItemAction;
 import dev.aurelia.adapter.AdapterRegistry;
 import dev.aurelia.adapter.MuseModAdapter;
@@ -1729,6 +1730,15 @@ public final class CompanionSessionManager {
         SyntheticPlayer companion = requireAliveCompanion();
         autonomyIdleTracker.resetIdle();
         return EquipAction.execute(companion, request, adapterRegistry);
+    }
+
+    /**
+     * Executes {@code POST /action/unequip}.
+     */
+    public Map<String, Object> unequipAction(BridgeState.UnequipActionRequest request) {
+        SyntheticPlayer companion = requireAliveCompanion();
+        autonomyIdleTracker.resetIdle();
+        return UnequipAction.execute(companion, request, adapterRegistry, safetyGuard);
     }
 
     /**

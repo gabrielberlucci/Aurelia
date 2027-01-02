@@ -11,6 +11,7 @@ import dev.aurelia.action.InteractAction;
 import dev.aurelia.action.MineAction;
 import dev.aurelia.action.MoveAction;
 import dev.aurelia.action.PlaceBlockAction;
+import dev.aurelia.action.UnequipAction;
 import dev.aurelia.action.UseItemAction;
 import dev.aurelia.adapter.AdapterRegistry;
 import dev.aurelia.bridge.BridgeState;
@@ -567,6 +568,39 @@ public final class MinecraftSkillHostBridge implements SkillHostBridge {
             );
             Map<String, Object> raw = DropAction.execute(companion, req, safetyGuard);
             return normalizeErrorKey(raw, "status", "drop_item_failed");
+        } catch (IllegalArgumentException e) {
+            return Map.of("ok", false, "error", "invalid_argument", "reason", e.getMessage());
+        }
+    }
+
+    @Override
+    public Map<String, Object> equip(EquipSpec spec) {
+        try {
+            BridgeState.EquipActionRequest req = new BridgeState.EquipActionRequest(
+                    spec.preset(),
+                    spec.itemId(),
+                    spec.inventorySlot(),
+                    spec.targetSlot(),
+                    spec.hotbarSlot()
+            );
+            Map<String, Object> raw = EquipAction.execute(companion, req, adapterRegistry);
+            return normalizeErrorKey(raw, "status", "equip_failed");
+        } catch (IllegalArgumentException e) {
+            return Map.of("ok", false, "error", "invalid_argument", "reason", e.getMessage());
+        }
+    }
+
+    @Override
+    public Map<String, Object> unequip(UnequipSpec spec) {
+        try {
+            BridgeState.UnequipActionRequest req = new BridgeState.UnequipActionRequest(
+                    spec.slot(),
+                    spec.slotIndex(),
+                    spec.drop(),
+                    spec.confirmationId()
+            );
+            Map<String, Object> raw = UnequipAction.execute(companion, req, adapterRegistry, safetyGuard);
+            return normalizeErrorKey(raw, "status", "unequip_failed");
         } catch (IllegalArgumentException e) {
             return Map.of("ok", false, "error", "invalid_argument", "reason", e.getMessage());
         }

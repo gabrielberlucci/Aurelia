@@ -78,6 +78,14 @@ public interface SkillHostBridge {
         return Map.of("ok", false, "error", "drop_item_unavailable");
     }
 
+    default Map<String, Object> equip(EquipSpec spec) {
+        return Map.of("ok", false, "error", "equip_unavailable");
+    }
+
+    default Map<String, Object> unequip(UnequipSpec spec) {
+        return Map.of("ok", false, "error", "unequip_unavailable");
+    }
+
     default Map<String, Object> knowledgeRecipe(String itemId, String recipeType, int limit) {
         return Map.of(
                 "ok", false,
@@ -213,6 +221,23 @@ public interface SkillHostBridge {
             Integer count,
             boolean dropAll,
             String towardPlayer,
+            String confirmationId
+    ) {
+    }
+
+    record EquipSpec(
+            String preset,
+            String itemId,
+            Integer inventorySlot,
+            String targetSlot,
+            Integer hotbarSlot
+    ) {
+    }
+
+    record UnequipSpec(
+            String slot,
+            Integer slotIndex,
+            boolean drop,
             String confirmationId
     ) {
     }

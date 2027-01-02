@@ -51,7 +51,7 @@ info:
     and Phase 5 (m29) on-demand multiblock/machine/cable scan grouping (POST /world/scan
     include_multiblocks), compact on-demand surroundings summary (POST /world/spatial_summary),
     explicit structured place_block/mine/interact failures with host_failures surfacing, and
-    28 documented host.* bindings served by GET /skills/host_api, and Phase 5 (m31) hybrid
+    30 documented host.* bindings served by GET /skills/host_api, and Phase 5 (m31) hybrid
     BrainBridge activity tracking, POST /status explicit status labels, animated category-colored
     HUD/overhead status, and automatic debounced player_item_transfer perception for real-player
     Q drops and inventory UI exchanges. Agent guidance: when a native action fails or a task needs
@@ -939,6 +939,37 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EquipActionResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/CompanionOffline"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /action/unequip:
+    post:
+      operationId: actionUnequip
+      summary: Unequip armor, offhand, mainhand, or Curios items back to inventory
+      description: >
+        Synchronously removes an equipped item from an armor slot (including jetpacks worn in
+        the chest slot), offhand, mainhand, or Curios slot (`curio:<slot_id>`), returning it to
+        the first free inventory slot. `slot: "armor"` unequips the full armor set at once.
+        When the inventory is full, returns `inventory_full` unless `drop: true` is set, in
+        which case the item is dropped at Muse's feet (rare-item lock still applies).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UnequipActionRequest"
+      responses:
+        "200":
+          description: Equipment removal result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnequipActionResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1921,10 +1952,10 @@ paths:
       summary: Validate and persist a reusable global Lua 5.2 skill
       description: >
         Runs static pre-validation (Cobalt syntax check, forbidden sandbox API scan, canonical
-        `function run(params)` entry-point check, 28-method Host API v2 allow-list check) and atomically
+        `function run(params)` entry-point check, 30-method Host API v2 allow-list check) and atomically
         persists the skill under `config/aurelia/skills/` keyed by `(mod_id, mod_version, skill_id)`.
-        Host API v2 adds `inspect_block`, `click_menu_button`, `select_slot`, `drop_item`,
-        `knowledge_recipe`, `place_block`, `mine_block`, `interact_block`, `use_item`, and
+        Host API v2 adds `inspect_block`, `click_menu_button`, `select_slot`, `drop_item`, `equip`,
+        `unequip`, `knowledge_recipe`, `place_block`, `mine_block`, `interact_block`, `use_item`, and
         `build_blueprint` (preserving all 15 Host API v1 bindings).
         Returns HTTP 400 with line-numbered `validation_errors` if static validation fails.
       requestBody:
@@ -2015,14 +2046,14 @@ paths:
         diagnostics), or `skill_cancelled` events on `GET /events/wait`. Completion payloads include
         a bounded `host_failures` list (call, line, error code, reason, key args/result details) and
         `step_trace` so ignored failed `host.*` calls remain visible.
-        Supports all 28 Host API v2 `host.*` methods: 15 v1 methods (`log`, `chat`, `inventory_count`,
+        Supports all 30 Host API v2 `host.*` methods: 15 v1 methods (`log`, `chat`, `inventory_count`,
         `storage_search`, `find_blocks`, `move_to`, `container_inspect`,
         `container_transfer(from_pos, to_pos, filter?, max_count?)` with positional endpoints
         `'inventory'` or `{ x = int, y = int, z = int }`, optional `filter` table
         `{ item_id?, from_slot?, to_slot? }`, and optional `max_count >= 1` defaulting to `64`, `craft`,
-        `adapter_call`, `sleep_ticks`, `state_get`, `state_set`, `empty_array`, `abort`), 5 synchronous
+        `adapter_call`, `sleep_ticks`, `state_get`, `state_set`, `empty_array`, `abort`), 7 synchronous
         v2 methods (`inspect_block` defaulting `include_nbt=false`, `click_menu_button` 0..1024,
-        `select_slot` 0..8, `drop_item`, `knowledge_recipe` limit 1..25), and 5 yielding multi-tick v2
+        `select_slot` 0..8, `drop_item`, `equip`, `unequip`, `knowledge_recipe` limit 1..25), and 5 yielding multi-tick v2
         methods (`place_block`, `mine_block` max 64 targets, `interact_block` with `face`/`hand`/`sneak`/
         `hit_offset`/`entity_id`/`ultimine`, `use_item` hold_ticks 0..200, and `build_blueprint` for
         saved `blueprint_id` or `inline_blueprint` gated by `[skills].directBlueprintMaxBlocks`,
@@ -2060,7 +2091,7 @@ paths:
       operationId: getSkillHostApi
       summary: List machine-readable host.* signatures documented by SkillHostApiCatalog
       description: >
-        Returns the single-source `SkillHostApiCatalog` metadata for all 28 registered `host.*`
+        Returns the single-source `SkillHostApiCatalog` metadata for all 30 registered `host.*`
         Lua bindings (params, types, defaults, constraints, returns, error codes, and Lua examples),
         optionally filtered by `category` or `method`.
       parameters:
@@ -4295,6 +4326,25 @@ components:
         slot:
           type: string
           description: "Standard slot (mainhand, offhand, head, chest, legs, feet) or Curios slot (curio:<slot_id>)."
+    UnequipActionRequest:
+      type: object
+      required:
+        - slot
+      properties:
+        slot:
+          type: string
+          description: "head, chest, legs, feet, offhand, mainhand, armor (all four armor slots), or curio:<slot_id>."
+        slot_index:
+          type: integer
+          minimum: 0
+          description: "Curios slot index (default 0); ignored for standard slots."
+        drop:
+          type: boolean
+          default: false
+          description: "Drop the item at Muse's feet instead of failing when the inventory is full."
+        confirmation_id:
+          type: string
+          description: "Rare-item confirmation id used when drop=true drops a protected item."
     LookActionRequest:
       type: object
       properties:
@@ -4429,6 +4479,35 @@ components:
               score:
                 type: number
                 format: double
+        message:
+          type: string
+    UnequipActionResponse:
+      type: object
+      required:
+        - ok
+        - status
+        - slot
+        - unequipped
+        - message
+      properties:
+        ok:
+          type: boolean
+        status:
+          type: string
+        slot:
+          type: string
+        unequipped:
+          type: array
+          items:
+            type: object
+            properties:
+              slot:
+                type: string
+              item_id:
+                type: string
+              destination:
+                type: string
+                description: "inventory:<slot>, inventory, or dropped."
         message:
           type: string
     CastSpellRequest:

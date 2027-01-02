@@ -41,7 +41,7 @@ Citations: `src/main/java/dev/aurelia/adapter/curios/CuriosAdapter.java:32-70`, 
 
 | Surface | Role |
 |---|---|
-| `GET /storage/search` / `POST /action/equip` / `GET /world/state` | consume Curios and Backpack providers |
+| `GET /storage/search` / `POST /action/equip` / `POST /action/unequip` / `GET /world/state` | consume Curios and Backpack providers |
 | `POST /adapters/call` (`curios`, `sophisticatedbackpacks`, `travelersbackpack`) | direct adapter RPC |
 
 ## See

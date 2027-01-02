@@ -88,12 +88,52 @@ class LuaHostApiV2Test {
     }
 
     @Test
+    void equipAndUnequipHostBindingsValidateAndRecordStepTrace() throws Exception {
+        String lua = """
+                function run(params)
+                    local eq = host.equip({ preset = "best_armor" })
+                    local eqItem = host.equip({ item_id = "minecraft:diamond_chestplate", slot = "curio:back" })
+                    local un = host.unequip({ slot = "chest" })
+                    local unDrop = host.unequip({ slot = "armor", drop = true, slot_index = 2 })
+                    return {
+                        ok = eq.ok and eqItem.ok and un.ok and unDrop.ok,
+                        equip_status = eq.status,
+                        unequip_slot = un.slot,
+                        dropped = unDrop.drop
+                    }
+                end
+                """;
+        V2MockBridge bridge = new V2MockBridge();
+        var session = LuaSandboxEngine.createSession(
+                "v2-equip", "equip_v2", lua, new JsonObject(),
+                bridge, SkillRecord.SkillRunConfig.defaults(), 50
+        );
+        var res = runToCompletion(session, 20);
+        assertEquals(LuaSandboxEngine.SessionStatus.COMPLETED, res.status());
+        assertEquals(Boolean.TRUE, res.returnValue().get("ok"));
+        assertEquals("equipped", res.returnValue().get("equip_status"));
+        assertEquals("chest", res.returnValue().get("unequip_slot"));
+        assertEquals(Boolean.TRUE, res.returnValue().get("dropped"));
+
+        List<Map<String, Object>> trace = session.stepTrace().toResponseList();
+        assertEquals(4, trace.size());
+        assertEquals("host.equip", trace.get(0).get("call"));
+        assertEquals("host.equip", trace.get(1).get("call"));
+        assertEquals("host.unequip", trace.get(2).get("call"));
+        assertEquals("host.unequip", trace.get(3).get("call"));
+    }
+
+    @Test
     void enforcesArgumentBoundsForV2Methods() throws Exception {
         String[] invalidScripts = {
                 "function run() host.select_slot(9); return { ok = true } end",
                 "function run() host.select_slot(-1); return { ok = true } end",
                 "function run() host.click_menu_button(0, 64, 0, 1025); return { ok = true } end",
                 "function run() host.drop_item({}); return { ok = true } end",
+                "function run() host.equip({}); return { ok = true } end",
+                "function run() host.equip({ hotbar_slot = 9 }); return { ok = true } end",
+                "function run() host.unequip({}); return { ok = true } end",
+                "function run() host.unequip({ slot = \"chest\", slot_index = -1 }); return { ok = true } end",
                 "function run() host.interact_block({ x = 0, y = 64, z = 0, hit_offset = { x = 1.2, y = 0.5, z = 0.5 } }); return { ok = true } end",
                 "function run() host.use_item({ hold_ticks = 201 }); return { ok = true } end",
                 "function run() local t = {}; for i = 1, 65 do t[i] = { x = i, y = 64, z = 0 } end; host.mine_block(t); return { ok = true } end",
@@ -113,7 +153,7 @@ class LuaHostApiV2Test {
 
     @Test
     void modApiHostBindingsValidateAndRecordStepTrace() throws Exception {
-        assertEquals(28, LuaStaticValidator.ALLOWED_HOST_METHODS.size());
+        assertEquals(30, LuaStaticValidator.ALLOWED_HOST_METHODS.size());
         assertTrue(LuaStaticValidator.ALLOWED_HOST_METHODS.contains("inspect_block_api"));
         assertTrue(LuaStaticValidator.ALLOWED_HOST_METHODS.contains("invoke_block_api"));
         assertTrue(LuaStaticValidator.ALLOWED_HOST_METHODS.contains("spatial_summary"));
@@ -457,6 +497,16 @@ class LuaHostApiV2Test {
         @Override
         public Map<String, Object> dropItem(DropSpec spec) {
             return Map.of("ok", true, "dropped_count", spec.count() != null ? spec.count() : 1);
+        }
+
+        @Override
+        public Map<String, Object> equip(EquipSpec spec) {
+            return Map.of("ok", true, "status", "equipped", "equipped", List.of());
+        }
+
+        @Override
+        public Map<String, Object> unequip(UnequipSpec spec) {
+            return Map.of("ok", true, "status", "unequipped", "slot", spec.slot(), "drop", spec.drop(), "unequipped", List.of());
         }
 
         @Override

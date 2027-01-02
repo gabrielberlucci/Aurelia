@@ -69,6 +69,15 @@ public final class BrainBridgeServer implements AutoCloseable {
     private static final Set<String> VALID_FACES = Set.of("up", "down", "north", "south", "east", "west");
     private static final Set<String> VALID_HANDS = Set.of("main", "off");
     private static final Set<String> VALID_EQUIP_PRESETS = Set.of("best_weapon", "best_ranged", "best_armor", "shield", "offhand");
+    private static final Set<String> VALID_UNEQUIP_SLOTS = Set.of(
+            "mainhand", "main_hand", "main",
+            "offhand", "off_hand", "off",
+            "head", "helmet",
+            "chest", "chestplate",
+            "legs", "leggings",
+            "feet", "boots",
+            "armor", "all_armor", "all"
+    );
     private static final Set<String> VALID_PLACE_NEAR = Set.of("self", "player");
     private static final Set<String> VALID_ATTACK_MODES = Set.of("kill", "hit");
     private static final Set<String> VALID_CRAFT_STATIONS = Set.of("crafting", "smelting", "enchanting", "anvil");
@@ -399,6 +408,13 @@ public final class BrainBridgeServer implements AutoCloseable {
                         return;
                     }
                     handleActionEquip(exchange);
+                }
+                case "/action/unequip" -> {
+                    if (!"POST".equals(method)) {
+                        sendError(exchange, 405, "Method not allowed", "method_not_allowed");
+                        return;
+                    }
+                    handleActionUnequip(exchange);
                 }
                 case "/action/look" -> {
                     if (!"POST".equals(method)) {
@@ -1629,6 +1645,37 @@ public final class BrainBridgeServer implements AutoCloseable {
                 preset, itemId, inventorySlot, targetSlot, hotbarSlot
         );
         Map<String, Object> result = executeOnServer(() -> worldOperations.equipAction(req));
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleActionUnequip(HttpExchange exchange) throws IOException {
+        JsonObject json = readJsonObject(exchange);
+        String slot = getOptionalString(json, "slot")
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+        if (slot == null) {
+            throw new BadRequestException("slot must be provided");
+        }
+        boolean isCurio = slot.startsWith("curio:") && slot.length() > "curio:".length();
+        if (!VALID_UNEQUIP_SLOTS.contains(slot) && !isCurio) {
+            throw new BadRequestException(
+                    "slot must be one of: mainhand, offhand, head, chest, legs, feet, armor, or curio:<slot_id>");
+        }
+        Integer slotIndex = getOptionalInt(json, "slot_index").orElse(null);
+        if (slotIndex != null && slotIndex < 0) {
+            throw new BadRequestException("slot_index must be >= 0");
+        }
+        boolean drop = getOptionalBoolean(json, "drop").orElse(false);
+        String confirmationId = getOptionalString(json, "confirmation_id")
+                .map(s -> s.trim())
+                .filter(s -> !s.isEmpty())
+                .orElse(null);
+
+        BridgeState.UnequipActionRequest req = new BridgeState.UnequipActionRequest(
+                slot, slotIndex, drop, confirmationId
+        );
+        Map<String, Object> result = executeOnServer(() -> worldOperations.unequipAction(req));
         sendJson(exchange, 200, result);
     }
 

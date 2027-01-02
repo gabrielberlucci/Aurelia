@@ -86,14 +86,16 @@ class LuaStaticValidatorTest {
     }
 
     @Test
-    void allowsAll27HostApiV2AndModApiMethods() {
-        assertEquals(28, LuaStaticValidator.ALLOWED_HOST_METHODS.size());
+    void allowsAllHostApiV2AndModApiMethods() {
+        assertEquals(30, LuaStaticValidator.ALLOWED_HOST_METHODS.size());
         String lua = """
                 function run(params)
                     host.inspect_block(0, 64, 0, { include_nbt = false })
                     host.click_menu_button(0, 64, 0, 1)
                     host.select_slot(0)
                     host.drop_item({ item_id = "minecraft:stone", count = 1 })
+                    host.equip({ preset = "best_armor" })
+                    host.unequip({ slot = "chest", drop = true })
                     host.knowledge_recipe("minecraft:furnace", { limit = 5 })
                     host.place_block({ item_id = "minecraft:cobblestone", pos = { x = 1, y = 64, z = 0 } })
                     host.mine_block({ { x = 1, y = 64, z = 0 } })

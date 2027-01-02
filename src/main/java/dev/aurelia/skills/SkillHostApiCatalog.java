@@ -457,6 +457,37 @@ public final class SkillHostApiCatalog {
                 List.of("invalid_argument", "item_not_found", "foreign_claim", "drop_item_unavailable"),
                 "local d = host.drop_item({ item_id = \"minecraft:dirt\", count = 4 })"));
 
+        list.add(method("equip", "actions", false,
+                "host.equip(opts)",
+                "Equip gear by GearEvaluator preset, item_id, inventory_slot, hotbar_slot, or into a Curios slot.",
+                List.of(
+                        p("opts", "object", true, null, "{preset? | item_id? | inventory_slot? | hotbar_slot?, slot?}; requires at least one source")
+                ),
+                List.of(
+                        r("ok", "boolean", "Equip success flag"),
+                        r("status", "string", "Equip status string (equipped, hotbar_selected, already_optimal, ...)"),
+                        r("equipped", "array", "Equipped slot entries"),
+                        r("error", "string", "Error code when ok=false")
+                ),
+                List.of("invalid_argument", "no_matching_gear", "item_not_found", "adapter_inactive", "equip_unavailable"),
+                "local e = host.equip({ preset = \"best_armor\" })"));
+
+        list.add(method("unequip", "actions", false,
+                "host.unequip(opts)",
+                "Unequip armor (including chest-slot jetpacks), offhand, mainhand, or a Curios slot back to inventory.",
+                List.of(
+                        p("opts", "object", true, null, "{slot, slot_index?, drop?, confirmation_id?}; slot is head, chest, legs, feet, offhand, mainhand, armor, or curio:<slot_id>")
+                ),
+                List.of(
+                        r("ok", "boolean", "Unequip success flag"),
+                        r("status", "string", "Unequip status string (unequipped, already_empty, inventory_full, ...)"),
+                        r("slot", "string", "Requested slot spec"),
+                        r("unequipped", "array", "Removed slot entries with item_id and destination"),
+                        r("error", "string", "Error code when ok=false")
+                ),
+                List.of("invalid_argument", "inventory_full", "adapter_inactive", "rare_item_protected", "unequip_unavailable"),
+                "local u = host.unequip({ slot = \"chest\", drop = true })"));
+
         list.add(method("knowledge_recipe", "knowledge", false,
                 "host.knowledge_recipe(item_id, opts?)",
                 "Query the async modpack recipe index for recipes producing an item. Accepts a namespaced item ID, a bare item path (e.g. `zombie_electrode`), or an English display name; falls back to free-text matching when no output matches.",

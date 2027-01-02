@@ -51,6 +51,7 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `POST /action/eat`
   * `POST /action/craft`
   * `POST /action/equip` (supports optional `hotbar_slot` 0..8 including empty slots)
+  * `POST /action/unequip` (removes armor including chest-slot jetpacks, offhand, mainhand, or `curio:<slot_id>` back to inventory; `slot: "armor"` for the full set, optional `drop: true` fallback when full)
   * `POST /action/hotbar` (free hotbar slot selection 0..8, including empty slots)
   * `POST /action/look` (synchronous head/body aiming by coordinates, block/face, entity, player, or yaw/pitch)
   * `POST /action/use_item` (instant or timed hold-and-release 0..200 ticks with rare-item guard)
@@ -84,8 +85,8 @@ See [decisions.md](decisions.md) for bridge constraints and [subsystems-core.md]
   * `POST /skills/save`
   * `POST /skills/run` (completion payload and `step_trace` include bounded `host_failures` summaries even when Lua ignores a failed `host.*` call's `res.ok`; preferred fallback when a native `/action/*` fails or the task needs custom/multi-step logic)
   * `GET /skills/list`
-  * `GET /skills/host_api` (single-source `SkillHostApiCatalog` metadata for all 28 `host.*` bindings with optional `?category=` and `?method=` filters; returns `api_version`, `method_count`, and `methods`)
-  * Lua `host.spatial_summary(opts?)` shares the bounded `POST /world/spatial_summary` scanner; `host.place_block` returns exact structured failure fields/diagnostics
+  * `GET /skills/host_api` (single-source `SkillHostApiCatalog` metadata for all 30 `host.*` bindings with optional `?category=` and `?method=` filters; returns `api_version`, `method_count`, and `methods`)
+  * Lua `host.spatial_summary(opts?)` shares the bounded `POST /world/spatial_summary` scanner; `host.place_block` returns exact structured failure fields/diagnostics; `host.equip(opts)` and `host.unequip(opts)` mirror `POST /action/equip` and `POST /action/unequip`
   * `GET/POST /memory/world`
 * **Mod Adapters, Providers & Dynamic Mod API:**
   * `GET /adapters/list`
