@@ -265,14 +265,24 @@ public final class CompanionCoopHandler {
     }
 
     /**
-     * Called when a real player speaks in chat: Muse turns her head toward the speaker
+     * Called when a real player speaks in chat: turns Muse's head toward the speaker when idle
      * and pulses {@code thinking...} while waiting for a reply.
      */
     public void onRealPlayerChat(SyntheticPlayer companion, ServerPlayer speaker) {
+        onRealPlayerChat(companion, speaker, true);
+    }
+
+    /**
+     * Called when a real player speaks in chat: turns Muse's head toward the speaker only when
+     * {@code allowFaceSpeaker} is true (idle), and always pulses {@code thinking...} while waiting
+     * for a reply.
+     */
+    public void onRealPlayerChat(SyntheticPlayer companion, ServerPlayer speaker, boolean allowFaceSpeaker) {
         if (companion == null || speaker == null || !companion.isAlive()) {
             return;
         }
-        if (companion.serverLevel() == speaker.serverLevel()
+        if (allowFaceSpeaker
+                && companion.serverLevel() == speaker.serverLevel()
                 && companion.distanceToSqr(speaker) <= CHAT_LOOK_MAX_DIST_SQ) {
             faceEntity(companion, speaker);
         }

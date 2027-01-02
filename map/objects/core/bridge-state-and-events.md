@@ -5,7 +5,7 @@ description: Pure-Java shared runtime state, BrainActivityTracker, WorldOperatio
 cluster: core
 universe: live
 status: verified
-verified: 2026-12-31 (commit 4a01473 on main)
+verified: 2027-01-02 (commit 8d66e03 on main)
 entity: src/main/java/dev/aurelia/bridge/BridgeState.java
 ---
 
@@ -21,7 +21,7 @@ Keeping `BridgeState` and `EventQueue` free of Minecraft classes allows `BrainBr
 
 - `BridgeState` holds atomic flags/refs: `autonomyMode` (`off`/`assist`/`partner`), `serverRunning`, `companionOnline`, `worldPaused`, `trustedMode`, `bindAddress`, `activeActionSummary`, `latestOpportunitySnapshot` (containing `OpportunityItem` entries), `snapshotUnread`, and the pure-Java `BrainActivityTracker` (`brainActivityTracker()`) used for inferred/explicit HUD status (`BridgeState.java:20-190`). Switching away from `partner` clears cached snapshots; toggling `trustedMode` re-applies `OpportunityPolicy` live.
 - Declares all request/result DTO records (including `CommandActionRequest`, `BlockInspectRequest`, `BlockApiInspectRequest`, `BlockApiInvokeRequest`, `ContainerClickButtonRequest`, `hitOffset` on `InteractActionRequest`, `/knowledge/*`, `QuestClaimRequest`, `SkillSaveRequest`, `SkillListRequest`, `SkillRunRequest`, `BuildBlueprintCreateRequest`, `BuildSchematicUploadRequest`, `BuildBomRequest`, `BuildPreviewRequest`, `BuildExecuteRequest`, `VisionCaptureRequest`, and `skill_state` mutations) and the `WorldOperations` interface (including `commandAction`, `listCommands`, `inspectBlock`, `inspectBlockApi`, `invokeBlockApi`, `listModApiApprovals`, `clickContainerButton`, `/quests/*`, `/skills/*`, `/build/*`, async `CompletableFuture` `requestPlayerViewCapture`, and `buildOpportunitySnapshot`).
-- `EventQueue` maintains a bounded FIFO ring buffer (`DEFAULT_CAPACITY = 500`) with monotonic `nextEventId` and `ReentrantLock`/`Condition` wake-up for `waitForEvents(sinceId, timeout)` (`EventQueue.java:20-90`), carrying compact metadata events such as `player_view_shared` (no raw base64 payloads) and `player_item_transfer` (real-player `drop` and `inventory_ui` item handoffs).
+- `EventQueue` maintains a bounded FIFO ring buffer (`DEFAULT_CAPACITY = 500`) with monotonic `nextEventId`, `EventPriority` classification (`high`, `normal`, `telemetry`; unknown future events default to `normal`), and `ReentrantLock`/`Condition` wake-up for priority-aware `waitForEvents(sinceId, timeout, mode, includeTelemetry)` (`important` default suppresses telemetry while advancing `last_id`; `chat` returns only `player_chat` with `last_chat_id` while leaving `last_id == sinceId`; `all` or `include_telemetry=true` includes telemetry with `player_chat` ordered first). Carries compact metadata events such as `player_view_shared` (no raw base64 payloads) and `player_item_transfer` (real-player `drop` and `inventory_ui` item handoffs).
 
 Citations: `src/main/java/dev/aurelia/bridge/BridgeState.java:18-175`, `src/main/java/dev/aurelia/bridge/EventQueue.java:18-126`
 

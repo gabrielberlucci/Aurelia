@@ -2,63 +2,16 @@ openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
   version: 1.21.0
-  description: >
-    Embedded HTTP/OpenAPI bridge running inside the Minecraft 1.21.1 NeoForge JVM.
-    Listens on 127.0.0.1:<port> (default 8765), typically exposed via Tailscale Serve (or Funnel),
-    and authenticates requests with X-Muse-Api-Key. Includes Phase 1 session/identity/co-op
-    endpoints, Phase 2 (m04) SafetyGuard/scan/locomotion endpoints, Phase 2 (m05)
-    survival reflexes, attribute combat, SpellProvider hook, equip, craft/smelt/enchant/anvil,
-    and villager trading endpoints, Phase 2 (m06) per-world spatial memory, Base Chest Map,
-    generic container/slot introspection, and 4-tier unified storage search endpoints,
-    Phase 3 (m08) async modpack knowledge endpoints (recipes, crafting trees, guidebooks,
-    and decorative block RGB/HSL palette), Phase 3 (m09) FTB Quests endpoints,
-    Apotheosis World Tier/affix/reforging RPCs, and partner-mode OpportunitySnapshot,
-    Phase 4 (m10) sandboxed Lua 5.2 / Cobalt skill runtime, static validation, structured
-    step-trace failure diagnostics, global mod+version skill store, and per-world skill_state,
-    Phase 4 (m11) Blueprint & Schematics engine (.nbt/.litematic/.schem), BOM & palette
-    remapping, optional 3D Ghost Preview with confirmation gate, Survival builder with
-    anti-crash checkpoints, and /build/* endpoints, Phase 5 (m12) Wave 2 storage network
-    adapters (ae2, refinedstorage, toms_storage, integrateddynamics) and magic adapters
-    (irons_spellbooks, ars_nouveau) with storage_terminals memory and mana_by_provider,
-    and Phase 5 (m13) SkillTreeProvider/SkillTreeRegistry with unspent perk opportunities
-    plus Wave 2 tech, flight, and endgame adapters (ironjetpacks, mekanism, relics,
-    draconicevolution), Phase 5 (m14) optional client framebuffer vision via
-    POST /vision/capture_player_view and v1.0.0 OSS release polish, and Phase 5 (m19)
-    action observability (current_action, action_stuck), lossless container transfer
-    semantics, portable 3x3 crafting documentation, and OpenAPI freshness metadata,
-    and Phase 5 (m21) idempotent auto-inspecting ContainerInspectAction (container_inspected),
-    accessible exposed-face container targeting, and resilient per-drop skip lists,
-    and Phase 5 (m22) fine-grained control verbs (/action/look, /action/use_item, /action/hotbar,
-    /action/sleep, /action/input), configurable autoRespawn + strict /action/respawn, and
-    guarded /action/rescue, and Phase 5 (m23) generic block/machine inspection
-    (/world/inspect_block with BlockState, per-face Energy/Fluid/Item capabilities,
-    ContainerData, and opt-in bounded NBT), sub-block hit_offset targeting on
-    /action/interact, /container/click_button, and mod-safe setPlacedBy/DataComponent
-    blueprint placement, and Phase 5 (m24) Lua Skill Host API v2 expanding the Cobalt
-    sandbox to 25 host.* bindings (inspect_block, click_menu_button, select_slot, drop_item,
-    knowledge_recipe, place_block, mine_block, interact_block, use_item, and safety-gated
-    build_blueprint with [skills].directBlueprintMaxBlocks default 64), v1.5.1 powder snow
-    escape reflex, v1.5.2 permission-level-0 player command execution (POST /action/command)
-    and dynamic Brigadier command listing (GET /action/commands), Phase 5 (m25)
-    3D block-model Ghost Preview rendering with chunk-local blockstate palettes,
-    top-right Crosshair Ghost Block Inspector HUD, and per-player Y-layer slicing
-    (/aurelia build preview layer|mode and optional unbound client keybinds), and v1.6.1
-    optional Jade Ghost Preview tooltip integration (ghostPreviewInspectorMode: auto|always|never),
-    and Phase 5 (m26) Dynamic Mod API Bridge (/world/inspect_block_api, /world/invoke_block_api,
-    /mod_api/approvals) with anti-RCE reflection policy, 1-hop Optional unwrapping, clickable
-    first-time chat approval persisted in approved_mod_methods.json, safe read-only getters,
-    auto block-sync, mod_api_* events, /aurelia modapi commands, and 27 Lua host.* bindings,
-    and Phase 5 (m29) on-demand multiblock/machine/cable scan grouping (POST /world/scan
-    include_multiblocks), compact on-demand surroundings summary (POST /world/spatial_summary),
-    explicit structured place_block/mine/interact failures with host_failures surfacing, and
-    30 documented host.* bindings served by GET /skills/host_api, and Phase 5 (m31) hybrid
-    BrainBridge activity tracking, POST /status explicit status labels, animated category-colored
-    HUD/overhead status, and automatic debounced player_item_transfer perception for real-player
-    Q drops and inventory UI exchanges. Agent guidance: when a native action fails or a task needs
-    custom/multi-step logic, reuse or author a Lua skill via GET /skills/list, GET /skills/host_api,
-    and POST /skills/run; every HTTP error, `ok: false` response, Lua host.* error, and failure event
-    includes a `hint` with the next step. Hints prefer native actions and host.* bindings and only
-    recommend a dedicated mod adapter when no existing route can reach the mod.
+  description: |
+    Embedded HTTP/OpenAPI bridge inside the Minecraft 1.21.1 NeoForge JVM (`127.0.0.1:<port>`, default `8765`, authenticated with `X-Muse-Api-Key`).
+
+    Operational brief:
+    - Continuous listening: keep polling GET /events/wait (default 55s, up to 90s; timeout=0 for instant check).
+    - Ack before acting: send a brief chat ack (POST /chat/send) or status (POST /status) before long or multi-step tool chains.
+    - Check chat between cycles: run GET /events/wait?mode=chat&timeout=0&since_id=<last_chat_id> between long work cycles so player messages are never missed.
+    - Lean brief: keep replies and context concise; avoid re-dumping full world state or history unnecessarily.
+    - OpenAPI is truth: rely on GET /openapi.yaml for exact routes/schemas and refresh when schema_hash changes.
+    - Follow hint on errors: read and follow the hint field on every HTTP error, ok: false response, Lua host.* error, and failure event before improvising.
 servers:
   - url: http://127.0.0.1:8765
     description: Local Minecraft BrainBridge loopback endpoint
@@ -248,14 +201,21 @@ paths:
       operationId: waitForEvents
       summary: Long-poll for new server events
       description: >
-        Waits up to `timeout` seconds (1-25, default 25) for events with ID strictly greater than `since_id`.
+        Waits up to `timeout` seconds (0-90, default 55; 0 performs an instant non-blocking check)
+        for events with ID strictly greater than `since_id`.
+        Default `mode=important` wakes only on `high` and `normal` events, orders `player_chat` first,
+        surfaces `chat_events` at top level, suppresses routine telemetry unless `include_telemetry=true`
+        or `mode=all`, advances `last_id` past suppressed telemetry, and reports `suppressed_telemetry_count`.
+        `mode=chat` wakes only on `player_chat` events, returns `last_chat_id`, and keeps `last_id`
+        equal to `since_id` so unread non-chat important events are never skipped.
         Event types include: player_chat, companion_joined, companion_left, companion_damaged, companion_died,
         companion_respawned, companion_rescued,
         companion_chat, identity_updated, autonomy_changed, trust_mode_changed, world_pause_changed,
-        safety_confirmation_requested, safety_confirmation_resolved, action_started, action_stuck,
-        action_completed, action_failed, action_cancelled, survival_alert, survival_ate, survival_retreat,
-        combat_engaged, combat_resolved, spell_cast, teleport_executed, container_inspected, container_transferred,
-        quest_reward_claimed, player_view_shared, player_item_transfer, and opportunity_snapshot.
+        safety_confirmation_requested, safety_confirmation_resolved, action_started, action_resumed,
+        action_stuck, action_completed, action_failed, action_cancelled, survival_alert, survival_ate,
+        survival_retreat, combat_engaged, combat_resolved, spell_cast, teleport_executed,
+        container_inspected, container_transferred, quest_reward_claimed, player_view_shared,
+        player_item_transfer, and opportunity_snapshot.
         `action_failed`, `action_stuck`, `build_failed`, and `skill_failed` payloads include a `hint`
         field with the next native or Lua skill step (`GET /skills/host_api`, `GET /skills/list`,
         `POST /skills/run`); hints only recommend a dedicated mod adapter when no native action or
@@ -273,16 +233,33 @@ paths:
         - name: timeout
           in: query
           required: false
-          description: Maximum wait duration in seconds (1 to 25).
+          description: Maximum wait duration in seconds (0 to 90; 0 = non-blocking check).
           schema:
             type: integer
-            minimum: 1
-            maximum: 25
-            default: 25
+            minimum: 0
+            maximum: 90
+            default: 55
+        - name: mode
+          in: query
+          required: false
+          description: >
+            Event filter mode: `important` (default, wakes on high/normal and suppresses telemetry),
+            `chat` (returns only player_chat without advancing main last_id), or `all` (includes telemetry).
+          schema:
+            type: string
+            enum: [important, chat, all]
+            default: important
+        - name: include_telemetry
+          in: query
+          required: false
+          description: When true with mode=important, wakes on and includes routine telemetry events (equivalent to mode=all).
+          schema:
+            type: boolean
+            default: false
         - name: include_snapshot
           in: query
           required: false
-          description: When true in partner autonomy mode while companion is online, builds and attaches a fresh OpportunitySnapshot.
+          description: When true in partner autonomy mode while companion is online (and mode != chat), builds and attaches a fresh OpportunitySnapshot.
           schema:
             type: boolean
             default: false
@@ -302,7 +279,7 @@ paths:
       operationId: sendChat
       summary: Broadcast a chat message on the server thread
       description: >
-        Broadcasts an in-game chat message and clears any active social-interruption pause early.
+        Broadcasts an in-game chat message without pausing or interrupting active actions.
         When `sender` is omitted, defaults to Muse's active username while online (or "Aurelia" when offline).
         When `status` is provided, it is stored in the explicit status slot (60s TTL, clear_on_wait true)
         and overrides the automatic brain activity label until cleared or expired.
@@ -2967,6 +2944,7 @@ components:
         - schema_version
         - schema_hash
         - openapi_path
+        - server_instructions
       properties:
         status:
           type: string
@@ -2987,6 +2965,9 @@ components:
         openapi_path:
           type: string
           example: /openapi.yaml
+        server_instructions:
+          type: string
+          description: Canonical lean operational instructions for Muse.
     SessionJoinResponse:
       type: object
       required:
@@ -3002,6 +2983,7 @@ components:
         - schema_version
         - schema_hash
         - openapi_path
+        - server_instructions
       properties:
         ok:
           type: boolean
@@ -3030,6 +3012,9 @@ components:
         openapi_path:
           type: string
           example: /openapi.yaml
+        server_instructions:
+          type: string
+          description: Canonical lean operational instructions for Muse.
     SessionLeaveResponse:
       type: object
       required:
@@ -3058,6 +3043,7 @@ components:
       required:
         - id
         - type
+        - priority
         - timestamp
         - payload
       properties:
@@ -3066,6 +3052,9 @@ components:
           format: int64
         type:
           type: string
+        priority:
+          type: string
+          enum: [high, normal, telemetry]
         timestamp:
           type: string
           format: date-time
@@ -3076,7 +3065,10 @@ components:
       type: object
       required:
         - events
+        - chat_events
         - last_id
+        - last_chat_id
+        - suppressed_telemetry_count
         - timed_out
         - world_paused
       properties:
@@ -3084,9 +3076,19 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/BridgeEvent"
+        chat_events:
+          type: array
+          items:
+            $ref: "#/components/schemas/BridgeEvent"
         last_id:
           type: integer
           format: int64
+        last_chat_id:
+          type: integer
+          format: int64
+        suppressed_telemetry_count:
+          type: integer
+          minimum: 0
         timed_out:
           type: boolean
         world_paused:

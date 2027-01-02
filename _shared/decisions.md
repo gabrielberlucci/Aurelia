@@ -97,7 +97,7 @@ Consolidated architectural constraints for building an open-source **Minecraft 1
 
 ## 4. Real Technical Risks & Mitigations
 
-1. **Muse (`muse.ai`) loop timeout / pause:** the local Java engine stays alive, protected, and finishing tasks/checkpoints on its own; `GET /events/wait` uses short timeouts (20–25s).
+1. **Muse (`muse.ai`) loop timeout / pause:** the local Java engine stays alive, protected, and finishing tasks/checkpoints on its own; `GET /events/wait` supports `0–90s` timeouts (default `55s`, `0` for non-blocking checks).
 2. **RAM blowup / lag in TNP Limitless 8 (~925 mods):** asynchronous indexing on a low-priority thread + on-disk cache keyed by modpack hash + cap on Muse's chunk-loading radius.
 3. **Mods assuming a real client on `ServerPlayer`:** the fake `Connection` safely discards unknown S2C packets; hook exceptions are caught with clean logging to be turned into *Adapters* if needed.
 4. **Bugs in skills or destructive autonomous actions:** sandbox with cycle budgets + `SafetyGuard` (FTB Chunks + player blocks + rare item lock) + autonomy policy requiring chat approval for expensive upgrades + rich *step-trace*.

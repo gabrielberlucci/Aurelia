@@ -60,9 +60,9 @@ public final class BrainBridgeServer implements AutoCloseable {
     private static final Logger LOGGER = Logger.getLogger("aurelia-bridge");
 
     public static final String API_KEY_HEADER = "X-Muse-Api-Key";
-    public static final int DEFAULT_WAIT_TIMEOUT_SECONDS = 25;
-    public static final int MIN_WAIT_TIMEOUT_SECONDS = 1;
-    public static final int MAX_WAIT_TIMEOUT_SECONDS = 25;
+    public static final int DEFAULT_WAIT_TIMEOUT_SECONDS = 55;
+    public static final int MIN_WAIT_TIMEOUT_SECONDS = 0;
+    public static final int MAX_WAIT_TIMEOUT_SECONDS = 90;
     public static final int MAX_BODY_BYTES = 1024 * 1024;
     public static final int MAX_SCHEMATIC_UPLOAD_BODY_BYTES = 4 * 1024 * 1024;
     private static final String OPENAPI_RESOURCE = "/openapi/aurelia-openapi.yaml";
@@ -711,6 +711,7 @@ public final class BrainBridgeServer implements AutoCloseable {
         body.put("schema_version", openApiSchemaVersion);
         body.put("schema_hash", openApiSchemaHash);
         body.put("openapi_path", "/openapi.yaml");
+        body.put("server_instructions", BridgeInstructions.SERVER_INSTRUCTIONS);
         sendJson(exchange, 200, body);
     }
 
@@ -738,6 +739,7 @@ public final class BrainBridgeServer implements AutoCloseable {
         body.put("schema_version", openApiSchemaVersion);
         body.put("schema_hash", openApiSchemaHash);
         body.put("openapi_path", "/openapi.yaml");
+        body.put("server_instructions", BridgeInstructions.SERVER_INSTRUCTIONS);
         sendJson(exchange, 200, body);
     }
 
@@ -769,18 +771,32 @@ public final class BrainBridgeServer implements AutoCloseable {
                 "timeout"
         );
         if (timeoutSeconds < MIN_WAIT_TIMEOUT_SECONDS || timeoutSeconds > MAX_WAIT_TIMEOUT_SECONDS) {
-            throw new BadRequestException("timeout must be between 1 and 25 seconds");
+            throw new BadRequestException("timeout must be between 0 and 90 seconds");
         }
+        EventQueue.WaitMode mode;
+        try {
+            mode = EventQueue.WaitMode.parse(query.get("mode"));
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException(e.getMessage());
+        }
+        boolean includeTelemetry = "true".equalsIgnoreCase(query.get("include_telemetry"));
         boolean includeSnapshot = "true".equalsIgnoreCase(query.get("include_snapshot"));
 
         BrainActivityTracker tracker = state.brainActivityTracker();
         tracker.onWaitEntered();
         boolean hadWork = false;
         try {
-            EventQueue.WaitResult result = state.eventQueue().waitForEvents(sinceId, Duration.ofSeconds(timeoutSeconds));
+            EventQueue.WaitResult result = state.eventQueue().waitForEvents(
+                    sinceId,
+                    Duration.ofSeconds(timeoutSeconds),
+                    mode,
+                    includeTelemetry
+            );
 
             Map<String, Object> snapshotMap = null;
-            if (state.autonomyMode() == BridgeState.AutonomyMode.PARTNER && state.isCompanionOnline()) {
+            if (mode != EventQueue.WaitMode.CHAT
+                    && state.autonomyMode() == BridgeState.AutonomyMode.PARTNER
+                    && state.isCompanionOnline()) {
                 boolean sawSnapshotEvent = result.events().stream().anyMatch(e -> "opportunity_snapshot".equals(e.type()));
                 if (includeSnapshot && state.isServerRunning() && worldOperations != null) {
                     snapshotMap = executeOnServer(worldOperations::buildOpportunitySnapshot);
@@ -806,7 +822,10 @@ public final class BrainBridgeServer implements AutoCloseable {
 
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("events", result.events());
+            body.put("chat_events", result.chatEvents());
             body.put("last_id", result.lastId());
+            body.put("last_chat_id", result.lastChatId());
+            body.put("suppressed_telemetry_count", result.suppressedTelemetryCount());
             body.put("timed_out", result.timedOut());
             body.put("world_paused", state.isWorldPaused());
             body.put("opportunity_snapshot", snapshotMap);

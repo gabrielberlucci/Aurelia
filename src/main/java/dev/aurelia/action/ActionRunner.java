@@ -7,7 +7,6 @@ import dev.aurelia.player.CompanionCoopHandler;
 import dev.aurelia.player.SyntheticPlayer;
 import dev.aurelia.provider.FlightHierarchy;
 import dev.aurelia.safety.SafetyGuard;
-import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import org.jetbrains.annotations.Nullable;
@@ -22,13 +21,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Single-slot 20 TPS action runner that ticks the active {@link CompanionAction}, emits structured
  * lifecycle events ({@code action_started}, {@code action_completed}, {@code action_failed},
- * {@code action_cancelled}), synchronizes Muse's HUD/overhead status label, and handles social
- * interruption when a real player chats.
+ * {@code action_cancelled}), and synchronizes Muse's HUD/overhead status label without pausing
+ * active actions during real-player chat.
  */
 public final class ActionRunner {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("aurelia-actions");
-    private static final int SOCIAL_PAUSE_TICKS = 60; // 3 seconds
     static final int STUCK_EVENT_COOLDOWN_TICKS = 40;
 
     private final MinecraftServer server;
@@ -51,9 +49,6 @@ public final class ActionRunner {
     private String suspendedReason;
     private int activeActionElapsedTicks = 0;
     private String lastSyncedStatus = "";
-    private int socialPauseTicksRemaining = 0;
-    @Nullable
-    private ServerPlayer socialSpeaker;
 
     public ActionRunner(
             MinecraftServer server,
@@ -85,7 +80,7 @@ public final class ActionRunner {
     }
 
     public boolean isSocialPaused() {
-        return socialPauseTicksRemaining > 0 && activeAction != null && !activeAction.isCritical();
+        return false;
     }
 
     /**
@@ -108,8 +103,6 @@ public final class ActionRunner {
         this.suspendedReason = null;
         this.activeActionElapsedTicks = 0;
         this.stuckEventThrottle.reset();
-        this.socialPauseTicksRemaining = 0;
-        this.socialSpeaker = null;
         this.lastSyncedStatus = action.statusLabel();
 
         coopHandler.setActionStatus(action.statusLabel());
@@ -198,8 +191,6 @@ public final class ActionRunner {
         this.suspendedAction = action;
         this.suspendedReason = reason;
         this.activeAction = null;
-        this.socialPauseTicksRemaining = 0;
-        this.socialSpeaker = null;
         this.lastSyncedStatus = CompanionCoopHandler.STATUS_IDLE;
         coopHandler.clearActionStatus();
 
@@ -249,8 +240,6 @@ public final class ActionRunner {
         this.suspendedAction = null;
         this.suspendedReason = null;
         this.activeAction = action;
-        this.socialPauseTicksRemaining = 0;
-        this.socialSpeaker = null;
         this.lastSyncedStatus = action.statusLabel();
 
         CompanionAction.ActionContext ctx = new CompanionAction.ActionContext(
@@ -275,30 +264,18 @@ public final class ActionRunner {
     }
 
     /**
-     * Pauses non-critical actions briefly when a real player sends chat and faces the speaker.
+     * Retained for lifecycle compatibility; real-player chat never pauses active actions or
+     * zeroes companion movement.
      */
     public void onRealPlayerChat(SyntheticPlayer companion, ServerPlayer speaker) {
-        if (activeAction == null || activeAction.isCritical() || companion == null || speaker == null) {
-            return;
-        }
-        this.socialPauseTicksRemaining = SOCIAL_PAUSE_TICKS;
-        this.socialSpeaker = speaker;
-        companion.zza = 0.0f;
-        companion.xxa = 0.0f;
-        companion.setJumping(false);
-        companion.setSprinting(false);
-        if (companion.serverLevel() == speaker.serverLevel()) {
-            companion.lookAt(EntityAnchorArgument.Anchor.EYES, speaker.getEyePosition());
-            companion.setYBodyRot(companion.getYHeadRot());
-        }
+        // Non-blocking chat: active actions and movement continue uninterrupted.
     }
 
     /**
-     * Clears any active social-interruption pause early once Muse replies via {@code POST /chat/send}.
+     * Retained for lifecycle compatibility; chat no longer introduces a social pause to clear.
      */
     public void onCompanionChatSent() {
-        this.socialPauseTicksRemaining = 0;
-        this.socialSpeaker = null;
+        // Non-blocking chat: no social pause state to clear.
     }
 
     /**
@@ -311,31 +288,6 @@ public final class ActionRunner {
         }
 
         activeActionElapsedTicks++;
-
-        if (socialPauseTicksRemaining > 0 && !action.isCritical()) {
-            socialPauseTicksRemaining--;
-            companion.zza = 0.0f;
-            companion.xxa = 0.0f;
-            companion.setJumping(false);
-            companion.setSprinting(false);
-            if (socialSpeaker != null && !socialSpeaker.isRemoved()
-                    && companion.serverLevel() == socialSpeaker.serverLevel()) {
-                companion.lookAt(EntityAnchorArgument.Anchor.EYES, socialSpeaker.getEyePosition());
-                companion.setYBodyRot(companion.getYHeadRot());
-            }
-            if (socialPauseTicksRemaining == 0) {
-                socialSpeaker = null;
-                coopHandler.setActionStatus(action.statusLabel());
-            }
-            CompanionAction.ActionContext pauseCtx = new CompanionAction.ActionContext(
-                    companion, server, safetyGuard, locomotion, flightHierarchy
-            );
-            bridgeState.setActiveActionSummary(buildActionSummary(
-                    action.id(), action.type(), action.statusLabel(), activeActionElapsedTicks,
-                    isSocialPaused(), false, null, safeSummary(action), safeProgress(action, pauseCtx)
-            ));
-            return;
-        }
 
         CompanionAction.ActionContext ctx = new CompanionAction.ActionContext(
                 companion,
@@ -418,8 +370,6 @@ public final class ActionRunner {
         this.suspendedReason = null;
         this.activeActionElapsedTicks = 0;
         this.stuckEventThrottle.reset();
-        this.socialPauseTicksRemaining = 0;
-        this.socialSpeaker = null;
         this.lastSyncedStatus = CompanionCoopHandler.STATUS_IDLE;
         locomotion.stop(companion);
         bridgeState.setActiveActionSummary(null);
@@ -453,8 +403,6 @@ public final class ActionRunner {
         this.suspendedReason = null;
         this.activeActionElapsedTicks = 0;
         this.stuckEventThrottle.reset();
-        this.socialPauseTicksRemaining = 0;
-        this.socialSpeaker = null;
         this.lastSyncedStatus = CompanionCoopHandler.STATUS_IDLE;
 
         if (action != null && companion != null) {

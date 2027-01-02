@@ -1318,8 +1318,8 @@ public final class CompanionSessionManager {
 
     /**
      * Reacts to a real player's chat message: resolves single-prompt {@code yes}/{@code no}
-     * confirmations, triggers social interruption for non-critical actions, turns Muse's head
-     * toward the speaker, and pulses {@code thinking...}.
+     * confirmations, turns Muse's head toward the speaker when idle, and pulses {@code thinking...}
+     * without interrupting active actions.
      */
     public void onRealPlayerChat(ServerPlayer speaker, String rawMessage) {
         if (speaker == null || speaker instanceof SyntheticPlayer) {
@@ -1340,7 +1340,7 @@ public final class CompanionSessionManager {
         if (companion != null) {
             autonomyIdleTracker.resetIdle();
             actionRunner.onRealPlayerChat(companion, speaker);
-            coopHandler.onRealPlayerChat(companion, speaker);
+            coopHandler.onRealPlayerChat(companion, speaker, actionRunner.activeAction() == null);
         }
     }
 

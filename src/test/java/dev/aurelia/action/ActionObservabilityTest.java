@@ -145,4 +145,13 @@ class ActionObservabilityTest {
         // Terminal failure (willRetry=false) always emits immediately
         assertTrue(throttle.shouldEmit("act-1", "block_break_failed", 66, false));
     }
+
+    @Test
+    void actionSummaryKeepsSocialPausedFalseForSchemaCompatibility() {
+        Map<String, Object> summary = ActionObservabilitySupport.buildActionSummary(
+                "act-42", "move", "moving", 12, false, false, null, Map.of(), Map.of()
+        );
+        assertEquals(false, summary.get("social_paused"));
+        assertEquals("moving", summary.get("status"));
+    }
 }

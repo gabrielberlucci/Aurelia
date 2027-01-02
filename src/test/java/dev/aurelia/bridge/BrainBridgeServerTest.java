@@ -989,6 +989,7 @@ class BrainBridgeServerTest {
         assertEquals(server.openApiSchemaHash(), json.get("schema_hash").getAsString());
         assertEquals("/openapi.yaml", json.get("openapi_path").getAsString());
         assertEquals(64, json.get("schema_hash").getAsString().length());
+        assertEquals(BridgeInstructions.SERVER_INSTRUCTIONS, json.get("server_instructions").getAsString());
     }
 
     @Test
@@ -1915,7 +1916,92 @@ class BrainBridgeServerTest {
         JsonObject wokenJson = JsonParser.parseString(woken.body()).getAsJsonObject();
         assertFalse(wokenJson.get("timed_out").getAsBoolean());
         assertEquals(1, wokenJson.getAsJsonArray("events").size());
+        assertEquals(1, wokenJson.getAsJsonArray("chat_events").size());
         assertEquals(1L, wokenJson.get("last_id").getAsLong());
+        assertEquals(1L, wokenJson.get("last_chat_id").getAsLong());
+        assertEquals(0, wokenJson.get("suppressed_telemetry_count").getAsInt());
+
+        // Validate timeout bounds: 0..90 accepted, >90 or <0 rejected with 400 + hint.
+        assertEquals(0, BrainBridgeServer.MIN_WAIT_TIMEOUT_SECONDS);
+        assertEquals(55, BrainBridgeServer.DEFAULT_WAIT_TIMEOUT_SECONDS);
+        assertEquals(90, BrainBridgeServer.MAX_WAIT_TIMEOUT_SECONDS);
+
+        HttpResponse<String> instantEmpty = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/events/wait?since_id=1&timeout=0"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, instantEmpty.statusCode());
+        assertTrue(JsonParser.parseString(instantEmpty.body()).getAsJsonObject().get("timed_out").getAsBoolean());
+
+        HttpResponse<String> badTimeout = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/events/wait?timeout=91"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badTimeout.statusCode());
+        JsonObject badTimeoutJson = JsonParser.parseString(badTimeout.body()).getAsJsonObject();
+        assertEquals("bad_request", badTimeoutJson.get("code").getAsString());
+        assertTrue(badTimeoutJson.get("hint").getAsString().contains("openapi.yaml"));
+
+        HttpResponse<String> badMode = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/events/wait?mode=bogus&timeout=0"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(400, badMode.statusCode());
+        assertEquals("bad_request", JsonParser.parseString(badMode.body()).getAsJsonObject().get("code").getAsString());
+
+        // Telemetry suppression & include_telemetry & mode=chat cursor preservation
+        eventQueue.publish("action_started", Map.of("action_id", "act-10")); // id 2 (telemetry)
+        HttpResponse<String> suppressedResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/events/wait?since_id=1&timeout=0"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, suppressedResp.statusCode());
+        JsonObject suppressedJson = JsonParser.parseString(suppressedResp.body()).getAsJsonObject();
+        assertTrue(suppressedJson.get("timed_out").getAsBoolean());
+        assertEquals(0, suppressedJson.getAsJsonArray("events").size());
+        assertEquals(2L, suppressedJson.get("last_id").getAsLong());
+        assertEquals(1, suppressedJson.get("suppressed_telemetry_count").getAsInt());
+
+        HttpResponse<String> withTelemetryResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/events/wait?since_id=1&timeout=0&include_telemetry=true"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, withTelemetryResp.statusCode());
+        JsonObject withTelemetryJson = JsonParser.parseString(withTelemetryResp.body()).getAsJsonObject();
+        assertFalse(withTelemetryJson.get("timed_out").getAsBoolean());
+        assertEquals(1, withTelemetryJson.getAsJsonArray("events").size());
+        assertEquals("telemetry", withTelemetryJson.getAsJsonArray("events").get(0).getAsJsonObject().get("priority").getAsString());
+
+        eventQueue.publish("action_completed", Map.of("action_id", "act-10")); // id 3 (normal)
+        eventQueue.publish("player_chat", Map.of("player", "Bob", "message", "yo")); // id 4 (chat)
+        HttpResponse<String> chatModeResp = client.send(
+                HttpRequest.newBuilder(URI.create(baseUrl + "/events/wait?since_id=2&timeout=0&mode=chat"))
+                        .header(BrainBridgeServer.API_KEY_HEADER, API_KEY)
+                        .GET()
+                        .build(),
+                HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, chatModeResp.statusCode());
+        JsonObject chatModeJson = JsonParser.parseString(chatModeResp.body()).getAsJsonObject();
+        assertEquals(1, chatModeJson.getAsJsonArray("events").size());
+        assertEquals(1, chatModeJson.getAsJsonArray("chat_events").size());
+        assertEquals(2L, chatModeJson.get("last_id").getAsLong());
+        assertEquals(4L, chatModeJson.get("last_chat_id").getAsLong());
     }
 
     @Test
@@ -2633,6 +2719,7 @@ class BrainBridgeServerTest {
         assertEquals(EXPECTED_VERSION, json.get("schema_version").getAsString());
         assertEquals(server.openApiSchemaHash(), json.get("schema_hash").getAsString());
         assertEquals("/openapi.yaml", json.get("openapi_path").getAsString());
+        assertEquals(BridgeInstructions.SERVER_INSTRUCTIONS, json.get("server_instructions").getAsString());
     }
 
     @Test
@@ -3294,5 +3381,11 @@ class BrainBridgeServerTest {
         assertTrue(openApi.contains("slot_semantic:"));
         assertTrue(openApi.contains("inner_slot_class:"));
         assertTrue(openApi.contains("`install_upgrade`, `remove_upgrade`"));
+        // Lean OpenAPI info.description replaces multi-milestone changelog wall
+        assertTrue(openApi.contains("Operational brief:"));
+        assertFalse(openApi.contains("Phase 1 session/identity/co-op"));
+        assertTrue(openApi.contains("server_instructions:"));
+        assertTrue(openApi.contains("chat_events:"));
+        assertTrue(openApi.contains("suppressed_telemetry_count:"));
     }
 }

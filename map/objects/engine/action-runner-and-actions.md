@@ -5,7 +5,7 @@ description: Single-slot 20 TPS action runner plus interruptible and synchronous
 cluster: engine
 universe: live
 status: verified
-verified: 2026-12-31 (commit f5ca053 on main)
+verified: 2027-01-02 (commit 8d66e03 on main)
 entity: src/main/java/dev/aurelia/action/ActionRunner.java
 ---
 
@@ -15,7 +15,7 @@ Single-slot 20 TPS action executor (`ActionRunner`) and the `CompanionAction` im
 
 ## Why this shape
 
-Enforcing one active long-running action at a time prevents competing movement or inventory edits, emits uniform `action_started` / `action_completed` / `action_failed` / `action_cancelled` events, and pauses non-critical actions for 3 seconds (`SOCIAL_PAUSE_TICKS = 60`) when a real player chats.
+Enforcing one active long-running action at a time prevents competing movement or inventory edits and emits uniform `action_started` / `action_completed` / `action_failed` / `action_cancelled` events. Real-player chat never pauses active actions or zeroes movement (`social_paused` remains `false` in `/world/state` for schema compatibility).
 
 ## Shape
 
@@ -29,7 +29,7 @@ Citations: `src/main/java/dev/aurelia/action/ActionRunner.java:28-140`, `src/mai
 
 ## Connected to
 
-- **owns:** active `CompanionAction` slot, monotonic `act-N` IDs, social pause state
+- **owns:** active `CompanionAction` slot, monotonic `act-N` IDs
 - **owned-by:** [CompanionSessionManager](../companion/session-manager.md)
 - **joins:** [Locomotion and Scanner](locomotion-and-scanner.md), [SafetyGuard](safety-guard.md), [Category Providers](../providers-adapters/category-providers.md) (`FlightHierarchy`, `TeleportRegistry`), [Co-op Presence and Inventory UI](../companion/coop-and-inventory-ui.md), [BridgeState and EventQueue](../core/bridge-state-and-events.md)
 - **looks-like-but-is-not:** [Survival Reflexes](survival-reflexes.md) and [Combat Controller](combat-and-gear.md) (autonomous 20 TPS controllers that run *before* and can preempt `ActionRunner`)
