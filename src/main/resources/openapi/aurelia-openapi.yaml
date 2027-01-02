@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Aurelia BrainBridge API
-  version: 1.21.0
+  version: 1.22.0
   description: |
     Embedded HTTP/OpenAPI bridge inside the Minecraft 1.21.1 NeoForge JVM (`127.0.0.1:<port>`, default `8765`, authenticated with `X-Muse-Api-Key`).
 
